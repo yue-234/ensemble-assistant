@@ -317,10 +317,11 @@ test('6. 离场分周期推进（流动 2 天 / 定居 7 天）且单轮硬顶 2
   assert.match(update, /按子路径用 `replace`、缺失键用 `insert`/);
   assert.match(update, /\* 流动超久C（流动｜当前地点：边城｜阶段 2 → 3｜.*｜已过 6 天）/);
   assert.match(update, /\* 定居到期B（定居｜当前地点：黑沼镇｜阶段 2 → 3｜.*｜已过 10 天）/);
+  assert.match(update, /已有活跃角色：流动到期A、流动未满、定居到期B、流动超久C、跨纪元D、倒退E/);
   assert.doesNotMatch(update, /\* 流动到期A/);
-  assert.doesNotMatch(update, /流动未满/);
-  assert.doesNotMatch(update, /跨纪元D/);
-  assert.doesNotMatch(update, /倒退E/);
+  assert.doesNotMatch(update, /\* 流动未满/);
+  assert.doesNotMatch(update, /\* 跨纪元D/);
+  assert.doesNotMatch(update, /\* 倒退E/);
   assert.doesNotMatch(update, /观望|暂缓/);
 });
 
@@ -634,4 +635,49 @@ test('14. 字符串化 stat_data 与缺失 SillyTavern 上下文时稳健降级�
   const broken = renderBoth({ statData: '{bad-json', noST: true });
   assert.equal(broken.plot, '');
   assert.equal(broken.update, '');
+});
+
+test('15. 第 2 轮已建根与活跃容器时，声明已有成员、严禁整块覆写、输出单人子路径 Patch 模板并保留在场原类型/已获知', () => {
+  const { plot, update } = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-4月-9日-星期二-09:52', 地点: '风车镇-东街' },
+      关系列表: {
+        '米莉安·温德姆': { 在场: true, 命定契约: false, 好感度: 40, 身份: '伯爵千金' },
+        '德莱恩·托尔': { 在场: false, 命定契约: false, 好感度: 30, 身份: '酒商行会核验官', 资产: { 核验小间: { 位置: '风车镇-酒商行会' } } },
+      },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {
+            '米莉安·温德姆': {
+              类型: '定居',
+              地点: '风车镇-主街',
+              阶段: 1,
+              目标: '记下大风车风声乐谱并攒够旅费',
+              现状: '正在对照早市物价',
+              上次推进日: '复兴纪元488年-4月-9日',
+              已获知: true,
+            },
+          },
+        },
+      },
+    },
+    nonSysCount: 4,
+    lastUserMes: '我们带米莉安·温德姆去东街点心铺逛早市。',
+  });
+
+  assert.equal(plot, '');
+  assert.match(update, /当前状态：`\/事件\/群像助手` 与 `\/事件\/群像助手\/活跃` 已存在（已有活跃角色：米莉安·温德姆）；严禁再对 `\/事件\/群像助手` 或 `\/事件\/群像助手\/活跃` 执行整块 `insert` 或 `replace`/);
+  assert.match(update, /按下方各角色对应的子路径 `insert` 模板单独写入，严禁改为整块写入 `\/事件\/群像助手`/);
+  assert.match(update, /\* 米莉安·温德姆（定居｜阶段 1\/4｜已获知：true｜目标：/);
+  assert.match(update, /严禁整块覆写角色对象或连带改动未提及的 `类型`、`已获知` 等原字段/);
+
+  const patches = extractJsonPatches(update);
+  assert.equal(patches.length, 1);
+  assert.equal(patches[0].op, 'insert');
+  assert.equal(patches[0].path, '/事件/群像助手/活跃/德莱恩·托尔');
+  assert.deepEqual(Object.keys(patches[0].value), ['类型', '地点', '阶段', '目标', '现状', '上次推进日', '已获知']);
+  assert.equal(patches[0].value['阶段'], 1);
+  assert.equal(patches[0].value['上次推进日'], '复兴纪元488年-4月-9日');
+  assert.equal(patches[0].value['已获知'], false);
 });

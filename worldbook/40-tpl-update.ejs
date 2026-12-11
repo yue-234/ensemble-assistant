@@ -1,6 +1,11 @@
 <%_ if (_hasPlotOutput && _hasUpdateOutput) { %>
 <% } _%><%_ if (_hasUpdateOutput) { _%><群像状态更新协议>
 - `/事件/群像助手` 为 `/事件` 下的独立隐藏节点，本条目属于 `OTHER SPECIFIC REQUIREMENTS`，已获授权直接通过 `<UpdateVariable>` JSON Patch 创建与维护，未出现在 `<status_current_variables>` 时也照常执行，与其他已授权条目的变量更新并行生效、互不覆盖；严禁整块覆写 `/事件`，严禁向 `/关系列表` 写入自定义字段。
+<%_ if (_hasRoot && _hasActiveObj) {
+  const _existingNames = _activeEntries.map((e) => e.name);
+_%>
+- 当前状态：`/事件/群像助手` 与 `/事件/群像助手/活跃` 已存在<% if (_existingNames.length) { %>（已有活跃角色：<%- _existingNames.join('、') %>）<% } %>；严禁再对 `/事件/群像助手` 或 `/事件/群像助手/活跃` 执行整块 `insert` 或 `replace`，只允许按下方指定子路径新增或更新具体角色与字段。
+<%_ } _%>
 <%_ if (_hasGenOrAdvance) { _%>
 - 演进风格（温和生活感）：聚焦个人成长、手艺或生计推进、日常烦心事、小目标成败以及人际熟络或小别扭；禁止无故制造突发惨剧、生死危机、反目成仇或永久退场。NPC 彼此间不发展暧昧或恋爱关系。
 <%_ if (_hasOffstageWrite) { _%>
@@ -14,9 +19,9 @@
 - 补建活跃容器：用 1 条 `insert` 创建 `/事件/群像助手/活跃`（`{ "<角色名>": { ... } }`），将下方入池角色一并写入，不另写子路径插入。
 <%_ } _%>
 <%_ if (_newEnrollList.length) { _%>
-- 本轮新入池起念（<% if (_needInitRoot) { %>直接并入上方单条 `insert /事件/群像助手` 的 `活跃` 内，不另写子路径 Patch<% } else if (_needInitActive) { %>直接并入上方单条 `insert /事件/群像助手/活跃` 内，不另写子路径 Patch<% } else { %>对 `/事件/群像助手/活跃/<角色名>` 执行 `insert`<% } %>；对象键固定为 `类型`（`"定居"`/`"流动"`）、`地点`、`阶段`（固定 `1`）、`目标`、`现状`、`上次推进日`（固定 `"<%- _currentDay || '当前世界日期' %>"`）、`已获知`）：
+- 本轮新入池起念（<% if (_needInitRoot) { %>直接并入上方单条 `insert /事件/群像助手` 的 `活跃` 内，不另写子路径 Patch<% } else if (_needInitActive) { %>直接并入上方单条 `insert /事件/群像助手/活跃` 内，不另写子路径 Patch<% } else { %>按下方各角色对应的子路径 `insert` 模板单独写入，严禁改为整块写入 `/事件/群像助手`<% } %>；对象键固定为 `类型`（`"定居"`/`"流动"`）、`地点`、`阶段`（固定 `1`）、`目标`、`现状`、`上次推进日`（固定 `"<%- _currentDay || '当前世界日期' %>"`）、`已获知`）：
 <%_ _newEnrollList.forEach((c) => { _%>
-  * <%- c.name %>（建议 `类型`：<%- c.suggestType %>｜参考 `地点`：<%- c.suggestLoc || '按上下文记忆填写当前真实地点' %>｜身份：<%- c.identity || '见人设' %><% if (c.hiddenBrief) { %>｜<%- c.hiddenBrief %><% } %>｜固定 `已获知`: `<%- c.present ? 'true' : 'false' %>`）：定 1 个贴合人设、具体可判定成败的生活或个人小目标（`目标` ≤20字，`现状` ≤30字，可顺嘴带一句与其他本地 NPC 的日常往来）。
+  * <%- c.name %>（建议 `类型`：<%- c.suggestType %>｜参考 `地点`：<%- c.suggestLoc || '按上下文记忆填写当前真实地点' %>｜身份：<%- c.identity || '见人设' %><% if (c.hiddenBrief) { %>｜<%- c.hiddenBrief %><% } %>｜固定 `已获知`: `<%- c.present ? 'true' : 'false' %>`）：定 1 个贴合人设、具体可判定成败的生活或个人小目标（`目标` ≤20字，`现状` ≤30字，可顺嘴带一句与其他本地 NPC 的日常往来）<% if (!_needInitRoot && !_needInitActive) { %>；Patch 模板（替换尖括号占位文本，其中 `类型` 按前文确认 `"定居"` 或 `"流动"`）：`<%- _fmtPatch({ op: 'insert', path: `/事件/群像助手/活跃/${_escPtr(c.name)}`, value: { 类型: c.suggestType, 地点: c.suggestLoc || '<当前真实地点>', 阶段: 1, 目标: '<≤20字小目标>', 现状: '<≤30字现状>', 上次推进日: _currentDay || '当前世界日期', 已获知: c.present } }) %>`<% } %>。
 <%_ }); _%>
 <%_ } _%>
 <%_ if (_dueAdvanceList.length) { _%>
@@ -26,9 +31,9 @@
 <%_ }); _%>
 <%_ } _%>
 <%_ if (_presentSyncList.length) { _%>
-- 在场目标按需同步（绝不后台偷跳；仅当本轮正文确实围绕下列在场角色的目标取得实质进展或自然改写原计划时，才对变化子字段按子路径用 `replace` 更新 `目标`/`阶段`/`现状` 与 `上次推进日: "<%- _currentDay || '当前世界日期' %>"`，缺失键用 `insert`，严禁整块覆写角色对象；正文事实优先于旧状态快照，绝不硬掰剧情迁就旧槽；仅重逢提及后台近况不视为新进展，只执行下方 `已获知` 同步，无实质进展直接跳过不写）：
+- 在场目标按需同步（绝不后台偷跳；仅当本轮正文确实围绕下列在场角色的目标取得实质进展或自然改写原计划时，才对变化子字段按 `/事件/群像助手/活跃/<角色名>/<字段>` 逐项按子路径用 `replace` 更新 `目标`/`阶段`/`现状` 与 `上次推进日: "<%- _currentDay || '当前世界日期' %>"`，缺失键用 `insert`，严禁整块覆写角色对象或连带改动未提及的 `类型`、`已获知` 等原字段；正文事实优先于旧状态快照，绝不硬掰剧情迁就旧槽；仅重逢提及后台近况不视为新进展，只执行下方 `已获知` 同步，无实质进展直接跳过不写）：
 <%_ _presentSyncList.forEach((c) => { _%>
-  * <%- c.name %>（阶段 <%- c.stage %>/4｜目标：<%- c.goal %>｜现状：<%- c.status %>）
+  * <%- c.name %>（<%- c.type %>｜阶段 <%- c.stage %>/4｜已获知：<%- c.known ? 'true' : 'false' %>｜目标：<%- c.goal %>｜现状：<%- c.status %>）
 <%_ }); _%>
 <%_ } _%>
 <%_ if (_conditionalRevealList.length) { _%>
