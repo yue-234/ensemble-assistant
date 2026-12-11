@@ -739,8 +739,7 @@ test('16. 贵族千金/未明确角色不硬塞定居默认值，模板提供实
   assert.equal(patches[0].value['类型'], '<定居或流动>');
 });
 
-test('17. 记忆插件隐藏旧楼层时仍按全部玩家消息计节拍与 Swipe 一致，且羁绊待开启仍沿用非系统消息过期口径', () => {
-  // 模拟柏宝书隐藏前 2 轮（共 4 条含 U1/U2），仅留 AI2 与 U3（nonSysCount=2, userMsgs.length=3 -> 第 3 轮，非节拍轮；再多加 1 轮已隐藏 U3 -> 第 4 轮应命中 ambientBeatInterval=3 的节拍 turnIndex=4）
+test('17. 记忆插件隐藏旧楼层时按全部玩家消息计节拍与 Swipe 一致，且羁绊待开启对齐《任务助手》统一长周期口径', () => {
   const baseStat = {
     世界: { 时间: '复兴纪元488年-4月-12日', 地点: '风车镇' },
     关系列表: {
@@ -760,16 +759,15 @@ test('17. 记忆插件隐藏旧楼层时仍按全部玩家消息计节拍与 Swi
           待开启: {
             角色: '米莉安·温德姆',
             档位: 50,
-            消息数: 2,
+            消息数: 6,
           },
         },
       },
     },
   };
 
-  // 第 4 轮（前 3 轮玩家消息被柏宝书标为 is_system: true），nonSysMsgCount 仅剩 2（<= 2 + 2，米莉安仍被待开启静音）
-  // 如果只看未隐藏楼层，userMsgs=1 会一直卡死且错判；按全量 is_user，turnIndex=4 -> (4-1)%3===0 本应节拍命中，但因米莉安被待开启有效静音而无其它在场角色，故 plot 静默；
-  // 取消待开启或换未静音在场角色，立刻按 turnIndex=4 触发节拍！
+  // 第 4 轮（前 3 轮玩家消息被柏宝书标为 is_system: true）：
+  // nonSysMsgCount = 2（ai-3, u-4），hiddenUserMsgCount = 3（u-1, u-2, u-3），长周期计数 = 2 + 3 * 2 = 8 <= 6 + 2，待开启仍有效静音
   const hiddenRollChat = [
     { is_system: true, is_user: false, mes: 'ai-0' },
     { is_system: true, is_user: true, mes: 'u-1' },
@@ -781,12 +779,23 @@ test('17. 记忆插件隐藏旧楼层时仍按全部玩家消息计节拍与 Swi
     { is_system: false, is_user: true, mes: 'u-4 推进新一天' },
   ];
 
-  const mutedByNonSys = renderBoth({ statData: baseStat, chat: hiddenRollChat });
-  assert.equal(mutedByNonSys.plot, '');
-  assert.equal(mutedByNonSys.update, '');
+  const mutedByProgress = renderBoth({ statData: baseStat, chat: hiddenRollChat });
+  assert.equal(mutedByProgress.plot, '');
+  assert.equal(mutedByProgress.update, '');
 
-  // 若非系统楼层推到 4 条，依然满足 4 <= 2 + 2，米莉安仍被待开启静音；再多出 1 条 AI 消息使非系统数增至 5 > 2 + 2，待开启失效并立即按 turnIndex=4 唤醒节拍
-  const chatWith4NonSys = [
+  // 插入多张柏宝书 is_user: false 系统摘要卡片，不虚增计数，待开启依然有效静音
+  const withSummaryCards = [
+    { is_system: true, is_user: false, mes: '[摘要卡片1]' },
+    { is_system: true, is_user: false, mes: '[摘要卡片2]' },
+    { is_system: true, is_user: false, mes: '[摘要卡片3]' },
+    ...hiddenRollChat,
+  ];
+  const mutedWithSummaries = renderBoth({ statData: baseStat, chat: withSummaryCards });
+  assert.equal(mutedWithSummaries.plot, '');
+  assert.equal(mutedWithSummaries.update, '');
+
+  // 成对隐藏守恒验证：若 u-3 与 ai-2 尚未隐藏，nonSysMsgCount = 4、hiddenUserMsgCount = 2 -> 4 + 2 * 2 = 8 <= 6 + 2，口径守恒且仍静音
+  const lessHiddenChat = [
     { is_system: true, is_user: false, mes: 'ai-0' },
     { is_system: true, is_user: true, mes: 'u-1' },
     { is_system: true, is_user: false, mes: 'ai-1' },
@@ -796,14 +805,15 @@ test('17. 记忆插件隐藏旧楼层时仍按全部玩家消息计节拍与 Swi
     { is_system: false, is_user: false, mes: 'ai-3' },
     { is_system: false, is_user: true, mes: 'u-4 新一天' },
   ];
-  const mutedWith4NonSys = renderBoth({ statData: baseStat, chat: chatWith4NonSys });
-  assert.equal(mutedWith4NonSys.plot, '');
-  assert.equal(mutedWith4NonSys.update, '');
+  const mutedLessHidden = renderBoth({ statData: baseStat, chat: lessHiddenChat });
+  assert.equal(mutedLessHidden.plot, '');
+  assert.equal(mutedLessHidden.update, '');
 
+  // 继续多出 1 条 AI 消息使长周期计数 = 3 + 3 * 2 = 9 > 6 + 2（等价 lessHiddenChat 的 5 + 2 * 2 = 9），待开启失效且 turnIndex=4 命中节拍！
   const chatExpired = [
-    ...chatWith4NonSys,
+    ...hiddenRollChat,
     { is_system: false, is_user: false, mes: 'ai-4' },
-  ]; // userMsgs.length 仍为 4（Swipe 重 roll 状态），nonSysMsgCount = 5 > 2 + 2 羁绊待开启失效！
+  ];
   const rollExpired = renderBoth({ statData: baseStat, chat: chatExpired });
   assert.match(rollExpired.plot, /群像基调:/);
   assert.match(rollExpired.update, /在场目标按需同步/);

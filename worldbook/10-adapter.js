@@ -113,7 +113,10 @@ const _chatList = (() => {
 })();
 const _nonSysMsgs = _chatList.filter((m) => m && !m.is_system);
 const _nonSysMsgCount = _nonSysMsgs.length;
-// 统计全部玩家消息（不过滤 is_system），防止记忆压缩插件隐藏旧楼层后回合计数停滞；_nonSysMsgCount 保留用于对齐《任务助手》待开启过期口径
+const _hiddenUserMsgCount = _chatList.filter((m) => m && m.is_system && m.is_user === true).length;
+// 对齐《任务助手》长周期轨道公式（非系统可见消息数 + 已隐藏玩家楼层数 × 2），开启柏宝书等滚动隐藏时免疫冻结且不被系统摘要虚增
+const _bondProgressMsgCount = _nonSysMsgCount + _hiddenUserMsgCount * 2;
+// 统计全部玩家消息（不过滤 is_system），防止记忆压缩插件隐藏旧楼层后回合计数停滞
 const _userMsgs = _chatList.filter((m) => m && m.is_user === true);
 const _lastMsgRaw = _userMsgs.length
   ? _txt(_userMsgs[_userMsgs.length - 1].mes)
@@ -166,7 +169,7 @@ const _bondMutedSet = (() => {
       );
       if (pendingValid) {
         const msgRaw = _txt(pending['消息数']).trim();
-        const expired = msgRaw !== '' && Number.isFinite(Number(msgRaw)) && _nonSysMsgCount > Number(msgRaw) + 2;
+        const expired = msgRaw !== '' && Number.isFinite(Number(msgRaw)) && _bondProgressMsgCount > Number(msgRaw) + 2;
         if (!expired) muted.add(pendingChar);
       }
     }
