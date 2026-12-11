@@ -3,6 +3,7 @@ const _unsafeKeys = new Set(['__proto__', 'constructor', 'prototype']);
 const _obj = (v) => (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
 const _txt = (v) => (typeof v === 'string' ? v : (typeof v === 'number' && Number.isFinite(v) ? String(v) : ''));
 const _escPtr = (s) => _txt(s).replace(/~/g, '~0').replace(/\//g, '~1');
+const _fmtPatch = (obj) => JSON.stringify(obj);
 const _isExplicitFalse = (v) => {
   if (v === false || v === 0) return true;
   if (typeof v === 'string') {
@@ -112,7 +113,10 @@ const _chatList = (() => {
 })();
 const _nonSysMsgs = _chatList.filter((m) => m && !m.is_system);
 const _nonSysMsgCount = _nonSysMsgs.length;
-const _lastMsgRaw = _nonSysMsgs.length ? _txt(_nonSysMsgs[_nonSysMsgs.length - 1].mes) : '';
+const _userMsgs = _nonSysMsgs.filter((m) => m.is_user === true);
+const _lastMsgRaw = _userMsgs.length
+  ? _txt(_userMsgs[_userMsgs.length - 1].mes)
+  : (_nonSysMsgs.length ? _txt(_nonSysMsgs[_nonSysMsgs.length - 1].mes) : '');
 
 const _world = _obj(_sd['世界']);
 const _currentDay = _normalizeDay(_world['时间']);
@@ -121,7 +125,12 @@ const _worldLoc = _txt(_world['地点']).trim();
 const _evRoot = _obj(_sd['事件']);
 const _mainEventActive = _evRoot['开启'] === true && _evRoot['结束'] !== true;
 
-// 防御性只读礼让《任务助手》羁绊线（未安装或字段结构变化时静默降级）
+// 防御性只读礼让《任务助手》羁绊线（对齐 45-bond-state.js 口径；未安装或结构变化时静默降级）
+const _parseBondTier = (raw) => {
+  if (raw === 100 || raw === '100' || /100|终章|归宿/.test(_txt(raw))) return 100;
+  if (raw === 50 || raw === '50' || /50|破冰|溯心/.test(_txt(raw))) return 50;
+  return 0;
+};
 const _bondMutedSet = (() => {
   const muted = new Set();
   try {
@@ -130,17 +139,35 @@ const _bondMutedSet = (() => {
     const disabled = new Set(
       Array.isArray(bond['已关闭']) ? bond['已关闭'].map((x) => _txt(x).trim()).filter(Boolean) : [],
     );
+    const done100 = new Set(
+      Array.isArray(bond['结案100']) ? bond['结案100'].map((x) => _txt(x).trim()).filter(Boolean) : [],
+    );
     const active = _obj(bond['进行中']);
     const activeChar = _txt(active['角色']).trim();
-    if (activeChar && !_unsafeKeys.has(activeChar) && !disabled.has(activeChar)) {
+    const activeTier = _parseBondTier(active['档位']);
+    const activeValid = !!(
+      activeChar
+      && !_unsafeKeys.has(activeChar)
+      && !disabled.has(activeChar)
+      && !(activeTier === 100 && done100.has(activeChar))
+    );
+    if (activeValid) {
       muted.add(activeChar);
-    }
-    const pending = _obj(bond['待开启']);
-    const pendingChar = _txt(pending['角色']).trim();
-    if (pendingChar && !_unsafeKeys.has(pendingChar) && !disabled.has(pendingChar)) {
-      const msgRaw = _txt(pending['消息数']).trim();
-      const expired = msgRaw !== '' && Number.isFinite(Number(msgRaw)) && _nonSysMsgCount > Number(msgRaw) + 2;
-      if (!expired) muted.add(pendingChar);
+    } else {
+      const pending = _obj(bond['待开启']);
+      const pendingChar = _txt(pending['角色']).trim();
+      const pendingTier = _parseBondTier(pending['档位']);
+      const pendingValid = !!(
+        pendingChar
+        && !_unsafeKeys.has(pendingChar)
+        && !disabled.has(pendingChar)
+        && !(pendingTier === 100 && done100.has(pendingChar))
+      );
+      if (pendingValid) {
+        const msgRaw = _txt(pending['消息数']).trim();
+        const expired = msgRaw !== '' && Number.isFinite(Number(msgRaw)) && _nonSysMsgCount > Number(msgRaw) + 2;
+        if (!expired) muted.add(pendingChar);
+      }
     }
   } catch (e) {
     // 上游结构变化时静默降级
@@ -168,7 +195,9 @@ const _formatLikes = (raw) => {
 };
 
 const _extractVisibleAssets = (rawAssets) => {
-  const out = [];
+  const withLoc = [];
+  const withoutLoc = [];
+  let firstAssetLoc = '';
   const map = _obj(rawAssets);
   for (const [rawKey, rawVal] of Object.entries(map)) {
     const k = _txt(rawKey).trim();
@@ -176,10 +205,15 @@ const _extractVisibleAssets = (rawAssets) => {
     const item = _obj(rawVal);
     if (item['_隐藏'] === true) continue;
     const loc = _txt(item['位置']).trim();
-    out.push({ name: k, loc });
-    if (out.length >= _cfg.maxAssetBriefs) break;
+    if (loc) {
+      if (!firstAssetLoc) firstAssetLoc = loc;
+      withLoc.push({ name: k, loc });
+    } else {
+      withoutLoc.push({ name: k, loc: '' });
+    }
   }
-  return out;
+  const items = withLoc.concat(withoutLoc).slice(0, _cfg.maxAssetBriefs);
+  return { items, firstAssetLoc };
 };
 
 // 读取原卡 /关系列表（严格只读）
@@ -201,8 +235,9 @@ for (const [rawName, rawVal] of Object.entries(_relRoot)) {
   const identity = idParts.join(' / ');
   const bgClip = _clip(rawVal['背景故事'], _cfg.bgClipLen);
   const likesClip = _formatLikes(rawVal['喜爱']);
-  const visibleAssets = _extractVisibleAssets(rawVal['资产']);
-  const firstAssetLoc = visibleAssets.find((a) => a.loc)?.loc || '';
+  const assetInfo = _extractVisibleAssets(rawVal['资产']);
+  const visibleAssets = assetInfo.items;
+  const firstAssetLoc = assetInfo.firstAssetLoc;
   const rec = {
     name,
     present: rawVal['在场'] === true,

@@ -23,16 +23,22 @@ const _activeEntries = [];
 const _retireList = [];
 let _orphanRetireCount = 0;
 
-for (const [rawName, rawRec] of Object.entries(_activeRaw)) {
-  const name = _txt(rawName).trim();
-  if (!name || _unsafeKeys.has(name)) continue;
-  if (!rawRec || typeof rawRec !== 'object' || Array.isArray(rawRec)) continue;
+for (const [rawKey, rawRec] of Object.entries(_activeRaw)) {
+  if (!rawKey || _unsafeKeys.has(rawKey)) continue;
+  const name = _txt(rawKey).trim();
+  const isDirtyKey = !name || rawKey !== name;
+  const isInvalidRec = !rawRec || typeof rawRec !== 'object' || Array.isArray(rawRec);
+  if (isDirtyKey || isInvalidRec) {
+    _retireList.push(rawKey);
+    _orphanRetireCount += 1;
+    continue;
+  }
 
   const rel = _relMap[name] || null;
   if (!rel) {
     // 当原卡关系列表正常存在、而该活跃角色已被删除或标为 _隐藏 时，自动移出释出名额
     if (_relRawTotal > 0) {
-      _retireList.push(name);
+      _retireList.push(rawKey);
       _orphanRetireCount += 1;
     }
     continue;
@@ -42,7 +48,7 @@ for (const [rawName, rawRec] of Object.entries(_activeRaw)) {
   const type = rawType === '流动' ? '流动' : '定居';
   const loc = _txt(rawRec['地点']).trim();
   const stageNum = Math.trunc(_num(rawRec['阶段']));
-  const stage = stageNum >= 1 && stageNum <= 4 ? stageNum : 1;
+  const stage = stageNum > 4 ? 4 : (stageNum < 1 ? 1 : stageNum);
   const goal = _txt(rawRec['目标']).trim();
   const status = _txt(rawRec['现状']).trim();
   const lastDay = _normalizeDay(rawRec['上次推进日']);
@@ -51,6 +57,7 @@ for (const [rawName, rawRec] of Object.entries(_activeRaw)) {
 
   const isRetireDue = !rel.muted && stage >= 4 && (known || (elapsed !== null && elapsed >= _cfg.retireStaleDays));
   const entry = {
+    rawKey,
     name,
     rel,
     present: rel.present,
@@ -68,7 +75,7 @@ for (const [rawName, rawRec] of Object.entries(_activeRaw)) {
   };
   _activeMap[name] = entry;
   _activeEntries.push(entry);
-  if (isRetireDue) _retireList.push(name);
+  if (isRetireDue) _retireList.push(rawKey);
 }
 
 // 1. 重逢自然展露（在场 && 未获知，立即触发，不吃楼层冷却）
@@ -92,10 +99,10 @@ const _dueAdvanceList = _activeEntries
   })
   .slice(0, _cfg.maxAdvancePerTurn);
 
-// 3. 楼层节拍（按非系统回合数每 3 轮触发 1 次，同时供常规生活感与在场同步降频复用）
+// 3. 楼层节拍（按用户非系统消息数计算回合，确保首 roll 与 Swipe 重 roll 100% 一致）
 const _eligiblePresentList = _relList.filter((r) => r.present && !r.muted);
 const _presentCount = _eligiblePresentList.length;
-const _turnIndex = _nonSysMsgCount > 0 ? Math.ceil(_nonSysMsgCount / 2) : 0;
+const _turnIndex = _userMsgs.length > 0 ? _userMsgs.length : Math.floor(_nonSysMsgCount / 2);
 const _beatHit = _turnIndex > 0 && ((_turnIndex - 1) % _cfg.ambientBeatInterval === 0);
 const _showAmbientBeat = _presentCount > 0 && _beatHit;
 

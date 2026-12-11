@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ejs from 'ejs';
 import {
   PLOT_ORDER,
   UPDATE_ORDER,
@@ -52,12 +53,17 @@ if (!fs.existsSync(outPath)) {
   if (actual !== expected) {
     errors.push(`世界书导出产物 ${outName} 与 worldbook/* 源码不同步，请重新运行 npm run build`);
   }
-  const parsed = JSON.parse(actual);
-  const e0 = parsed.entries?.['0'];
-  const e1 = parsed.entries?.['1'];
-  if (!e0 || !e1) {
+  let parsed = null;
+  try {
+    parsed = JSON.parse(actual);
+  } catch (err) {
+    errors.push(`世界书导出产物 ${outName} 不是合法 JSON：${err.message}`);
+  }
+  const e0 = parsed?.entries?.['0'];
+  const e1 = parsed?.entries?.['1'];
+  if (parsed && (!e0 || !e1)) {
     errors.push('导出世界书缺少双条目 entries["0"] / entries["1"]');
-  } else {
+  } else if (parsed) {
     for (const [label, entry, expectOrder] of [
       ['剧情引导', e0, PLOT_ORDER],
       ['变量更新', e1, UPDATE_ORDER],
@@ -70,6 +76,11 @@ if (!fs.existsSync(outPath)) {
       }
       if (!String(entry.comment || '').startsWith('[mvu_plot]')) {
         errors.push(`${label} 条目 comment 必须以 [mvu_plot] 开头`);
+      }
+      try {
+        ejs.compile(String(entry.content || ''));
+      } catch (err) {
+        errors.push(`${label} 条目 EJS 编译失败：${err.message}`);
       }
     }
   }

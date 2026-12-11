@@ -93,12 +93,13 @@ export function buildWorldbookJson(ejsSource, version = VERSION) {
 
   const ver = String(version ?? '').trim();
   const verMetaMatch = normalized.match(/\/\/\s*@version\s+([^\s\r\n]+)/i);
-  if (verMetaMatch) {
-    const srcVer = verMetaMatch[1].replace(/^v/i, '');
-    const targetVer = ver.replace(/^v/i, '');
-    if (srcVer !== targetVer) {
-      throw new Error(`世界书源码 @version（v${srcVer}）与 package.json（v${targetVer}）不一致`);
-    }
+  if (!verMetaMatch) {
+    throw new Error('世界书源码缺少版本声明（`// @version vX.Y.Z`）');
+  }
+  const srcVer = verMetaMatch[1].replace(/^v/i, '');
+  const targetVer = ver.replace(/^v/i, '');
+  if (srcVer !== targetVer) {
+    throw new Error(`世界书源码 @version（v${srcVer}）与 package.json（v${targetVer}）不一致`);
   }
 
   const deriveRole = (role) => {
