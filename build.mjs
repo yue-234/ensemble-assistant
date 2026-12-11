@@ -94,7 +94,7 @@ export function buildWorldbookJson(ejsSource, version = VERSION) {
   const ver = String(version ?? '').trim();
   const verMetaMatch = normalized.match(/\/\/\s*@ea-version\s+([^\s\r\n]+)/i);
   if (!verMetaMatch) {
-    throw new Error('世界书源码缺少版本声明（`// @ea-version vX.Y.Z`）');
+    throw new Error('世界书源码缺少版本声明（`// @ea-version vX.Y.Z` 或 `vX.Y.Z-test.N`）');
   }
   const srcVer = verMetaMatch[1].replace(/^v/i, '');
   const targetVer = ver.replace(/^v/i, '');
@@ -137,6 +137,13 @@ export function build() {
   const outPath = path.join(__dirname, outName);
   const serialized = `${JSON.stringify(wbJson, null, 2)}\n`;
   fs.writeFileSync(outPath, serialized, 'utf8');
+  for (const ent of fs.readdirSync(__dirname, { withFileTypes: true })) {
+    if (!ent.isFile()) continue;
+    if (/^命定群像助手世界书.*\.json$/.test(ent.name) && ent.name !== outName) {
+      fs.unlinkSync(path.join(__dirname, ent.name));
+      console.log(`[build] 已清理旧版本导出：${ent.name}`);
+    }
+  }
   return { outName, outPath, wbJson };
 }
 

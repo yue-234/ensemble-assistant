@@ -93,7 +93,8 @@ test('1. 双条目世界书结构与槽位红线正确', () => {
   assert.equal(e0.constant, true);
   assert.equal(e0.preventRecursion, true);
   assert.equal(e0.order, PLOT_ORDER);
-  assert.match(e0.comment, /^\[mvu_plot\]群像助手-剧情引导v/);
+  assert.match(VERSION, /^v\d+\.\d+\.\d+(?:-test\.\d+)?$/);
+  assert.equal(e0.comment, `[mvu_plot]群像助手-剧情引导${VERSION}`);
 
   assert.equal(e1.position, 4);
   assert.equal(e1.role, 0);
@@ -101,10 +102,13 @@ test('1. 双条目世界书结构与槽位红线正确', () => {
   assert.equal(e1.constant, true);
   assert.equal(e1.preventRecursion, true);
   assert.equal(e1.order, UPDATE_ORDER);
-  assert.match(e1.comment, /^\[mvu_plot\]群像助手-变量更新v/);
+  assert.equal(e1.comment, `[mvu_plot]群像助手-变量更新${VERSION}`);
 
   // 命名空间隔离强断言：绝不命中《任务助手》isQuestAssistantEntry() 任一扫描特征（兼容旧/新全版本防误报重复条目）
-  assert.match(e0.content, /\/\/ @ea-version v\d+\.\d+\.\d+/);
+  assert.match(e0.content, /\/\/ @ea-version v\d+\.\d+\.\d+(?:-test\.\d+)?\b/);
+  assert.match(e1.content, /\/\/ @ea-version v\d+\.\d+\.\d+(?:-test\.\d+)?\b/);
+  assert.ok(e0.content.includes(`// @ea-version ${VERSION}`));
+  assert.ok(e1.content.includes(`// @ea-version ${VERSION}`));
   assert.match(e0.content, /\/\/ @ea-role plot\b/);
   assert.match(e0.content, /const _eaRole = 'plot';/);
   assert.match(e1.content, /\/\/ @ea-role update\b/);

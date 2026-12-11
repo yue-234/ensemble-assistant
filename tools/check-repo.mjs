@@ -42,8 +42,29 @@ for (const file of walk(ROOT)) {
   }
 }
 
-// 2. 导出世界书与源码同步校验 + 槽位红线校验
+// 2. 版本规范、导出世界书与源码同步校验 + 槽位红线校验
+if (!/^v\d+\.\d+\.\d+(?:-test\.\d+)?$/.test(VERSION)) {
+  errors.push(`版本号格式不符合 SemVer（vX.Y.Z 或 vX.Y.Z-test.N）：${VERSION}`);
+}
+const rawVer = VERSION.replace(/^v/i, '');
+const lockPath = path.join(ROOT, 'package-lock.json');
+if (fs.existsSync(lockPath)) {
+  try {
+    const lockJson = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+    if (lockJson.version !== rawVer || lockJson?.packages?.['']?.version !== rawVer) {
+      errors.push(`package-lock.json 版本（${lockJson.version}）与 package.json（${rawVer}）不一致`);
+    }
+  } catch (err) {
+    errors.push(`package-lock.json 解析失败：${err.message}`);
+  }
+}
+
 const outName = worldbookFilename(VERSION);
+for (const ent of fs.readdirSync(ROOT, { withFileTypes: true })) {
+  if (ent.isFile() && /^命定群像助手世界书.*\.json$/.test(ent.name) && ent.name !== outName) {
+    errors.push(`根目录残留旧版本世界书导出（应只保留 ${outName}）：${ent.name}`);
+  }
+}
 const outPath = path.join(ROOT, outName);
 if (!fs.existsSync(outPath)) {
   errors.push(`缺少世界书导出产物：${outName}（请先运行 npm run build）`);
@@ -103,4 +124,4 @@ if (errors.length) {
   process.exit(1);
 }
 
-console.log(`[check-repo] 全部通过（LF 换行 / ${outName} 同步 / 槽位 1160 & 99998 / 模板零具象举例）`);
+console.log(`[check-repo] 全部通过（${VERSION} / LF 换行 / ${outName} 同步 / 槽位 1160 & 99998 / 模板零具象举例）`);
