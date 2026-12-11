@@ -102,6 +102,22 @@ test('1. 双条目世界书结构与槽位红线正确', () => {
   assert.equal(e1.preventRecursion, true);
   assert.equal(e1.order, UPDATE_ORDER);
   assert.match(e1.comment, /^\[mvu_plot\]群像助手-变量更新v/);
+
+  // 命名空间隔离强断言：绝不命中《任务助手》isQuestAssistantEntry() 任一扫描特征（兼容旧/新全版本防误报重复条目）
+  assert.match(e0.content, /\/\/ @ea-version v\d+\.\d+\.\d+/);
+  assert.match(e0.content, /\/\/ @ea-role plot\b/);
+  assert.match(e0.content, /const _eaRole = 'plot';/);
+  assert.match(e1.content, /\/\/ @ea-role update\b/);
+  assert.match(e1.content, /const _eaRole = 'update';/);
+  for (const entry of [e0, e1]) {
+    const c = String(entry.content);
+    const title = String(entry.comment);
+    assert.doesNotMatch(c, /\/\/\s*@version\b/i);
+    assert.doesNotMatch(c, /\/\/\s*@role\s+(?:plot|update|all)\b/i);
+    assert.doesNotMatch(c, /const\s+_wbRole\s*=\s*['"](?:plot|update|all)['"]/);
+    assert.doesNotMatch(c, /\/事件\/任务情报板|<任务情报板>|任务情报板变量更新协议|任务情报板当前状态|yue-234\/quest-assistant/);
+    assert.doesNotMatch(title, /任务助手|任务情报板/);
+  }
 });
 
 test('2. 空关系列表与无触发回合严格输出空串（真 +0 Token）', () => {
@@ -169,7 +185,7 @@ test('3. 开局首次初始化无冲突路径指令、含完整 7 字段契约�
   assert.doesNotMatch(update, /普通在场/);
   assert.doesNotMatch(update, /高好感离场/);
   assert.doesNotMatch(update, /隐藏角色/);
-  // @role all 双块输出间有换行分隔，不粘连
+  // @ea-role all 双块输出间有换行分隔，不粘连
   assert.match(all, /<\/群像动态>\n<群像状态更新协议>/);
 });
 

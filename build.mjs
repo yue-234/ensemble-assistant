@@ -85,28 +85,28 @@ export function assembleWorldbookSource(worldbookDir = path.join(__dirname, 'wor
 /** 从单源 EJS 派生双条目标准 SillyTavern 世界书 JSON（剧情引导 1160 + 变量更新 99998）。 */
 export function buildWorldbookJson(ejsSource, version = VERSION) {
   const normalized = String(ejsSource ?? '').replace(/\r\n/g, '\n');
-  const roleConstRe = /const\s+_wbRole\s*=\s*['"]all['"]\s*;/;
-  const roleMetaRe = /\/\/\s*@role\s+all\b/;
+  const roleConstRe = /const\s+_eaRole\s*=\s*['"]all['"]\s*;/;
+  const roleMetaRe = /\/\/\s*@ea-role\s+all\b/;
   if (!roleConstRe.test(normalized) || !roleMetaRe.test(normalized)) {
-    throw new Error("世界书源码缺少角色声明（`// @role all` 与 `const _wbRole = 'all';`）");
+    throw new Error("世界书源码缺少角色声明（`// @ea-role all` 与 `const _eaRole = 'all';`）");
   }
 
   const ver = String(version ?? '').trim();
-  const verMetaMatch = normalized.match(/\/\/\s*@version\s+([^\s\r\n]+)/i);
+  const verMetaMatch = normalized.match(/\/\/\s*@ea-version\s+([^\s\r\n]+)/i);
   if (!verMetaMatch) {
-    throw new Error('世界书源码缺少版本声明（`// @version vX.Y.Z`）');
+    throw new Error('世界书源码缺少版本声明（`// @ea-version vX.Y.Z`）');
   }
   const srcVer = verMetaMatch[1].replace(/^v/i, '');
   const targetVer = ver.replace(/^v/i, '');
   if (srcVer !== targetVer) {
-    throw new Error(`世界书源码 @version（v${srcVer}）与 package.json（v${targetVer}）不一致`);
+    throw new Error(`世界书源码 @ea-version（v${srcVer}）与 package.json（v${targetVer}）不一致`);
   }
 
   const deriveRole = (role) => {
     const out = normalized
-      .replace(roleMetaRe, `// @role ${role}`)
-      .replace(roleConstRe, `const _wbRole = '${role}';`);
-    if (out === normalized || !out.includes(`// @role ${role}`) || !out.includes(`const _wbRole = '${role}';`)) {
+      .replace(roleMetaRe, `// @ea-role ${role}`)
+      .replace(roleConstRe, `const _eaRole = '${role}';`);
+    if (out === normalized || !out.includes(`// @ea-role ${role}`) || !out.includes(`const _eaRole = '${role}';`)) {
       throw new Error(`派生世界书角色失败：${role}`);
     }
     return out;
