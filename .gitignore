@@ -1,0 +1,14 @@
+# 依赖与构建临时产物
+node_modules/
+dist/
+coverage/
+
+# 系统与编辑器缓存
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+.vscode/
+.idea/
+.env
+.env.local
