@@ -461,6 +461,7 @@ test('9. 结案退池、阶段 >4 夹紧与脏键自愈（空格 key / 非对象
             未超期完结: { 类型: '流动', 地点: '南港', 阶段: 4, 目标: 'T3', 现状: 'S3', 上次推进日: '复兴纪元488年-5月-20日', 已获知: false },
             被隐藏角色: { 类型: '定居', 地点: '王都', 阶段: 2, 目标: 'T4', 现状: 'S4', 上次推进日: '复兴纪元488年-5月-01日', 已获知: true },
             '脏空格键 ': { 类型: '定居', 地点: '王都', 阶段: 1, 目标: 'X', 现状: 'x', 上次推进日: '复兴纪元488年-5月-01日', 已获知: true },
+            '': { 类型: '定居', 地点: '王都', 阶段: 1, 目标: 'Empty', 现状: 'empty', 上次推进日: '复兴纪元488年-5月-01日', 已获知: true },
             损坏值键: 'corrupted-string',
           },
         },
@@ -475,11 +476,41 @@ test('9. 结案退池、阶段 >4 夹紧与脏键自愈（空格 key / 非对象
   assert.ok(paths.includes('remove:/事件/群像助手/活跃/超期未见完结'));
   assert.ok(paths.includes('remove:/事件/群像助手/活跃/被隐藏角色'));
   assert.ok(paths.includes('remove:/事件/群像助手/活跃/脏空格键 '));
+  assert.ok(paths.includes('remove:/事件/群像助手/活跃/'));
   assert.ok(paths.includes('remove:/事件/群像助手/活跃/损坏值键'));
   assert.ok(!paths.includes('remove:/事件/群像助手/活跃/未超期完结'));
+  // 首次结案退池合并创建 /事件/群像助手/冷却，且只写入正常结案角色（不写入被隐藏/脏键）
+  const cooldownInitPatch = patches.find((p) => p.op === 'insert' && p.path === '/事件/群像助手/冷却');
+  assert.ok(cooldownInitPatch);
+  assert.deepEqual(cooldownInitPatch.value, {
+    超阶角色: { 日: '复兴纪元488年-6月-1日', 轮: 2 },
+    超期未见完结: { 日: '复兴纪元488年-6月-1日', 轮: 2 },
+  });
   assert.doesNotMatch(update, /本轮新入池起念/);
   assert.doesNotMatch(update, /演进风格/);
   assert.doesNotMatch(update, /公共事实一致性/);
+
+  // 活跃池存在同名损坏非对象键且尚有空位时，本轮仅清理损坏键，绝不与同名角色入池产生 insert + remove 同路径冲突
+  const sameNameCorrupt = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-6月-01日', 地点: '王都' },
+      关系列表: {
+        损坏同名人: { 在场: true, 好感度: 95 },
+      },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {
+            损坏同名人: 'corrupted-string',
+          },
+        },
+      },
+    },
+    nonSysCount: 4,
+  });
+  const sameNamePatches = extractJsonPatches(sameNameCorrupt.update);
+  assert.deepEqual(sameNamePatches, [{ op: 'remove', path: '/事件/群像助手/活跃/损坏同名人' }]);
+  assert.doesNotMatch(sameNameCorrupt.update, /本轮新入池起念/);
 
   // 当关系列表为空（异常态）时，不误删原本合法的活跃池角色
   const emptyRelGuard = renderBoth({
@@ -917,13 +948,16 @@ test('18. 姓名首段简称点名唤醒在场同步（含同姓/短词/非末�
   assert.match(update, /改写任一字段必带 `上次推进日`，地点实质转移时同步更新 `地点`/);
   assert.match(update, /若本轮正进入或处于战斗交锋，优先完整执行战斗与结算，可跳过本同步/);
   assert.doesNotMatch(update, /输出吃紧/);
+  assert.match(update, /阶段只升不降/);
   assert.match(update, /不受同日限制直接置 `阶段: 4` 以便下轮退池/);
-  assert.match(update, /同步改写 `目标`（≤20字）并重定贴合新事务进度的 `阶段`（`1`~`3`），正文事实优先于旧快照/);
+  assert.match(update, /绝不从高阶段倒退回 `1~3` 原地续写新目标，也勿把小队即时日程或委托流程写成个人新目标/);
+  assert.match(update, /仅在阶段 `1~3` 原心愿同线微调时才允许改写 `目标`（≤20字）并保持原 `阶段`/);
   // 离场到期包含时间门路常识与可改写 `目标`
   assert.match(update, /原属短期即应见分晓的事务不可跨越数日仍停在最初动作，应按其身份门路转入后续交涉、借助渠道处置、结果落定或改定下一阶段新目标/);
   assert.match(update, /更新 `阶段`\/`目标`（确有转向时）\/`现状`\/`地点`\/`上次推进日`/);
-  // 入池起念避免零碎杂事
+  // 入池起念避免零碎杂事且不以小队共行日程代充
   assert.match(update, /适合跨数日（流动）或数周（定居）分阶段展开的个人事务或生计规划，避免取当场或数小时内即可了结的零碎杂事/);
+  assert.match(update, /仅写角色独立规划，不以小队眼下共行的委托或即时日程代充/);
 
   // 姓名匹配防误触与边界矩阵（非节拍轮 turnIndex=2）
   const edgeStat = {
@@ -1125,4 +1159,197 @@ test('19. 战斗态双条目真 +0 Token 静音门控（兼容原版与 MOD v1.7
     ],
   });
   assert.match(noUserMultiAiContinue.plot, /重逢自然展露/);
+});
+
+test('20. 退池冷却双轨门控（3天或8轮）、轮换让位、绝对 +0 Token 惰性清理与坏账自愈', () => {
+  // 1) 冷却容器已存在时：禁止整块覆写 /冷却；正常退池按子路径 insert/replace，脏键/孤儿/重逢已活跃残留被顺带清理且不与同轮退池冲突
+  const existingCdStat = {
+    世界: { 时间: '复兴纪元488年-4月-12日', 地点: '风车镇' },
+    关系列表: {
+      刚结案甲: { 在场: true, 好感度: 80 },
+      二次结案乙: { 在场: false, 好感度: 50 },
+      未满期旧人: { 在场: true, 好感度: 70 },
+      仍在池中丁: { 在场: true, 好感度: 60 },
+      被删角色戊: { 在场: false, _隐藏: true },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          刚结案甲: { 类型: '流动', 地点: '风车镇', 阶段: 4, 目标: 'G1', 现状: 'S1', 上次推进日: '复兴纪元488年-4月-12日', 已获知: true },
+          二次结案乙: { 类型: '定居', 地点: '王都', 阶段: 4, 目标: 'G2', 现状: 'S2', 上次推进日: '复兴纪元488年-4月-12日', 已获知: true },
+          仍在池中丁: { 类型: '流动', 地点: '风车镇', 阶段: 1, 目标: 'G3', 现状: 'S3', 上次推进日: '复兴纪元488年-4月-12日', 已获知: true },
+        },
+        冷却: {
+          二次结案乙: { 日: '复兴纪元488年-4月-01日', 轮: 1 }, // 活跃与冷却重名且即将再度退池，不得同轮先删后改，应直接 replace
+          未满期旧人: { 日: '复兴纪元488年-4月-12日', 轮: 10 }, // turnIndex=12 -> 2轮 < 8 且 0天 < 3，保留不删
+          仍在池中丁: { 日: '复兴纪元488年-4月-12日', 轮: 9 }, // 已在活跃池中，冗余清理
+          被删角色戊: { 日: '复兴纪元488年-4月-12日', 轮: 9 }, // 已隐藏，失效清理
+          ' 坏空格 ': { 日: '复兴纪元488年-4月-12日', 轮: 9 },
+          '': { 日: '复兴纪元488年-4月-12日', 轮: 9 },
+          坏数组: [],
+        },
+      },
+    },
+  };
+  const retireWithExistingCd = renderBoth({ statData: existingCdStat, nonSysCount: 24 }); // _turnIndex = 12
+  assert.match(retireWithExistingCd.update, /弧光结案退池（[^）]*并写入退池冷却，请完整输出下方全部 Patch）：/);
+  assert.match(retireWithExistingCd.update, /严禁再对 `\/事件\/群像助手` 或 `\/事件\/群像助手\/活跃`、`\/事件\/群像助手\/冷却` 执行整块 `insert` 或 `replace`/);
+  const cdPatches = extractJsonPatches(retireWithExistingCd.update);
+  assert.deepEqual(
+    cdPatches.find((p) => p.path === '/事件/群像助手/冷却/刚结案甲'),
+    { op: 'insert', path: '/事件/群像助手/冷却/刚结案甲', value: { 日: '复兴纪元488年-4月-12日', 轮: 12 } },
+  );
+  assert.deepEqual(
+    cdPatches.find((p) => p.path === '/事件/群像助手/冷却/二次结案乙'),
+    { op: 'replace', path: '/事件/群像助手/冷却/二次结案乙', value: { 日: '复兴纪元488年-4月-12日', 轮: 12 } },
+  );
+  const cdRemovedPaths = cdPatches.filter((p) => p.op === 'remove').map((p) => p.path);
+  assert.ok(cdRemovedPaths.includes('/事件/群像助手/冷却/仍在池中丁'));
+  assert.ok(cdRemovedPaths.includes('/事件/群像助手/冷却/被删角色戊'));
+  assert.ok(cdRemovedPaths.includes('/事件/群像助手/冷却/ 坏空格 '));
+  assert.ok(cdRemovedPaths.includes('/事件/群像助手/冷却/'));
+  assert.ok(cdRemovedPaths.includes('/事件/群像助手/冷却/坏数组'));
+  assert.ok(!cdRemovedPaths.includes('/事件/群像助手/冷却/二次结案乙'));
+  assert.ok(!cdRemovedPaths.includes('/事件/群像助手/冷却/未满期旧人'));
+
+  // 2) 冷却期内（1天且7轮 < 3天且8轮）：跳过高好感契约者，优先轮换次顺位新人；无其他新人时严格留白 +0 Token
+  const coolingStat = {
+    世界: { 时间: '复兴纪元488年-4月-13日', 地点: '风车镇' },
+    关系列表: {
+      女主契约: { 在场: true, 命定契约: true, 好感度: 100 },
+      新镇民: { 在场: true, 命定契约: false, 好感度: 5, 身份: '杂货店学徒' },
+      离场A: { 在场: false, 好感度: 40 },
+      离场B: { 在场: false, 好感度: 30 },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          离场A: { 类型: '定居', 地点: '风车镇', 阶段: 1, 目标: 'G1', 现状: 'S1', 上次推进日: '复兴纪元488年-4月-13日', 已获知: true },
+          离场B: { 类型: '定居', 地点: '风车镇', 阶段: 1, 目标: 'G2', 现状: 'S2', 上次推进日: '复兴纪元488年-4月-13日', 已获知: true },
+        },
+        冷却: {
+          女主契约: { 日: '复兴纪元488年-4月-12日', 轮: 20 },
+        },
+      },
+    },
+  };
+  const rotatedRes = renderBoth({ statData: coolingStat, nonSysCount: 54 }); // _turnIndex = 27 (turnsElapsed = 7 < 8, daysElapsed = 1 < 3)
+  assert.match(rotatedRes.update, /\* 新镇民（/);
+  assert.doesNotMatch(rotatedRes.update, /\* 女主契约/);
+
+  const noOtherCandidate = structuredClone(coolingStat);
+  delete noOtherCandidate.关系列表.新镇民;
+  const breatherTurn = renderBoth({ statData: noOtherCandidate, nonSysCount: 54 }); // turnIndex=27 非节拍轮
+  assert.equal(breatherTurn.plot, '');
+  assert.equal(breatherTurn.update, '');
+
+  // 3) 即使冷却到期（turnsElapsed >= 8），只要池满且无其他更新任务，严守真 +0 Token 绝不单独为了清理冷却唤醒
+  const fullPoolExpired = structuredClone(noOtherCandidate);
+  fullPoolExpired.世界.时间 = '复兴纪元488年-4月-12日';
+  fullPoolExpired.关系列表.替补1 = { 在场: true, 好感度: 20 };
+  fullPoolExpired.关系列表.替补2 = { 在场: true, 好感度: 20 };
+  fullPoolExpired.事件.群像助手.活跃.替补1 = { 类型: '定居', 地点: '风车镇', 阶段: 1, 目标: 'A', 现状: 'a', 上次推进日: '复兴纪元488年-4月-12日', 已获知: true };
+  fullPoolExpired.事件.群像助手.活跃.替补2 = { 类型: '定居', 地点: '风车镇', 阶段: 1, 目标: 'B', 现状: 'b', 上次推进日: '复兴纪元488年-4月-12日', 已获知: true };
+  const idleExpired = renderBoth({ statData: fullPoolExpired, nonSysCount: 58 }); // _turnIndex = 29 (turnsElapsed=9>=8，非节拍轮)
+  assert.equal(idleExpired.plot, '');
+  assert.equal(idleExpired.update, '');
+
+  // 4) 轮次满 8 轮 或 天数满 3 天 任一条件达标即解冻重选，并顺带清理过期冷却键
+  const unlockByTurn = renderBoth({ statData: noOtherCandidate, nonSysCount: 56 }); // _turnIndex = 28 (turnsElapsed = 8 >= 8)
+  assert.match(unlockByTurn.update, /\* 女主契约/);
+  const turnCleanPatches = extractJsonPatches(unlockByTurn.update);
+  assert.ok(turnCleanPatches.some((p) => p.op === 'remove' && p.path === '/事件/群像助手/冷却/女主契约'));
+
+  const skipThreeDays = structuredClone(noOtherCandidate);
+  skipThreeDays.世界.时间 = '复兴纪元488年-4月-15日'; // daysElapsed = 3 >= 3
+  const unlockByDay = renderBoth({ statData: skipThreeDays, nonSysCount: 42 }); // _turnIndex = 21 (turnsElapsed = 1 < 8)
+  assert.match(unlockByDay.update, /\* 女主契约/);
+  assert.ok(extractJsonPatches(unlockByDay.update).some((p) => p.op === 'remove' && p.path === '/事件/群像助手/冷却/女主契约'));
+
+  // 5) 边界兜底：新对话回合号重置（_turnIndex < 轮）时不崩溃也不误解冻同日冷却，满 3 天正常恢复；日期倒流或双失测坏账不死锁
+  const newChatSameDay = structuredClone(noOtherCandidate);
+  newChatSameDay.世界.时间 = '复兴纪元488年-4月-12日';
+  const stillBlockedNewChat = renderBoth({ statData: newChatSameDay, nonSysCount: 4 }); // _turnIndex = 2 < 20, daysElapsed = 0
+  assert.equal(stillBlockedNewChat.update, '');
+
+  const newChatAfter3Days = structuredClone(newChatSameDay);
+  newChatAfter3Days.世界.时间 = '复兴纪元488年-4月-15日';
+  const unblockedNewChat = renderBoth({ statData: newChatAfter3Days, nonSysCount: 4 });
+  assert.match(unblockedNewChat.update, /\* 女主契约/);
+
+  const corruptedCdStat = structuredClone(noOtherCandidate);
+  corruptedCdStat.事件.群像助手.冷却.女主契约 = { 日: '', 轮: 0 };
+  const unblockedCorrupt = renderBoth({ statData: corruptedCdStat, nonSysCount: 54 });
+  assert.match(unblockedCorrupt.update, /\* 女主契约/);
+  assert.ok(extractJsonPatches(unblockedCorrupt.update).some((p) => p.op === 'remove' && p.path === '/事件/群像助手/冷却/女主契约'));
+
+  // 6) 日期倒流（daysElapsed < 0 且 turnsElapsed < 8）立即解冻并清理；冷却容器为损坏非对象值时用 replace 重建且不误列禁止整块覆写
+  const clockBackwardStat = structuredClone(noOtherCandidate);
+  clockBackwardStat.世界.时间 = '复兴纪元488年-4月-10日'; // 早于 冷却.日 (4月-12日)
+  const unblockedClockBack = renderBoth({ statData: clockBackwardStat, nonSysCount: 42 }); // _turnIndex = 21 (turnsElapsed=1 < 8)
+  assert.match(unblockedClockBack.update, /\* 女主契约/);
+  assert.ok(extractJsonPatches(unblockedClockBack.update).some((p) => p.op === 'remove' && p.path === '/事件/群像助手/冷却/女主契约'));
+
+  const malformedCooldownPropStat = {
+    世界: { 时间: '复兴纪元488年-4月-12日', 地点: '风车镇' },
+    关系列表: { 女主契约: { 在场: true, 好感度: 90 } },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          女主契约: { 类型: '流动', 地点: '风车镇', 阶段: 4, 目标: 'G', 现状: 'S', 上次推进日: '复兴纪元488年-4月-12日', 已获知: true },
+        },
+        冷却: null,
+      },
+    },
+  };
+  const replaceBrokenCdRes = renderBoth({ statData: malformedCooldownPropStat, nonSysCount: 24 });
+  assert.doesNotMatch(replaceBrokenCdRes.update, /`\/事件\/群像助手\/冷却` 执行整块/);
+  const rebuildCdPatch = extractJsonPatches(replaceBrokenCdRes.update).find((p) => p.path === '/事件/群像助手/冷却');
+  assert.deepEqual(rebuildCdPatch, {
+    op: 'replace',
+    path: '/事件/群像助手/冷却',
+    value: { 女主契约: { 日: '复兴纪元488年-4月-12日', 轮: 12 } },
+  });
+
+  // 7) 特殊字符（" \ / ~）角色名写入/替换/清理冷却路径正确，Swipe 重 roll 与首 roll 一致，战斗态仍绝对 +0 Token
+  const specialCdName = '莉娜"红狐"\\A/B~1';
+  const specialCdStat = {
+    世界: { 时间: '复兴纪元488年-4月-12日', 地点: '王都' },
+    主角: { 状态效果: {} },
+    关系列表: {
+      [specialCdName]: { 在场: true, 好感度: 75, 状态效果: {} },
+      过期特殊名: { 在场: true, 好感度: 20 },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          [specialCdName]: { 类型: '流动', 地点: '王都', 阶段: 4, 目标: 'G', 现状: 'S', 上次推进日: '复兴纪元488年-4月-12日', 已获知: true },
+        },
+        冷却: {
+          [specialCdName]: { 日: '复兴纪元488年-4月-01日', 轮: 1 },
+          过期特殊名: { 日: '复兴纪元488年-4月-01日', 轮: 1 },
+        },
+      },
+    },
+  };
+  const specialFirst = renderBoth({ statData: specialCdStat, nonSysCount: 24, lastUserMes: '今天休息。' });
+  const specialSwipe = renderBoth({ statData: specialCdStat, nonSysCount: 25, lastUserMes: '今天休息。', lastAiMes: '旧AI回复' });
+  assert.equal(specialSwipe.plot, specialFirst.plot);
+  assert.equal(specialSwipe.update, specialFirst.update);
+  const specialPatches = extractJsonPatches(specialFirst.update);
+  assert.deepEqual(
+    specialPatches.find((p) => p.path === '/事件/群像助手/冷却/莉娜"红狐"\\A~1B~01'),
+    { op: 'replace', path: '/事件/群像助手/冷却/莉娜"红狐"\\A~1B~01', value: { 日: '复兴纪元488年-4月-12日', 轮: 12 } },
+  );
+  assert.ok(specialPatches.some((p) => p.op === 'remove' && p.path === '/事件/群像助手/冷却/过期特殊名'));
+
+  const combatDuringRetire = structuredClone(specialCdStat);
+  combatDuringRetire.主角.状态效果 = { 战时效果: { 剩余时间: '直至战斗结束' } };
+  const combatMutedRetire = renderBoth({ statData: combatDuringRetire, nonSysCount: 24 });
+  assert.equal(combatMutedRetire.plot, '');
+  assert.equal(combatMutedRetire.update, '');
 });

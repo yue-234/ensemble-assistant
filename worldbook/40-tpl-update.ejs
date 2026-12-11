@@ -4,7 +4,7 @@
 <%_ if (_hasRoot && _hasActiveObj) {
   const _existingNames = _activeEntries.map((e) => e.name);
 _%>
-- 当前状态：`/事件/群像助手` 与 `/事件/群像助手/活跃` 已存在<% if (_existingNames.length) { %>（已有活跃角色：<%- _existingNames.join('、') %>）<% } %>；严禁再对 `/事件/群像助手` 或 `/事件/群像助手/活跃` 执行整块 `insert` 或 `replace`，只允许按下方指定子路径新增或更新具体角色与字段。
+- 当前状态：`/事件/群像助手` 与 `/事件/群像助手/活跃` 已存在<% if (_existingNames.length) { %>（已有活跃角色：<%- _existingNames.join('、') %>）<% } %>；严禁再对 `/事件/群像助手` 或 `/事件/群像助手/活跃`<% if (_hasCooldownObj) { %>、`/事件/群像助手/冷却`<% } %> 执行整块 `insert` 或 `replace`，只允许按下方指定子路径新增或更新具体角色与字段。
 <%_ } _%>
 <%_ if (_hasGenOrAdvance) { _%>
 - 演进风格（温和生活感）：聚焦个人成长、手艺或生计推进、日常烦心事、小目标成败以及人际熟络或小别扭；禁止无故制造突发惨剧、生死危机、反目成仇或永久退场。NPC 彼此间不发展暧昧或恋爱关系。
@@ -21,7 +21,7 @@ _%>
 <%_ if (_newEnrollList.length) { _%>
 - 本轮新入池起念（<% if (_needInitRoot) { %>直接并入上方单条 `insert /事件/群像助手` 的 `活跃` 内，不另写子路径 Patch<% } else if (_needInitActive) { %>直接并入上方单条 `insert /事件/群像助手/活跃` 内，不另写子路径 Patch<% } else { %>按下方各角色对应的子路径 `insert` 模板单独写入，严禁改为整块写入 `/事件/群像助手`<% } %>；对象键固定为 `类型`（仅填 `"定居"` 或 `"流动"`：在当地拥有固定居所、店铺、工坊或任职机构者填 `"定居"`；外地来客、暂住旅店、随队同行或当前居无定所者均填 `"流动"`）、`地点`、`阶段`（固定 `1`）、`目标`、`现状`、`上次推进日`（固定 `"<%- _currentDay || '当前世界日期' %>"`）、`已获知`）：
 <%_ _newEnrollList.forEach((c) => { _%>
-  * <%- c.name %>（<% if (c.suggestType) { %>参考 `类型`：<%- c.suggestType %>（以实际落脚态为准）<% } else { %>`类型`：由你按上述准则二选一自判 `"定居"`/`"流动"`<% } %>｜参考 `地点`：<%- c.suggestLoc || '按上下文记忆填写当前真实地点' %>｜身份：<%- c.identity || '见人设' %><% if (c.hiddenBrief) { %>｜<%- c.hiddenBrief %><% } %>｜固定 `已获知`: `<%- c.present ? 'true' : 'false' %>`）：定 1 个贴合人设、适合跨数日（流动）或数周（定居）分阶段展开的个人事务或生计规划，避免取当场或数小时内即可了结的零碎杂事（`目标` ≤20字，`现状` ≤30字，可顺嘴带一句与其他本地 NPC 的日常往来）<% if (!_needInitRoot && !_needInitActive) { %>；Patch 模板（将所有 `<...>` 占位文本替换为实际内容，其中 `类型` 仅可二选一填入 `"定居"` 或 `"流动"`）：`<%- _fmtPatch({ op: 'insert', path: `/事件/群像助手/活跃/${_escPtr(c.name)}`, value: { 类型: '<定居或流动>', 地点: c.suggestLoc || '<当前真实地点>', 阶段: 1, 目标: '<≤20字小目标>', 现状: '<≤30字现状>', 上次推进日: _currentDay || '当前世界日期', 已获知: c.present } }) %>`<% } %>。
+  * <%- c.name %>（<% if (c.suggestType) { %>参考 `类型`：<%- c.suggestType %>（以实际落脚态为准）<% } else { %>`类型`：由你按上述准则二选一自判 `"定居"`/`"流动"`<% } %>｜参考 `地点`：<%- c.suggestLoc || '按上下文记忆填写当前真实地点' %>｜身份：<%- c.identity || '见人设' %><% if (c.hiddenBrief) { %>｜<%- c.hiddenBrief %><% } %>｜固定 `已获知`: `<%- c.present ? 'true' : 'false' %>`）：定 1 个属于该角色自己的、适合跨数日（流动）或数周（定居）分阶段展开的个人事务或生计规划，避免取当场或数小时内即可了结的零碎杂事（仅写角色独立规划，不以小队眼下共行的委托或即时日程代充；`目标` ≤20字，`现状` ≤30字，可顺嘴带一句与其他本地 NPC 的日常往来）<% if (!_needInitRoot && !_needInitActive) { %>；Patch 模板（将所有 `<...>` 占位文本替换为实际内容，其中 `类型` 仅可二选一填入 `"定居"` 或 `"流动"`）：`<%- _fmtPatch({ op: 'insert', path: `/事件/群像助手/活跃/${_escPtr(c.name)}`, value: { 类型: '<定居或流动>', 地点: c.suggestLoc || '<当前真实地点>', 阶段: 1, 目标: '<≤20字小目标>', 现状: '<≤30字现状>', 上次推进日: _currentDay || '当前世界日期', 已获知: c.present } }) %>`<% } %>。
 <%_ }); _%>
 <%_ } _%>
 <%_ if (_dueAdvanceList.length) { _%>
@@ -33,7 +33,7 @@ _%>
 <%_ if (_presentSyncList.length) { _%>
 - 在场目标按需同步（绝不后台偷跳；若本轮正进入或处于战斗交锋，优先完整执行战斗与结算，可跳过本同步；仅重逢提及后台近况不视为新进展，只执行下方 `已获知` 同步，无实质变动跳过不写）：
   · 更新方式：仅对变化字段按 `/事件/群像助手/活跃/<角色名>/<字段>` 子路径用 `replace` 更新 `目标`/`阶段`/`现状`/`地点` 与 `上次推进日: "<%- _currentDay || '当前世界日期' %>"`（缺失键用 `insert`）；改写任一字段必带 `上次推进日`，地点实质转移时同步更新 `地点`；严禁整块覆写角色对象或连带改动未提及的 `类型`、`已获知` 等原字段。
-  · 阶数与目标：阶段 `1→4` 依次对应起念筹备、着手推进、关键进展或波折、目标彻底落定，同日日常小进展仅更新 `现状`、不因琐事连续跳阶（未完结不置 `4`）；若原 `目标` 已在前文或本轮完整办成或彻底作罢且无续办规划，不受同日限制直接置 `阶段: 4` 以便下轮退池；若已转做另一实质新事务，同步改写 `目标`（≤20字）并重定贴合新事务进度的 `阶段`（`1`~`3`），正文事实优先于旧快照。
+  · 阶数与目标：阶段 `1→4` 依次对应起念筹备、着手推进、关键进展或波折、目标彻底落定，同日日常小进展仅更新 `现状`、不因琐事连续跳阶，且**阶段只升不降**（未完结不置 `4`）；若原 `目标` 已在前文或本轮完整办成、彻底作罢或重心已脱离原目标转入别的新事，**不受同日限制直接置 `阶段: 4` 以便下轮退池**（在 `现状` 写明收尾结果，绝不从高阶段倒退回 `1~3` 原地续写新目标，也勿把小队即时日程或委托流程写成个人新目标）；仅在阶段 `1~3` 原心愿同线微调时才允许改写 `目标`（≤20字）并保持原 `阶段`。
 <%_ _presentSyncList.forEach((c) => { _%>
   * <%- c.name %>（<%- c.type %>｜阶段 <%- c.stage %>/4｜已获知：<%- c.known ? 'true' : 'false' %>｜目标：<%- c.goal %>｜现状：<%- c.status %>｜当前地点：<%- c.loc %>）
 <%_ }); _%>
@@ -45,9 +45,31 @@ _%>
 <%_ }); _%>
 <%_ } _%>
 <%_ if (_retireList.length) { _%>
-- 弧光结案退池（已完成展露、超期归档、角色已移除或清理脏键，本轮移除以释放名额）：
+- 弧光结案退池（已完成展露、超期归档、角色已移除或清理脏键，本轮移除以释放名额<% if (_cooldownAddList.length) { %>并写入退池冷却，请完整输出下方全部 Patch<% } %>）：
 <%_ _retireList.forEach((rawKey) => { _%>
   * <%- rawKey %>：`<%- _fmtPatch({ op: 'remove', path: `/事件/群像助手/活跃/${_escPtr(rawKey)}` }) %>`
+<%_ }); _%>
+<%_ if (_cooldownAddList.length) {
+  const _cdRecVal = { 日: _currentDay || '', 轮: _turnIndex };
+_%>
+<%_ if (!_hasCooldownObj) {
+  const _cdInitMap = {};
+  for (const c of _cooldownAddList) _cdInitMap[c.name] = _cdRecVal;
+_%>
+  * 同步记录退池冷却（<%- _cfg.retireCooldownDays %>天或<%- _cfg.retireCooldownTurns %>轮内不连续重入）：`<%- _fmtPatch({ op: _cooldownPropExists ? 'replace' : 'insert', path: '/事件/群像助手/冷却', value: _cdInitMap }) %>`
+<%_ } else { _%>
+<%_ _cooldownAddList.forEach((c) => {
+  const _cdOp = Object.prototype.hasOwnProperty.call(_cooldownRaw, c.name) ? 'replace' : 'insert';
+_%>
+  * <%- c.name %> 写入退池冷却（<%- _cfg.retireCooldownDays %>天或<%- _cfg.retireCooldownTurns %>轮内不连续重入）：`<%- _fmtPatch({ op: _cdOp, path: `/事件/群像助手/冷却/${_escPtr(c.name)}`, value: _cdRecVal }) %>`
+<%_ }); _%>
+<%_ } _%>
+<%_ } _%>
+<%_ } _%>
+<%_ if (_cooldownCleanList.length) { _%>
+- 过期/失效冷却清理（已满期或角色无效，随本轮顺带移除）：
+<%_ _cooldownCleanList.forEach((rawKey) => { _%>
+  * <%- rawKey %>：`<%- _fmtPatch({ op: 'remove', path: `/事件/群像助手/冷却/${_escPtr(rawKey)}` }) %>`
 <%_ }); _%>
 <%_ } _%>
 </群像状态更新协议><%_ } _%><%_ } _%>

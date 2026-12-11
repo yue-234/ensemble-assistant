@@ -17,19 +17,33 @@ const _hasActiveObj = !!(
   && !Array.isArray(_root['活跃'])
 );
 const _activeRaw = _hasActiveObj ? _root['活跃'] : {};
+const _cooldownPropExists = _hasRoot && Object.prototype.hasOwnProperty.call(_root, '冷却');
+const _hasCooldownObj = !!(
+  _cooldownPropExists
+  && _root['冷却']
+  && typeof _root['冷却'] === 'object'
+  && !Array.isArray(_root['冷却'])
+);
+const _cooldownRaw = _hasCooldownObj ? _root['冷却'] : {};
+
+// 全量玩家消息回合计数（兼容记忆插件隐藏旧楼层，且保证首 roll 与 Swipe 重 roll 100% 一致）
+const _turnIndex = _userMsgs.length > 0 ? _userMsgs.length : Math.floor(_nonSysMsgCount / 2);
 
 const _activeMap = Object.create(null);
 const _activeEntries = [];
 const _retireList = [];
+const _retireNameSet = new Set();
+const _cooldownAddList = [];
 let _orphanRetireCount = 0;
 
 for (const [rawKey, rawRec] of Object.entries(_activeRaw)) {
-  if (!rawKey || _unsafeKeys.has(rawKey)) continue;
+  if (_unsafeKeys.has(rawKey)) continue;
   const name = _txt(rawKey).trim();
   const isDirtyKey = !name || rawKey !== name;
   const isInvalidRec = !rawRec || typeof rawRec !== 'object' || Array.isArray(rawRec);
   if (isDirtyKey || isInvalidRec) {
     _retireList.push(rawKey);
+    if (!isDirtyKey && name) _retireNameSet.add(name);
     _orphanRetireCount += 1;
     continue;
   }
@@ -75,7 +89,47 @@ for (const [rawKey, rawRec] of Object.entries(_activeRaw)) {
   };
   _activeMap[name] = entry;
   _activeEntries.push(entry);
-  if (isRetireDue) _retireList.push(rawKey);
+  if (isRetireDue) {
+    _retireList.push(rawKey);
+    _cooldownAddList.push(entry);
+  }
+}
+
+// 0.5 退池冷却判定与惰性清理（满足天数或玩家回合数其一即解冻；过期记录仅随正常更新流顺带清理，绝不破坏 +0 Token）
+const _cooldownRetiringSet = new Set(_cooldownAddList.map((e) => e.name));
+const _cooldownBlockedSet = new Set();
+const _cooldownCleanList = [];
+
+for (const [rawKey, rawRec] of Object.entries(_cooldownRaw)) {
+  if (_unsafeKeys.has(rawKey)) continue;
+  const name = _txt(rawKey).trim();
+  const isDirtyKey = !name || rawKey !== name;
+  const isInvalidRec = !rawRec || typeof rawRec !== 'object' || Array.isArray(rawRec);
+  if (isDirtyKey || isInvalidRec) {
+    if (!_cooldownRetiringSet.has(rawKey)) _cooldownCleanList.push(rawKey);
+    continue;
+  }
+  if (_activeMap[name] || (_relRawTotal > 0 && !_relMap[name])) {
+    if (!_cooldownRetiringSet.has(name)) _cooldownCleanList.push(rawKey);
+    continue;
+  }
+
+  const cDay = _normalizeDay(rawRec['日'] !== undefined ? rawRec['日'] : rawRec['退池日']);
+  const cTurnRaw = rawRec['轮'] !== undefined ? rawRec['轮'] : rawRec['退池轮'];
+  const cTurnText = _txt(cTurnRaw).trim();
+  const cTurn = Math.trunc(_num(cTurnRaw));
+  const hasValidTurn = cTurnText !== '' && Number.isFinite(cTurn) && cTurn > 0;
+  const daysElapsed = (_currentDay && cDay) ? _diffDays(cDay, _currentDay) : null;
+  const turnsElapsed = (_turnIndex > 0 && hasValidTurn && _turnIndex >= cTurn) ? (_turnIndex - cTurn) : null;
+
+  const expiredByDays = daysElapsed !== null && (daysElapsed >= _cfg.retireCooldownDays || daysElapsed < 0);
+  const expiredByTurns = turnsElapsed !== null && turnsElapsed >= _cfg.retireCooldownTurns;
+  const unmeasurable = daysElapsed === null && turnsElapsed === null;
+  if (expiredByDays || expiredByTurns || unmeasurable) {
+    _cooldownCleanList.push(rawKey);
+  } else {
+    _cooldownBlockedSet.add(name);
+  }
 }
 
 // 1. 重逢自然展露（在场 && 未获知，立即触发，不吃楼层冷却）
@@ -123,7 +177,6 @@ function _isNameMentioned(text, fullName) {
 // 3. 楼层节拍（按全部玩家消息数计算回合，兼容记忆插件隐藏旧楼层，并确保首 roll 与 Swipe 重 roll 100% 一致）
 const _eligiblePresentList = _relList.filter((r) => r.present && !r.muted);
 const _presentCount = _eligiblePresentList.length;
-const _turnIndex = _userMsgs.length > 0 ? _userMsgs.length : Math.floor(_nonSysMsgCount / 2);
 const _beatHit = _turnIndex > 0 && ((_turnIndex - 1) % _cfg.ambientBeatInterval === 0);
 const _showAmbientBeat = _presentCount > 0 && _beatHit;
 
@@ -151,7 +204,7 @@ if (!_mainEventActive && _occupiedSlotCount < _cfg.maxActive) {
   const curPresentInPool = _activeEntries.filter((e) => e.present).length;
   const curAbsentInPool = _curActiveCount - curPresentInPool;
 
-  const poolCands = _relList.filter((r) => !_activeMap[r.name] && !r.muted);
+  const poolCands = _relList.filter((r) => !_activeMap[r.name] && !r.muted && !_cooldownBlockedSet.has(r.name) && !_retireNameSet.has(r.name));
   const presentCands = poolCands.filter((r) => r.present).sort(_sortCandidate);
   const absentCands = poolCands.filter((r) => !r.present).sort(_sortCandidate);
 
