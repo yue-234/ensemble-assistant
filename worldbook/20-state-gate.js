@@ -191,8 +191,8 @@ const _needInitActive = _hasRoot && !_hasActiveObj;
 // 仅在“新入池起念”或“离场推进”时输出演进风格与覆写通则；纯在场同步/纯退池/纯已获知轮保持极简瘦身
 const _hasGenOrAdvance = _newEnrollList.length > 0 || _dueAdvanceList.length > 0;
 const _hasOffstageWrite = _dueAdvanceList.length > 0 || _newEnrollList.some((c) => !c.present);
-const _hasPlotOutput = _emitPlot && (_revealList.length > 0 || _showAmbientBeat);
-const _hasUpdateOutput = _emitUpdate && (
+const _hasPlotOutput = !_inCombat && _emitPlot && (_revealList.length > 0 || _showAmbientBeat);
+const _hasUpdateOutput = !_inCombat && _emitUpdate && (
   _newEnrollList.length > 0
   || _dueAdvanceList.length > 0
   || _presentSyncList.length > 0

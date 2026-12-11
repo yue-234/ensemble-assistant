@@ -393,7 +393,7 @@ test('7. 在场角色冻结后台走表 + 降频防常驻 + 末条用户消息�
   assert.doesNotMatch(mentionedTurn.update, /本轮离场到期推进/);
   assert.doesNotMatch(mentionedTurn.update, /演进风格/);
   assert.doesNotMatch(mentionedTurn.update, /公共事实一致性/);
-  assert.match(mentionedTurn.update, /按子路径用 `replace` 更新 `目标`\/`阶段`\/`现状`\/`地点`/);
+  assert.match(mentionedTurn.update, /按 `\/事件\/群像助手\/活跃\/<角色名>\/<字段>` 子路径用 `replace` 更新 `目标`\/`阶段`\/`现状`\/`地点`/);
   assert.match(mentionedTurn.update, /严禁整块覆写角色对象/);
   assert.match(mentionedTurn.update, /仅重逢提及后台近况不视为新进展/);
 
@@ -912,12 +912,13 @@ test('18. 姓名首段简称点名唤醒在场同步（含同姓/短词/非末�
   assert.doesNotMatch(update, /\* 李·甲（/);
   assert.match(update, /\* 朱利安·凡斯（流动｜当前地点：铜铃旅店｜阶段 1 → 2/);
   assert.match(update, /\* 新镇民（/);
-  // 在场同步包含 `地点` 与联动 `上次推进日` 规则，且支持已完结置 4 与转向改写 `目标`（无嵌套括号）
-  assert.match(update, /更新 `目标`\/`阶段`\/`现状`\/`地点` 与 `上次推进日/);
-  assert.match(update, /缺失键用 `insert`；角色所在地点发生实质转移时同步更新 `地点`，改写任一业务字段须一并更新 `上次推进日`/);
-  assert.match(update, /或角色原目标已在近期或本轮完成收尾\/作罢、或重心已明确转向另一项新事务时/);
-  assert.match(update, /不受同日与单步跳阶限制，直接将 `阶段` 置为 `4` 以便下轮退池/);
-  assert.match(update, /须同步改写 `目标`（≤20字）并重定贴合新事务进度的 `阶段`（`1`~`3`），禁止让新 `现状` 长期挂在过时的旧 `目标` 下/);
+  // 在场同步包含瘦身结构、`地点` 与必带 `上次推进日` 规则，支持已完结置 4、转向改写 `目标` 及战斗交锋软退让（且不带“输出吃紧”偷懒借口）
+  assert.match(update, /子路径用 `replace` 更新 `目标`\/`阶段`\/`现状`\/`地点` 与 `上次推进日/);
+  assert.match(update, /改写任一字段必带 `上次推进日`，地点实质转移时同步更新 `地点`/);
+  assert.match(update, /若本轮正进入或处于战斗交锋，优先完整执行战斗与结算，可跳过本同步/);
+  assert.doesNotMatch(update, /输出吃紧/);
+  assert.match(update, /不受同日限制直接置 `阶段: 4` 以便下轮退池/);
+  assert.match(update, /同步改写 `目标`（≤20字）并重定贴合新事务进度的 `阶段`（`1`~`3`），正文事实优先于旧快照/);
   // 离场到期包含时间门路常识与可改写 `目标`
   assert.match(update, /原属短期即应见分晓的事务不可跨越数日仍停在最初动作，应按其身份门路转入后续交涉、借助渠道处置、结果落定或改定下一阶段新目标/);
   assert.match(update, /更新 `阶段`\/`目标`（确有转向时）\/`现状`\/`地点`\/`上次推进日`/);
@@ -981,4 +982,143 @@ test('18. 姓名首段简称点名唤醒在场同步（含同姓/短词/非末�
   });
   assert.equal(prevTurnOnly.plot, '');
   assert.equal(prevTurnOnly.update, '');
+});
+
+test('19. 战斗态双条目真 +0 Token 静音门控（兼容原版与 MOD v1.7.7 面板、Swipe 一致、防系统摘要与常规状态误判）', () => {
+  const activeBase = {
+    世界: { 时间: '复兴纪元488年-4月-12日', 地点: '风车镇-北坡' },
+    主角: { 状态效果: {} },
+    关系列表: {
+      '米莉安·温德姆': { 在场: true, 好感度: 60, 状态效果: {} },
+      '朱利安·凡斯': { 在场: false, 好感度: 35, 状态效果: { 残留伤口: { 剩余时间: '3回合' } } },
+      '幽灵角色': { 在场: true, _隐藏: true, 好感度: 50, 状态效果: { 隐身战斗: { 剩余时间: '2回合' } } },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          '米莉安·温德姆': { 类型: '流动', 地点: '风车镇-北坡', 阶段: 2, 目标: '打听物价', 现状: '正在清点', 上次推进日: '复兴纪元488年-4月-12日', 已获知: false },
+          '朱利安·凡斯': { 类型: '流动', 地点: '风车镇', 阶段: 1, 目标: '寻找失物', 现状: '四处查探', 上次推进日: '复兴纪元488年-4月-10日', 已获知: true },
+        },
+      },
+    },
+  };
+
+  // 1) 状态误判与异常降级防护：离场/隐藏的 X回合、主角长驻状态、“0回合”及数组/null 异常结构绝不误判为战斗中
+  const nonCombatStatus = structuredClone(activeBase);
+  nonCombatStatus.主角.状态效果 = {
+    世界祝福: { 剩余时间: '永久', 来源: '环境-初始-直至战斗结束前常驻' },
+    轻伤包扎: { 剩余时间: '30分钟', 效果: '直到本场战斗结束前微弱回血' },
+    契约印记: { 剩余时间: '直至解除' },
+    已清零残留: { 剩余时间: '0回合' },
+    异常结构: { 剩余时间: { nested: '2回合' } },
+  };
+  nonCombatStatus.关系列表['米莉安·温德姆'].状态效果 = ['错误数组'];
+  const normalRes = renderBoth({ statData: nonCombatStatus, nonSysCount: 2, lastUserMes: '我们进屋聊聊吧。' });
+  assert.match(normalRes.plot, /群像基调:/);
+  assert.match(normalRes.update, /本轮离场到期推进/);
+
+  // 2) 条件 A：主角或在场未隐藏角色挂有正整数回合或战斗结束计时变体 -> 双条目严格 +0 Token
+  for (const dur of ['4回合', '剩余 2 回合', '直到本场战斗结束']) {
+    const playerCombatStat = structuredClone(activeBase);
+    playerCombatStat.主角.状态效果 = { 战时效果: { 剩余时间: dur } };
+    const combatRes = renderBoth({ statData: playerCombatStat, nonSysCount: 2, lastUserMes: '我继续挥剑劈砍！' });
+    assert.equal(combatRes.plot, '');
+    assert.equal(combatRes.update, '');
+  }
+
+  const partnerCombatStat = structuredClone(activeBase);
+  partnerCombatStat.关系列表['米莉安·温德姆'].状态效果 = { 音符护盾: { 剩余时间: '直至战斗结束' } };
+  const partnerCombatRes = renderBoth({ statData: partnerCombatStat, nonSysCount: 2, lastUserMes: '米莉安帮忙掩护！' });
+  assert.equal(partnerCombatRes.plot, '');
+  assert.equal(partnerCombatRes.update, '');
+
+  // 3) 条件 B（MOD 版）：{资源总结}/{战术动作}/{战前资源推演} 静音，同条或随后出现 {战斗结算} 立即解锁，无结算但下一轮已是纯日常时不跨条误锁
+  for (const modTag of ['{战前资源推演}', '{资源总结}', '{战术动作}']) {
+    const modChat = [
+      { is_system: false, is_user: false, mes: `<action_info>\n${modTag}\n| 状态 |\n</action_info>` },
+      { is_system: false, is_user: true, mes: '拔剑冲上去！' },
+    ];
+    const modRes = renderBoth({ statData: activeBase, chat: modChat });
+    assert.equal(modRes.plot, '');
+    assert.equal(modRes.update, '');
+  }
+
+  // Swipe 重 roll（即使末尾旧 AI 含 {战斗结算}），依然只按末条玩家消息前可见 AI 判定，100% 一致
+  const modPreBattleChat = [
+    { is_system: false, is_user: false, mes: '<action_info>\n{战前资源推演}\n</action_info>' },
+    { is_system: false, is_user: true, mes: '拔剑迎战！' },
+  ];
+  const modTurn1 = renderBoth({ statData: activeBase, chat: modPreBattleChat });
+  const modSwipeDuring = renderBoth({
+    statData: activeBase,
+    chat: [...modPreBattleChat, { is_system: false, is_user: false, mes: '{战斗结算}' }],
+  });
+  assert.equal(modSwipeDuring.plot, '');
+  assert.equal(modSwipeDuring.plot, modTurn1.plot);
+  assert.equal(modSwipeDuring.update, modTurn1.update);
+
+  // 同条先 {战况总览}/{行动顺序} 后 {战斗结算} 且中间夹杂 is_system: true 摘要时准确解锁；若先 {战斗结算} 后另起 {战况总览} 则锁定
+  const modSettledChat = [
+    { is_system: true, is_user: false, mes: '[摘要] 上回触发了 {战前资源推演} 与 {攻击行动} 但尚未写结算' },
+    { is_system: false, is_user: false, mes: '<action_info>\n{战况总览}\n{行动顺序}\n{攻击行动}\n{战斗结算}\n</action_info>' },
+    { is_system: true, is_user: false, mes: '[摘要] 另一段包含 {战况总览} 的系统回顾' },
+    { is_system: false, is_user: true, mes: '走，我们回农会交任务。' },
+  ];
+  const modAfterSettle = renderBoth({ statData: activeBase, chat: modSettledChat });
+  assert.match(modAfterSettle.plot, /重逢自然展露/);
+  assert.match(modAfterSettle.update, /本轮离场到期推进/);
+
+  const reOpenedCombat = renderBoth({
+    statData: activeBase,
+    chat: [
+      { is_system: false, is_user: false, mes: '<action_info>\n{战斗结算}\n...突然伏兵杀出...\n{行动顺序}\n</action_info>' },
+      { is_system: false, is_user: true, mes: '小心伏兵！' },
+    ],
+  });
+  assert.equal(reOpenedCombat.plot, '');
+  assert.equal(reOpenedCombat.update, '');
+
+  // MOD 与原版共同防多吞：前第 2 条含 {攻击行动}/{战况总览} 且无 {战斗结算}，但紧邻上 1 条 AI 已恢复纯日常时不误锁日常轮
+  const modOrOrigPostDaily = renderBoth({
+    statData: activeBase,
+    chat: [
+      { is_system: false, is_user: false, mes: '<action_info>\n{攻击行动}\n| 目标击退 |\n</action_info>' },
+      { is_system: false, is_user: true, mes: '收刀劝住敌方罢手，一起下山。' },
+      { is_system: false, is_user: false, mes: '敌方收手撤走，众人沿山道平安回到镇北农会前。' },
+      { is_system: false, is_user: true, mes: '米莉安，咱们去门口领赏吧。' },
+    ],
+  });
+  assert.match(modOrOrigPostDaily.plot, /重逢自然展露/);
+  assert.match(modOrOrigPostDaily.update, /在场目标按需同步/);
+
+  // 4) 原版 {行动顺序} 紧邻上 1 条 AI 时锁定，且 lastUserIdx === -1（空对话/单条开场白/无user多AI）边界安全不互悖
+  const origTurn = renderBoth({
+    statData: activeBase,
+    chat: [
+      { is_system: false, is_user: false, mes: '<action_info>\n{行动顺序}\n| 序列: A -> B |\n</action_info>' },
+      { is_system: false, is_user: true, mes: '继续攻击！' },
+    ],
+  });
+  assert.equal(origTurn.plot, '');
+  assert.equal(origTurn.update, '');
+
+  const noUserEmpty = renderBoth({ statData: activeBase, chat: [] });
+  assert.match(noUserEmpty.plot, /重逢自然展露/);
+
+  const noUserSingleCombatIntro = renderBoth({
+    statData: activeBase,
+    chat: [{ is_system: false, is_user: false, mes: '<action_info>\n{战况总览}\n</action_info>' }],
+  });
+  assert.equal(noUserSingleCombatIntro.plot, '');
+  assert.equal(noUserSingleCombatIntro.update, '');
+
+  const noUserMultiAiContinue = renderBoth({
+    statData: activeBase,
+    chat: [
+      { is_system: false, is_user: false, mes: '<action_info>\n{战况总览}\n</action_info>' },
+      { is_system: false, is_user: false, mes: '<action_info>\n{战况总览}\n| 回合2 |\n</action_info>' },
+    ],
+  });
+  assert.match(noUserMultiAiContinue.plot, /重逢自然展露/);
 });

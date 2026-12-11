@@ -222,17 +222,33 @@ const _extractVisibleAssets = (rawAssets) => {
   return { items, firstAssetLoc };
 };
 
+// 战斗态状态效果计时判定（严格仅匹配正整数回合 >0 或直至战斗结束；0回合与永久/直至解除不锁定）
+const _combatDurationRe = /^(?:剩余?\s*)?[1-9]\d*\s*回合$|^(?:直至|直到)?(?:本场)?战斗结束$/;
+const _hasCombatStatusEffect = (rawStatus) => {
+  const map = _obj(rawStatus);
+  for (const [k, v] of Object.entries(map)) {
+    if (!k || _unsafeKeys.has(k)) continue;
+    const dur = _txt(_obj(v)['剩余时间']).trim();
+    if (dur && _combatDurationRe.test(dur)) return true;
+  }
+  return false;
+};
+
 // 读取原卡 /关系列表（严格只读）
 const _relRoot = _obj(_sd['关系列表']);
 const _relMap = Object.create(null);
 const _relList = [];
 let _relRawTotal = 0;
+let _hasPartnerCombatStatus = false;
 for (const [rawName, rawVal] of Object.entries(_relRoot)) {
   const name = _txt(rawName).trim();
   if (!name || _unsafeKeys.has(name)) continue;
   if (!rawVal || typeof rawVal !== 'object' || Array.isArray(rawVal)) continue;
   _relRawTotal += 1;
   if (rawVal['_隐藏'] === true) continue;
+  if (!_hasPartnerCombatStatus && rawVal['在场'] === true && _hasCombatStatusEffect(rawVal['状态效果'])) {
+    _hasPartnerCombatStatus = true;
+  }
   const idParts = [];
   const rawId = _txt(rawVal['身份']).trim();
   const rawJob = _txt(rawVal['职业']).trim();
@@ -276,3 +292,40 @@ const _buildHiddenBrief = (rel) => {
   }
   return parts.join('｜');
 };
+
+const _lastIndexOfAny = (text, tokens) => {
+  let maxIdx = -1;
+  for (const t of tokens) {
+    const idx = text.lastIndexOf(t);
+    if (idx > maxIdx) maxIdx = idx;
+  }
+  return maxIdx;
+};
+
+// 战斗态识别（兼容原版与 MOD v1.7.7 战斗协议）：
+// 1) 主角或在场未隐藏伙伴状态效果存在正整数战斗计时（>=1回合 / 直至战斗结束）
+// 2) 末条玩家消息前紧邻 1 条可见 AI 回复处于战前/战中面板流且未出 {战斗结算}（跳过 is_system 摘要；无玩家消息时仅单条开场白纳入，防 Continue+Swipe 不一致及非结算退出多吞）
+const _combatPanelTokens = ['{战前资源推演}', '{资源总结}', '{战况总览}', '{行动顺序}', '{战术动作}', '{攻击行动}'];
+const _inCombat = (() => {
+  const playerObj = _obj(_sd['主角']);
+  if (_hasPartnerCombatStatus || _hasCombatStatusEffect(playerObj['状态效果'])) return true;
+  let lastUserIdx = -1;
+  for (let i = _chatList.length - 1; i >= 0; i -= 1) {
+    if (_chatList[i] && _chatList[i].is_user === true) {
+      lastUserIdx = i;
+      break;
+    }
+  }
+  const priorVisibleAi = lastUserIdx >= 0
+    ? _chatList.slice(0, lastUserIdx).filter((m) => m && !m.is_system && m.is_user === false)
+    : (() => {
+        const allVisibleAi = _chatList.filter((m) => m && !m.is_system && m.is_user === false);
+        return allVisibleAi.length === 1 ? allVisibleAi : [];
+      })();
+  if (!priorVisibleAi.length) return false;
+
+  const last1Text = _txt(priorVisibleAi[priorVisibleAi.length - 1].mes);
+  const startIdx = _lastIndexOfAny(last1Text, _combatPanelTokens);
+  const endIdx = last1Text.lastIndexOf('{战斗结算}');
+  return startIdx !== -1 && startIdx > endIdx;
+})();
