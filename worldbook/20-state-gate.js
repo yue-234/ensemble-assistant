@@ -99,17 +99,38 @@ const _dueAdvanceList = _activeEntries
   })
   .slice(0, _cfg.maxAdvancePerTurn);
 
-// 3. 楼层节拍（按用户非系统消息数计算回合，确保首 roll 与 Swipe 重 roll 100% 一致）
+function _isNameMentioned(text, fullName) {
+  if (!text || !fullName) return false;
+  if (text.includes(fullName)) return true;
+  const stripped = String(fullName).replace(/[（(][^）)]*[）)]/g, ' ').trim();
+  if (stripped && stripped !== fullName && text.includes(stripped)) return true;
+  const firstPart = stripped.split(/[·•・‧･.\s/\\-]+/).find(Boolean) || '';
+  if (!firstPart || firstPart === fullName) return false;
+  if (/^[A-Za-z0-9]+$/.test(firstPart)) {
+    if (firstPart.length < 3) return false;
+    let idx = text.indexOf(firstPart);
+    while (idx !== -1) {
+      const before = idx > 0 ? text[idx - 1] : '';
+      const after = idx + firstPart.length < text.length ? text[idx + firstPart.length] : '';
+      if (!/[A-Za-z0-9]/.test(before) && !/[A-Za-z0-9]/.test(after)) return true;
+      idx = text.indexOf(firstPart, idx + 1);
+    }
+    return false;
+  }
+  return firstPart.length >= 2 && text.includes(firstPart);
+}
+
+// 3. 楼层节拍（按全部玩家消息数计算回合，兼容记忆插件隐藏旧楼层，并确保首 roll 与 Swipe 重 roll 100% 一致）
 const _eligiblePresentList = _relList.filter((r) => r.present && !r.muted);
 const _presentCount = _eligiblePresentList.length;
 const _turnIndex = _userMsgs.length > 0 ? _userMsgs.length : Math.floor(_nonSysMsgCount / 2);
 const _beatHit = _turnIndex > 0 && ((_turnIndex - 1) % _cfg.ambientBeatInterval === 0);
 const _showAmbientBeat = _presentCount > 0 && _beatHit;
 
-// 4. 在场目标按需同步（冻结后台走表；并做降频控制：仅在节拍轮、重逢展露或末条消息提及该角色时渲染，避免平时每轮占位）
+// 4. 在场目标按需同步（冻结后台走表；并做降频控制：仅在节拍轮、重逢展露或末条用户消息提及该角色全名/首段简称时渲染，避免平时每轮占位）
 const _presentSyncList = _activeEntries.filter((e) => {
   if (e.retiring || e.muted || !e.present || e.stage >= 4) return false;
-  return _beatHit || !e.known || (_lastMsgRaw !== '' && _lastMsgRaw.includes(e.name));
+  return _beatHit || !e.known || _isNameMentioned(_lastMsgRaw, e.name);
 });
 
 // 5. 4 人共用池选人入池（在场至多 2 席 + 离场至多 2 席；无离场候选时在场可临时借位，离场不反占在场保留位；单轮至多 1 人）

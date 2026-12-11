@@ -113,7 +113,8 @@ const _chatList = (() => {
 })();
 const _nonSysMsgs = _chatList.filter((m) => m && !m.is_system);
 const _nonSysMsgCount = _nonSysMsgs.length;
-const _userMsgs = _nonSysMsgs.filter((m) => m.is_user === true);
+// 统计全部玩家消息（不过滤 is_system），防止记忆压缩插件隐藏旧楼层后回合计数停滞；_nonSysMsgCount 保留用于对齐《任务助手》待开启过期口径
+const _userMsgs = _chatList.filter((m) => m && m.is_user === true);
 const _lastMsgRaw = _userMsgs.length
   ? _txt(_userMsgs[_userMsgs.length - 1].mes)
   : (_nonSysMsgs.length ? _txt(_nonSysMsgs[_nonSysMsgs.length - 1].mes) : '');
