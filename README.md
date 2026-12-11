@@ -4,11 +4,29 @@
 
 ## 当前状态
 
-- **阶段**：仓库初始化完成，Stage 0 调研规格已定稿（详见 [docs/stage0-spec.md](docs/stage0-spec.md)）。
+- **版本**：`v0.1.0`（Stage 0 最小闭环已实现，待真机三段式验真）。
 - **v0 架构路线**：零前端脚本、纯双 `[mvu_plot]` EJS 世界书（寄生 `stat_data` 的 `/事件/群像助手`，天然免疫重 roll / 分支回溯错位，非触发回合真 `+0 Token`）。
 - **生态兼容**：完全独立运行，对《任务助手》（`quest-assistant`）采取防御性只读礼让与世界书槽位错位对齐（`order: 1160` / `99998`）。
 
-## 文档索引
+## 导入酒馆使用（Stage 0）
 
-- [docs/stage0-spec.md](docs/stage0-spec.md)：v0 最小核心规格、上游底座核查结论与分阶段设计灵感池。
+1. 在 SillyTavern「世界书」界面导入根目录产物 [命定群像助手世界书v0.1.0.json](命定群像助手世界书v0.1.0.json) 并附加到当前《命定之诗》会话（需保持主模型直出 `<UpdateVariable>`，不开启“使用额外模型更新变量”）。
+2. 包含两个自动生效的 `[mvu_plot]` 条目：
+   - `[mvu_plot]群像助手-剧情引导v0.1.0`（`depth: 1, order: 1160`）
+   - `[mvu_plot]群像助手-变量更新v0.1.0`（`depth: 1, order: 99998`）
+
+## 本地开发与校验
+
+```bash
+npm install
+npm run check   # 依次执行构建世界书、LF/同步/铁律自检与全场景 EJS 渲染单测
+```
+
+## 目录结构
+
+- [worldbook/](worldbook/)：按数字顺序拼装的双条目单源 EJS 源码（含读卡适配器、状态门控与双模板）。
+- [build.mjs](build.mjs)：将 `worldbook/*` 导出为标准 SillyTavern 双条目世界书 JSON。
+- [tools/check-repo.mjs](tools/check-repo.mjs)：LF 换行、产物同步、槽位红线与模板铁律自检。
+- [tests/worldbook.test.mjs](tests/worldbook.test.mjs)：基于真实 `ejs` 渲染的全场景单测。
+- [docs/stage0-spec.md](docs/stage0-spec.md)：v0 最小核心规格与后续设计灵感池。
 - [AGENTS.md](AGENTS.md)：项目开发红线与协作约定。

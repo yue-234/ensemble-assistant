@@ -1,0 +1,173 @@
+// === 20-state-gate.js：v0 核心 4 人共用池状态机与双条目门控 ===
+const _hasRoot = !!(
+  _sd['事件']
+  && typeof _sd['事件'] === 'object'
+  && !Array.isArray(_sd['事件'])
+  && Object.prototype.hasOwnProperty.call(_sd['事件'], '群像助手')
+  && _sd['事件']['群像助手']
+  && typeof _sd['事件']['群像助手'] === 'object'
+  && !Array.isArray(_sd['事件']['群像助手'])
+);
+const _root = _hasRoot ? _sd['事件']['群像助手'] : {};
+const _hasActiveObj = !!(
+  _hasRoot
+  && Object.prototype.hasOwnProperty.call(_root, '活跃')
+  && _root['活跃']
+  && typeof _root['活跃'] === 'object'
+  && !Array.isArray(_root['活跃'])
+);
+const _activeRaw = _hasActiveObj ? _root['活跃'] : {};
+
+const _activeMap = Object.create(null);
+const _activeEntries = [];
+const _retireList = [];
+let _orphanRetireCount = 0;
+
+for (const [rawName, rawRec] of Object.entries(_activeRaw)) {
+  const name = _txt(rawName).trim();
+  if (!name || _unsafeKeys.has(name)) continue;
+  if (!rawRec || typeof rawRec !== 'object' || Array.isArray(rawRec)) continue;
+
+  const rel = _relMap[name] || null;
+  if (!rel) {
+    // 当原卡关系列表正常存在、而该活跃角色已被删除或标为 _隐藏 时，自动移出释出名额
+    if (_relRawTotal > 0) {
+      _retireList.push(name);
+      _orphanRetireCount += 1;
+    }
+    continue;
+  }
+
+  const rawType = _txt(rawRec['类型']).trim();
+  const type = rawType === '流动' ? '流动' : '定居';
+  const loc = _txt(rawRec['地点']).trim();
+  const stageNum = Math.trunc(_num(rawRec['阶段']));
+  const stage = stageNum >= 1 && stageNum <= 4 ? stageNum : 1;
+  const goal = _txt(rawRec['目标']).trim();
+  const status = _txt(rawRec['现状']).trim();
+  const lastDay = _normalizeDay(rawRec['上次推进日']);
+  const known = !_isExplicitFalse(rawRec['已获知']);
+  const elapsed = (_currentDay && lastDay) ? _diffDays(lastDay, _currentDay) : null;
+
+  const isRetireDue = !rel.muted && stage >= 4 && (known || (elapsed !== null && elapsed >= _cfg.retireStaleDays));
+  const entry = {
+    name,
+    rel,
+    present: rel.present,
+    muted: rel.muted,
+    type,
+    loc: loc || (rel.present ? _worldLoc : '未知地点'),
+    stage,
+    nextStage: Math.min(4, stage + 1),
+    goal,
+    status,
+    lastDay,
+    known,
+    elapsed,
+    retiring: isRetireDue,
+  };
+  _activeMap[name] = entry;
+  _activeEntries.push(entry);
+  if (isRetireDue) _retireList.push(name);
+}
+
+// 1. 重逢自然展露（在场 && 未获知，立即触发，不吃楼层冷却）
+const _revealList = _activeEntries.filter((e) => !e.retiring && !e.muted && e.present && !e.known);
+const _conditionalRevealList = _revealList;
+
+// 2. 离场到期推进（流动满 2 天 / 定居满 7 天，单轮至多 2 节点）
+const _dueAdvanceList = _activeEntries
+  .filter((e) => {
+    if (e.retiring || e.muted || e.present || e.stage >= 4) return false;
+    if (e.elapsed === null) return false;
+    const threshold = e.type === '流动' ? _cfg.mobileCycleDays : _cfg.settledCycleDays;
+    return e.elapsed >= threshold;
+  })
+  .sort((a, b) => {
+    const ta = a.type === '流动' ? _cfg.mobileCycleDays : _cfg.settledCycleDays;
+    const tb = b.type === '流动' ? _cfg.mobileCycleDays : _cfg.settledCycleDays;
+    const ratioDiff = (b.elapsed / tb) - (a.elapsed / ta);
+    if (ratioDiff !== 0) return ratioDiff;
+    return b.elapsed - a.elapsed;
+  })
+  .slice(0, _cfg.maxAdvancePerTurn);
+
+// 3. 楼层节拍（按非系统回合数每 3 轮触发 1 次，同时供常规生活感与在场同步降频复用）
+const _eligiblePresentList = _relList.filter((r) => r.present && !r.muted);
+const _presentCount = _eligiblePresentList.length;
+const _turnIndex = _nonSysMsgCount > 0 ? Math.ceil(_nonSysMsgCount / 2) : 0;
+const _beatHit = _turnIndex > 0 && ((_turnIndex - 1) % _cfg.ambientBeatInterval === 0);
+const _showAmbientBeat = _presentCount > 0 && _beatHit;
+
+// 4. 在场目标按需同步（冻结后台走表；并做降频控制：仅在节拍轮、重逢展露或末条消息提及该角色时渲染，避免平时每轮占位）
+const _presentSyncList = _activeEntries.filter((e) => {
+  if (e.retiring || e.muted || !e.present || e.stage >= 4) return false;
+  return _beatHit || !e.known || (_lastMsgRaw !== '' && _lastMsgRaw.includes(e.name));
+});
+
+// 5. 4 人共用池选人入池（在场至多 2 席 + 离场保底 2 席；无离场候选时在场可临时借位；单轮至多 1 人）
+const _sortCandidate = (a, b) => {
+  if (a.contracted !== b.contracted) return a.contracted ? -1 : 1;
+  const aHigh = a.affection >= 20;
+  const bHigh = b.affection >= 20;
+  if (aHigh !== bHigh) return aHigh ? -1 : 1;
+  if (a.affection !== b.affection) return b.affection - a.affection;
+  if (a.hasBg !== b.hasBg) return a.hasBg ? -1 : 1;
+  return a.orderIdx - b.orderIdx;
+};
+
+const _newEnrollList = [];
+const _curActiveCount = _activeEntries.length;
+const _occupiedSlotCount = _curActiveCount + _orphanRetireCount;
+if (!_mainEventActive && _occupiedSlotCount < _cfg.maxActive) {
+  const curPresentInPool = _activeEntries.filter((e) => e.present).length;
+  const curAbsentInPool = _curActiveCount - curPresentInPool;
+
+  const poolCands = _relList.filter((r) => !_activeMap[r.name] && !r.muted);
+  const presentCands = poolCands.filter((r) => r.present).sort(_sortCandidate);
+  const absentCands = poolCands.filter((r) => !r.present).sort(_sortCandidate);
+
+  const canEnrollPresent = presentCands.length > 0
+    && (curPresentInPool < _cfg.maxPresentQuota || absentCands.length === 0);
+  const canEnrollAbsent = absentCands.length > 0;
+
+  let picked = null;
+  if (canEnrollPresent && canEnrollAbsent) {
+    // 两侧皆可补时平衡填充；人数相同时优先让身边角色先活起来
+    picked = curPresentInPool <= curAbsentInPool ? presentCands[0] : absentCands[0];
+  } else if (canEnrollPresent) {
+    picked = presentCands[0];
+  } else if (canEnrollAbsent) {
+    picked = absentCands[0];
+  }
+
+  if (picked) {
+    _newEnrollList.push({
+      name: picked.name,
+      present: picked.present,
+      suggestType: picked.suggestType,
+      suggestLoc: picked.present ? _worldLoc : picked.firstAssetLoc,
+      identity: picked.identity,
+      hiddenBrief: _buildHiddenBrief(picked),
+    });
+  }
+}
+
+// 已获知的在场活跃角色挂念（不与重逢展露重复展示）
+const _presentKnownList = _activeEntries.filter((e) => !e.retiring && !e.muted && e.present && e.known);
+
+// 6. 双条目真 +0 Token 门控与按需瘦身开关
+const _needInitRoot = !_hasRoot;
+const _needInitActive = _hasRoot && !_hasActiveObj;
+// 仅在“新入池起念”或“离场推进”时输出演进风格与覆写通则；纯在场同步/纯退池/纯已获知轮保持极简瘦身
+const _hasGenOrAdvance = _newEnrollList.length > 0 || _dueAdvanceList.length > 0;
+const _hasOffstageWrite = _dueAdvanceList.length > 0 || _newEnrollList.some((c) => !c.present);
+const _hasPlotOutput = _emitPlot && (_revealList.length > 0 || _showAmbientBeat);
+const _hasUpdateOutput = _emitUpdate && (
+  _newEnrollList.length > 0
+  || _dueAdvanceList.length > 0
+  || _presentSyncList.length > 0
+  || _conditionalRevealList.length > 0
+  || _retireList.length > 0
+);
+_%>

@@ -1,0 +1,95 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  PLOT_ORDER,
+  UPDATE_ORDER,
+  VERSION,
+  assembleWorldbookSource,
+  buildWorldbookJson,
+  worldbookFilename,
+} from '../build.mjs';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT = path.resolve(__dirname, '..');
+
+const IGNORE_DIRS = new Set(['.git', 'node_modules', 'dist', 'coverage']);
+const TEXT_EXTS = new Set(['.js', '.mjs', '.ejs', '.json', '.md', '.txt', '.yml', '.yaml', '.gitattributes', '.gitignore']);
+
+function walk(dir, out = []) {
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (IGNORE_DIRS.has(ent.name)) continue;
+    const full = path.join(dir, ent.name);
+    if (ent.isDirectory()) {
+      walk(full, out);
+    } else {
+      const ext = path.extname(ent.name).toLowerCase();
+      if (TEXT_EXTS.has(ext) || TEXT_EXTS.has(ent.name)) out.push(full);
+    }
+  }
+  return out;
+}
+
+const errors = [];
+
+// 1. 全仓库 LF 换行校验
+for (const file of walk(ROOT)) {
+  const buf = fs.readFileSync(file);
+  if (buf.includes(0x0d)) {
+    errors.push(`发现 CRLF 换行：${path.relative(ROOT, file)}`);
+  }
+}
+
+// 2. 导出世界书与源码同步校验 + 槽位红线校验
+const outName = worldbookFilename(VERSION);
+const outPath = path.join(ROOT, outName);
+if (!fs.existsSync(outPath)) {
+  errors.push(`缺少世界书导出产物：${outName}（请先运行 npm run build）`);
+} else {
+  const expected = `${JSON.stringify(buildWorldbookJson(assembleWorldbookSource(), VERSION), null, 2)}\n`;
+  const actual = fs.readFileSync(outPath, 'utf8');
+  if (actual !== expected) {
+    errors.push(`世界书导出产物 ${outName} 与 worldbook/* 源码不同步，请重新运行 npm run build`);
+  }
+  const parsed = JSON.parse(actual);
+  const e0 = parsed.entries?.['0'];
+  const e1 = parsed.entries?.['1'];
+  if (!e0 || !e1) {
+    errors.push('导出世界书缺少双条目 entries["0"] / entries["1"]');
+  } else {
+    for (const [label, entry, expectOrder] of [
+      ['剧情引导', e0, PLOT_ORDER],
+      ['变量更新', e1, UPDATE_ORDER],
+    ]) {
+      if (entry.position !== 4 || entry.role !== 0 || entry.depth !== 1 || entry.constant !== true) {
+        errors.push(`${label} 条目槽位配置不符合 position=4/role=0/depth=1/constant=true`);
+      }
+      if (entry.order !== expectOrder) {
+        errors.push(`${label} 条目 order 应为 ${expectOrder}，实际为 ${entry.order}`);
+      }
+      if (!String(entry.comment || '').startsWith('[mvu_plot]')) {
+        errors.push(`${label} 条目 comment 必须以 [mvu_plot] 开头`);
+      }
+    }
+  }
+}
+
+// 3. 模板撰写铁律校验（防白熊具象例子渗入正式模板）
+const forbiddenTemplateExamples = ['东门', '进面粉', '失火', '封城', '公开暴动', '喝茶'];
+for (const tplFile of ['30-tpl-plot.ejs', '40-tpl-update.ejs']) {
+  const tplText = fs.readFileSync(path.join(ROOT, 'worldbook', tplFile), 'utf8');
+  for (const word of forbiddenTemplateExamples) {
+    if (tplText.includes(word)) {
+      errors.push(`模板 ${tplFile} 违反零具象举例铁律，出现词：${word}`);
+    }
+  }
+}
+
+if (errors.length) {
+  console.error('[check-repo] 校验失败：');
+  for (const err of errors) console.error(`  - ${err}`);
+  process.exit(1);
+}
+
+console.log(`[check-repo] 全部通过（LF 换行 / ${outName} 同步 / 槽位 1160 & 99998 / 模板零具象举例）`);
