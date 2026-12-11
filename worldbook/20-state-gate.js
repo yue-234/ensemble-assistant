@@ -112,7 +112,7 @@ const _presentSyncList = _activeEntries.filter((e) => {
   return _beatHit || !e.known || (_lastMsgRaw !== '' && _lastMsgRaw.includes(e.name));
 });
 
-// 5. 4 人共用池选人入池（在场至多 2 席 + 离场保底 2 席；无离场候选时在场可临时借位；单轮至多 1 人）
+// 5. 4 人共用池选人入池（在场至多 2 席 + 离场至多 2 席；无离场候选时在场可临时借位，离场不反占在场保留位；单轮至多 1 人）
 const _sortCandidate = (a, b) => {
   if (a.contracted !== b.contracted) return a.contracted ? -1 : 1;
   const aHigh = a.affection >= 20;
@@ -136,7 +136,8 @@ if (!_mainEventActive && _occupiedSlotCount < _cfg.maxActive) {
 
   const canEnrollPresent = presentCands.length > 0
     && (curPresentInPool < _cfg.maxPresentQuota || absentCands.length === 0);
-  const canEnrollAbsent = absentCands.length > 0;
+  const canEnrollAbsent = absentCands.length > 0
+    && curAbsentInPool < _cfg.maxAbsentQuota;
 
   let picked = null;
   if (canEnrollPresent && canEnrollAbsent) {

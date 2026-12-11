@@ -164,8 +164,8 @@ test('3. 开局首次初始化无冲突路径指令、含完整 7 字段契约�
   assert.match(update, /首次初始化：直接用 1 条 `insert` 创建 `\/事件\/群像助手`/);
   assert.match(update, /直接并入上方单条 `insert \/事件\/群像助手` 的 `活跃` 内，不另写子路径 Patch/);
   assert.doesNotMatch(update, /对 `\/事件\/群像助手\/活跃\/<角色名>` 执行 `insert`/);
-  assert.match(update, /对象键固定为 `类型`（`"定居"`\/`"流动"`）、`地点`、`阶段`（固定 `1`）、`目标`、`现状`、`上次推进日`（固定 `"复兴纪元488年-4月-16日"`）、`已获知`/);
-  assert.match(update, /\* 契约在场（建议 `类型`：流动｜参考 `地点`：银松镇｜身份：游侠｜固定 `已获知`: `true`）/);
+  assert.match(update, /对象键固定为 `类型`（仅填 `"定居"` 或 `"流动"`：[^）]+）、`地点`、`阶段`（固定 `1`）、`目标`、`现状`、`上次推进日`（固定 `"复兴纪元488年-4月-16日"`）、`已获知`/);
+  assert.match(update, /\* 契约在场（参考 `类型`：流动（以实际落脚态为准）｜参考 `地点`：银松镇｜身份：游侠｜固定 `已获知`: `true`）/);
   assert.doesNotMatch(update, /普通在场/);
   assert.doesNotMatch(update, /高好感离场/);
   assert.doesNotMatch(update, /隐藏角色/);
@@ -221,7 +221,32 @@ test('4. 4 人共用池硬配额、平衡交替填充、排序链路与临时借
     },
     nonSysCount: 4,
   });
-  assert.match(resBorrow.update, /\* 在场3（建议 `类型`：定居｜参考 `地点`：银松镇/);
+  assert.match(resBorrow.update, /\* 在场3（参考 `类型`：定居（以实际落脚态为准）｜参考 `地点`：银松镇/);
+
+  // 1 在场 + 2 离场且无第 2 名在场候选，离场已达 2 席上限时不反占第 4 个在场保留位
+  const noAbsentBorrow = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-4月-16日', 地点: '银松镇' },
+      关系列表: {
+        在场1: { 在场: true, 好感度: 60 },
+        离场1: { 在场: false, 好感度: 50 },
+        离场2: { 在场: false, 好感度: 45 },
+        离场3: { 在场: false, 好感度: 40 },
+      },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {
+            在场1: { 类型: '流动', 地点: '银松镇', 阶段: 1, 目标: 'A', 现状: 'a', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true },
+            离场1: { 类型: '定居', 地点: '银松镇', 阶段: 1, 目标: 'B', 现状: 'b', 上次推进日: '复兴纪元488年-4月-16日', 已获知: false },
+            离场2: { 类型: '定居', 地点: '银松镇', 阶段: 1, 目标: 'C', 现状: 'c', 上次推进日: '复兴纪元488年-4月-16日', 已获知: false },
+          },
+        },
+      },
+    },
+    nonSysCount: 4,
+  });
+  assert.equal(noAbsentBorrow.update, '');
 });
 
 test('5. 离场非契约透传喜爱/短背景/优先带位置资产，绝不泄露 _隐藏 资产', () => {
@@ -630,7 +655,7 @@ test('14. 字符串化 stat_data 与缺失 SillyTavern 上下文时稳健降级�
   });
   const ok = renderBoth({ statData: jsonStr, noST: true });
   assert.equal(ok.plot, '');
-  assert.match(ok.update, /\* 旅人乙（建议 `类型`：流动/);
+  assert.match(ok.update, /\* 旅人乙（参考 `类型`：流动（以实际落脚态为准）/);
 
   const broken = renderBoth({ statData: '{bad-json', noST: true });
   assert.equal(broken.plot, '');
@@ -672,12 +697,44 @@ test('15. 第 2 轮已建根与活跃容器时，声明已有成员、严禁整�
   assert.match(update, /\* 米莉安·温德姆（定居｜阶段 1\/4｜已获知：true｜目标：/);
   assert.match(update, /严禁整块覆写角色对象或连带改动未提及的 `类型`、`已获知` 等原字段/);
 
+  assert.match(update, /阶段 `1→4` 依次对应起念筹备、着手推进、关键进展或波折、目标彻底落定，同日日常小进展仅更新 `现状`、不因琐事连续跳阶/);
+
   const patches = extractJsonPatches(update);
   assert.equal(patches.length, 1);
   assert.equal(patches[0].op, 'insert');
   assert.equal(patches[0].path, '/事件/群像助手/活跃/德莱恩·托尔');
   assert.deepEqual(Object.keys(patches[0].value), ['类型', '地点', '阶段', '目标', '现状', '上次推进日', '已获知']);
+  assert.equal(patches[0].value['类型'], '<定居或流动>');
   assert.equal(patches[0].value['阶段'], 1);
   assert.equal(patches[0].value['上次推进日'], '复兴纪元488年-4月-9日');
   assert.equal(patches[0].value['已获知'], false);
+});
+
+test('16. 贵族千金/未明确角色不硬塞定居默认值，模板提供实体锚点准则与双选占位', () => {
+  const { update } = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-4月-16日', 地点: '风车镇' },
+      关系列表: {
+        在场旅人: { 在场: true, 好感度: 50, 身份: '伯爵千金' },
+        待定新客: { 在场: false, 好感度: 30, 身份: '贵族' },
+      },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {
+            在场旅人: { 类型: '流动', 地点: '风车镇', 阶段: 1, 目标: 'G', 现状: 'S', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true },
+          },
+        },
+      },
+    },
+    nonSysCount: 4,
+  });
+
+  assert.match(update, /在当地拥有固定居所、店铺、工坊或任职机构者填 `"定居"`；外地来客、暂住旅店、随队同行或当前居无定所者均填 `"流动"`/);
+  assert.match(update, /\* 待定新客（`类型`：由你按上述准则二选一自判 `"定居"`\/`"流动"`/);
+  assert.doesNotMatch(update, /参考 `类型`：定居/);
+
+  const patches = extractJsonPatches(update);
+  assert.equal(patches.length, 1);
+  assert.equal(patches[0].value['类型'], '<定居或流动>');
 });

@@ -175,13 +175,15 @@ const _bondMutedSet = (() => {
   return muted;
 })();
 
-const _mobileKeywordRe = /冒险者|佣兵|游侠|行商|骑士|旅人|赏金|猎人|探索者|流浪|斥候|海盗|盗贼|刺客|信使|镖师|商队|巡游/;
-const _settledKeywordRe = /店主|老板|侍女|女仆|领主|夫人|学者|工匠|铁匠|医师|医生|牧师|修女|管家|酒馆|旅店|接待|书记|官员|贵族|市长|镇长|教师|导师|祭司|药师|裁缝|厨师|守卫|农民|学徒/;
+const _mobileKeywordRe = /冒险者|佣兵|游侠|行商|骑士|旅人|旅行|游历|旅途|吟游|剑士|离家|赏金|猎人|探索者|流浪|漂泊|远行|过客|斥候|海盗|盗贼|刺客|信使|镖师|商队|巡游/;
+const _settledKeywordRe = /店主|老板|掌柜|店员|侍女|女仆|领主|夫人|学者|工匠|铁匠|医师|医生|牧师|修女|管家|接待|书记|官员|核验官|市长|镇长|教师|导师|祭司|药师|裁缝|厨师|守卫|农民|学徒/;
 const _suggestType = (identityText) => {
   const s = _txt(identityText);
-  if (_mobileKeywordRe.test(s)) return '流动';
-  if (_settledKeywordRe.test(s)) return '定居';
-  return '定居';
+  const isMobile = _mobileKeywordRe.test(s);
+  const isSettled = _settledKeywordRe.test(s);
+  if (isMobile && !isSettled) return '流动';
+  if (isSettled && !isMobile) return '定居';
+  return '';
 };
 
 const _formatLikes = (raw) => {
