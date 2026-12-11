@@ -222,8 +222,8 @@ const _extractVisibleAssets = (rawAssets) => {
   return { items, firstAssetLoc };
 };
 
-// 战斗态状态效果计时判定（严格仅匹配正整数回合 >0 或直至战斗结束；0回合与永久/直至解除不锁定）
-const _combatDurationRe = /^(?:剩余?\s*)?[1-9]\d*\s*回合$|^(?:直至|直到)?(?:本场)?战斗结束$/;
+// 战斗态状态效果计时判定（仅匹配仅限战斗独占的“直至战斗结束”变体，避免日常 X回合 如食物中毒/昏迷/受伤误锁）
+const _combatDurationRe = /^(?:直至|直到)?(?:本场)?战斗结束$/;
 const _hasCombatStatusEffect = (rawStatus) => {
   const map = _obj(rawStatus);
   for (const [k, v] of Object.entries(map)) {
@@ -303,7 +303,7 @@ const _lastIndexOfAny = (text, tokens) => {
 };
 
 // 战斗态识别（兼容原版与 MOD v1.7.7 战斗协议）：
-// 1) 主角或在场未隐藏伙伴状态效果存在正整数战斗计时（>=1回合 / 直至战斗结束）
+// 1) 主角或在场未隐藏伙伴状态效果存在战斗独占计时（直至战斗结束 / 直到本场战斗结束，不匹配通用 X回合）
 // 2) 末条玩家消息前紧邻 1 条可见 AI 回复处于战前/战中面板流且未出 {战斗结算}（跳过 is_system 摘要；无玩家消息时仅单条开场白纳入，防 Continue+Swipe 不一致及非结算退出多吞）
 const _combatPanelTokens = ['{战前资源推演}', '{资源总结}', '{战况总览}', '{行动顺序}', '{战术动作}', '{攻击行动}'];
 const _inCombat = (() => {
