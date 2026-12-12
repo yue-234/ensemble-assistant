@@ -397,8 +397,8 @@ test('7. 在场角色冻结后台走表 + 降频防常驻 + 末条用户消息�
   assert.doesNotMatch(mentionedTurn.update, /本轮离场到期推进/);
   assert.doesNotMatch(mentionedTurn.update, /演进风格/);
   assert.doesNotMatch(mentionedTurn.update, /公共事实一致性/);
-  assert.match(mentionedTurn.update, /按 `\/事件\/群像助手\/活跃\/<角色名>\/<字段>` 子路径用 `replace` 更新 `目标`\/`阶段`\/`现状`\/`地点`/);
-  assert.match(mentionedTurn.update, /严禁整块覆写角色对象/);
+  assert.match(mentionedTurn.update, /按 `\/事件\/群像助手\/活跃\/<角色名>\/<字段>` 子路径用 `replace` 更新 `阶段`\/`现状`\/`地点`/);
+  assert.match(mentionedTurn.update, /严禁整块覆写角色对象，严禁半途改写已定的 `目标`/);
   assert.match(mentionedTurn.update, /仅重逢提及后台近况不视为新进展/);
 
   // 节拍轮（turn 1）即使未点名也正常放行极简同步
@@ -746,7 +746,7 @@ test('15. 第 2 轮已建根与活跃容器时，声明已有成员、严禁整�
   assert.match(update, /当前状态：`\/事件\/群像助手` 与 `\/事件\/群像助手\/活跃` 已存在（已有活跃角色：米莉安·温德姆）；严禁再对 `\/事件\/群像助手` 或 `\/事件\/群像助手\/活跃` 执行整块 `insert` 或 `replace`/);
   assert.match(update, /按下方各角色对应的子路径 `insert` 模板单独写入，严禁改为整块写入 `\/事件\/群像助手`/);
   assert.match(update, /\* 米莉安·温德姆（定居｜阶段 1\/4｜已获知：true｜目标：/);
-  assert.match(update, /严禁整块覆写角色对象或连带改动未提及的 `类型`、`已获知` 等原字段/);
+  assert.match(update, /严禁整块覆写角色对象，严禁半途改写已定的 `目标` 或连带改动未提及的 `类型`、`已获知` 等原字段/);
 
   assert.match(update, /阶段 `1→4` 依次对应起念筹备、着手推进、关键进展或波折、目标彻底落定，同日日常小进展仅更新 `现状`、不因琐事连续跳阶/);
 
@@ -947,18 +947,22 @@ test('18. 姓名首段简称点名唤醒在场同步（含同姓/短词/非末�
   assert.doesNotMatch(update, /\* 李·甲（/);
   assert.match(update, /\* 朱利安·凡斯（流动｜当前地点：铜铃旅店｜阶段 1 → 2/);
   assert.match(update, /\* 新镇民（/);
-  // 在场同步包含瘦身结构、`地点` 与必带 `上次推进日` 规则，支持已完结置 4、转向改写 `目标` 及战斗交锋软退让（且不带“输出吃紧”偷懒借口）
-  assert.match(update, /子路径用 `replace` 更新 `目标`\/`阶段`\/`现状`\/`地点` 与 `上次推进日/);
+  // 在场同步包含瘦身结构、`地点` 与必带 `上次推进日` 规则，锁定原 `目标` 不半途改写、已完结/转向直置 4 及战斗交锋软退让（且不带“输出吃紧”偷懒借口）
+  assert.match(update, /子路径用 `replace` 更新 `阶段`\/`现状`\/`地点` 与 `上次推进日/);
+  assert.match(update, /严禁半途改写已定的 `目标`/);
   assert.match(update, /改写任一字段必带 `上次推进日`，地点实质转移时同步更新 `地点`/);
   assert.match(update, /若本轮正进入或处于战斗交锋，优先完整执行战斗与结算，可跳过本同步/);
   assert.doesNotMatch(update, /输出吃紧/);
   assert.match(update, /阶段只升不降/);
+  assert.match(update, /个人目标尚在推进中时不置 `4`/);
+  assert.match(update, /一轮入池始终只围绕原 `目标` 推进，严禁半途借原槽换写新目标/);
+  assert.match(update, /原过渡目标已告一段落并转入别的新事或小队正式委托（勿以小队委托尚未结束视作原目标未完结）/);
   assert.match(update, /不受同日限制直接置 `阶段: 4` 以便下轮退池/);
-  assert.match(update, /绝不从高阶段倒退回 `1~3` 原地续写新目标，也勿把小队即时日程或委托流程写成个人新目标/);
-  assert.match(update, /仅在阶段 `1~3` 原心愿同线微调时才允许改写 `目标`（≤20字）并保持原 `阶段`/);
-  // 离场到期包含时间门路常识与可改写 `目标`
-  assert.match(update, /原属短期即应见分晓的事务不可跨越数日仍停在最初动作，应按其身份门路转入后续交涉、借助渠道处置、结果落定或改定下一阶段新目标/);
-  assert.match(update, /更新 `阶段`\/`目标`（确有转向时）\/`现状`\/`地点`\/`上次推进日`/);
+  assert.match(update, /绝不从高阶段倒退回 `1~3` 原地续写或把小队即时日程\/委托流程写成个人目标/);
+  assert.doesNotMatch(update, /仅在阶段 `1~3` 原心愿同线微调时才允许改写 `目标`/);
+  // 离场到期包含时间门路常识与“同脉络顺延微调、禁止跨行当跳槽”约束
+  assert.match(update, /原属短期即应见分晓的事务不可跨越数日仍停在最初动作，应按其身份门路转入后续交涉、借助渠道处置、结果落定，或沿原目标同一事务脉络转入深化与波折转折（禁止跳往毫不相干的新事务，若已脱离原主线应直接推至 `4` 结案）/);
+  assert.match(update, /更新 `阶段`\/`目标`（仅限同一脉络顺延微调）\/`现状`\/`地点`\/`上次推进日`/);
   // 入池起念避免零碎杂事且不以小队共行日程代充
   assert.match(update, /适合跨数日（流动）或数周（定居）分阶段展开的个人事务或生计规划，避免取当场或数小时内即可了结的零碎杂事/);
   assert.match(update, /仅写角色独立规划，不以小队眼下共行的委托或即时日程代充/);
