@@ -8,10 +8,13 @@
     - <%- c.name %>（目标：<%- c.goal %>）：<%- c.status %>
 <%_ }); _%>
 <%_ } _%>
-<%_ if (_showAmbientBeat && _presentKnownList.length) { _%>
-  在场角色手头挂念（顺势呼应即可，无合适契机可暂缓不提）:
+<%_ if (_showPresentGoalBeat) {
+  const _hasStalePresent = _presentKnownList.some((c) => c.stalePresent);
+_%>
+  在场角色手头挂念（顺势呼应即可；无硬性时效或可顺路兼顾者只顺嘴带过或顺路推进，勿强求约定或暂离；仅路线、时效确与 <user> 动向硬冲突时，同轮至多 1 人按亲疏、独立度与阶段缓急温和协商，勿争执排队，已约暂缓者于眼下该事务收尾前勿重复催促<% if (_hasStalePresent) { %>，但该事务已了或已搁置多日且当下无紧要事务时可温和重提或改期放下、勿无限挂起<% } %>：亲近非急者先配合并约好事毕续办；两难者先同行本段再暂离独办；仅非深绑定极独立、或达关键节点确属急事且非危急时，方事先告别并约定另行会合；择暂离或事前告别须写出实际离开当前场景的去向，已于前文离场独办者勿再凭空出声）:
+<%_ const _stageLabels = { 1: '起念筹备', 2: '着手推进', 3: '关键节点', 4: '待收尾' }; _%>
 <%_ _presentKnownList.forEach((c) => { _%>
-    - <%- c.name %>（目标：<%- c.goal %>）：<%- c.status %>
+    - <%- c.name %>（<%- _stageLabels[c.stage] || ('阶段' + c.stage) %><% if (c.stalePresent) { %>｜已搁置<%- c.elapsed %>天<% } %>｜目标：<%- c.goal %>）：<%- c.status %>
 <%_ }); _%>
 <%_ } _%>
 </群像动态><%_ } _%>

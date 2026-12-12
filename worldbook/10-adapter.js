@@ -116,11 +116,34 @@ const _nonSysMsgCount = _nonSysMsgs.length;
 const _hiddenUserMsgCount = _chatList.filter((m) => m && m.is_system && m.is_user === true).length;
 // 对齐《任务助手》长周期轨道公式（非系统可见消息数 + 已隐藏玩家楼层数 × 2），开启柏宝书等滚动隐藏时免疫冻结且不被系统摘要虚增
 const _bondProgressMsgCount = _nonSysMsgCount + _hiddenUserMsgCount * 2;
+const _stripHiddenBlocks = (raw) => _txt(raw)
+  .replace(/<UpdateVariable>[\s\S]*?<\/UpdateVariable>/gi, ' ')
+  .replace(/<think>[\s\S]*?<\/think>/gi, ' ')
+  .replace(/<thinking>[\s\S]*?<\/thinking>/gi, ' ')
+  .replace(/<thought>[\s\S]*?<\/thought>/gi, ' ')
+  .replace(/<details\b[^>]*>[\s\S]*?<\/details>/gi, ' ')
+  .replace(/<!--[\s\S]*?-->/g, ' ');
 // 统计全部玩家消息（不过滤 is_system），防止记忆压缩插件隐藏旧楼层后回合计数停滞
 const _userMsgs = _chatList.filter((m) => m && m.is_user === true);
 const _lastMsgRaw = _userMsgs.length
-  ? _txt(_userMsgs[_userMsgs.length - 1].mes)
-  : (_nonSysMsgs.length ? _txt(_nonSysMsgs[_nonSysMsgs.length - 1].mes) : '');
+  ? _stripHiddenBlocks(_userMsgs[_userMsgs.length - 1].mes)
+  : (_nonSysMsgs.length === 1 ? _stripHiddenBlocks(_nonSysMsgs[0].mes) : '');
+let _lastUserIdx = -1;
+for (let i = _chatList.length - 1; i >= 0; i -= 1) {
+  if (_chatList[i] && _chatList[i].is_user === true) {
+    _lastUserIdx = i;
+    break;
+  }
+}
+const _recentVisibleMsgs = (() => {
+  const base = _lastUserIdx >= 0
+    ? _chatList.slice(0, _lastUserIdx + 1).filter((m) => m && !m.is_system)
+    : (_nonSysMsgs.length === 1 ? _nonSysMsgs : []);
+  return base.slice(-_cfg.recentMentionWindow).map((m) => ({
+    text: _stripHiddenBlocks(m.mes),
+    isUser: m.is_user === true,
+  }));
+})();
 
 const _world = _obj(_sd['世界']);
 const _currentDay = _normalizeDay(_world['时间']);
@@ -309,17 +332,10 @@ const _combatPanelTokens = ['{战前资源推演}', '{资源总结}', '{战况�
 const _inCombat = (() => {
   const playerObj = _obj(_sd['主角']);
   if (_hasPartnerCombatStatus || _hasCombatStatusEffect(playerObj['状态效果'])) return true;
-  let lastUserIdx = -1;
-  for (let i = _chatList.length - 1; i >= 0; i -= 1) {
-    if (_chatList[i] && _chatList[i].is_user === true) {
-      lastUserIdx = i;
-      break;
-    }
-  }
-  const priorVisibleAi = lastUserIdx >= 0
-    ? _chatList.slice(0, lastUserIdx).filter((m) => m && !m.is_system && m.is_user === false)
+  const priorVisibleAi = _lastUserIdx >= 0
+    ? _chatList.slice(0, _lastUserIdx).filter((m) => m && !m.is_system && m.is_user === false)
     : (() => {
-        const allVisibleAi = _chatList.filter((m) => m && !m.is_system && m.is_user === false);
+        const allVisibleAi = _nonSysMsgs.filter((m) => m.is_user === false);
         return allVisibleAi.length === 1 ? allVisibleAi : [];
       })();
   if (!priorVisibleAi.length) return false;

@@ -1,4 +1,4 @@
-// === 20-state-gate.js：v0 核心 4 人共用池状态机与双条目门控 ===
+// === 20-state-gate.js：v0 核心 6 人共用池状态机与双条目门控 ===
 const _hasRoot = !!(
   _sd['事件']
   && typeof _sd['事件'] === 'object'
@@ -70,6 +70,8 @@ for (const [rawKey, rawRec] of Object.entries(_activeRaw)) {
   const elapsed = (_currentDay && lastDay) ? _diffDays(lastDay, _currentDay) : null;
 
   const isRetireDue = !rel.muted && stage >= 4 && (known || (elapsed !== null && elapsed >= _cfg.retireStaleDays));
+  const stalePresent = !rel.muted && !isRetireDue && rel.present && known && stage < 4
+    && elapsed !== null && elapsed >= _cfg.presentStaleDays;
   const entry = {
     rawKey,
     name,
@@ -86,6 +88,7 @@ for (const [rawKey, rawRec] of Object.entries(_activeRaw)) {
     known,
     elapsed,
     retiring: isRetireDue,
+    stalePresent,
   };
   _activeMap[name] = entry;
   _activeEntries.push(entry);
@@ -95,10 +98,22 @@ for (const [rawKey, rawRec] of Object.entries(_activeRaw)) {
   }
 }
 
-// 0.5 退池冷却判定与惰性清理（满足天数或玩家回合数其一即解冻；过期记录仅随正常更新流顺带清理，绝不破坏 +0 Token）
+// 0.5 退池冷却判定与惰性清理（离场维持天数或回合双轨；在场按天数且回合双达标+安全阀并计全队喘息期）
 const _cooldownRetiringSet = new Set(_cooldownAddList.map((e) => e.name));
 const _cooldownBlockedSet = new Set();
 const _cooldownCleanList = [];
+let _inPresentTeamGap = _cooldownAddList.some((e) => e.present);
+
+const _isPresentWindowReached = (daysElapsed, turnsElapsed, reqDays, reqTurns, hardDays) => {
+  if (daysElapsed !== null && daysElapsed < 0) return true;
+  if (daysElapsed === null && turnsElapsed === null) return true;
+  if (daysElapsed !== null && daysElapsed >= hardDays) return true;
+  if (daysElapsed !== null && turnsElapsed !== null) {
+    return daysElapsed >= reqDays && turnsElapsed >= reqTurns;
+  }
+  if (daysElapsed !== null) return daysElapsed >= reqDays;
+  return turnsElapsed >= reqTurns;
+};
 
 for (const [rawKey, rawRec] of Object.entries(_cooldownRaw)) {
   if (_unsafeKeys.has(rawKey)) continue;
@@ -122,6 +137,32 @@ for (const [rawKey, rawRec] of Object.entries(_cooldownRaw)) {
   const daysElapsed = (_currentDay && cDay) ? _diffDays(cDay, _currentDay) : null;
   const turnsElapsed = (_turnIndex > 0 && hasValidTurn && _turnIndex >= cTurn) ? (_turnIndex - cTurn) : null;
 
+  const cdRel = _relMap[name];
+  if (cdRel && cdRel.present) {
+    const presentUnlocked = _isPresentWindowReached(
+      daysElapsed,
+      turnsElapsed,
+      _cfg.presentCooldownDays,
+      _cfg.presentCooldownTurns,
+      _cfg.presentCooldownHardDays,
+    );
+    if (presentUnlocked) {
+      _cooldownCleanList.push(rawKey);
+    } else {
+      _cooldownBlockedSet.add(name);
+      if (!_isPresentWindowReached(
+        daysElapsed,
+        turnsElapsed,
+        _cfg.presentTeamGapDays,
+        _cfg.presentTeamGapTurns,
+        _cfg.presentTeamGapHardDays,
+      )) {
+        _inPresentTeamGap = true;
+      }
+    }
+    continue;
+  }
+
   const expiredByDays = daysElapsed !== null && (daysElapsed >= _cfg.retireCooldownDays || daysElapsed < 0);
   const expiredByTurns = turnsElapsed !== null && turnsElapsed >= _cfg.retireCooldownTurns;
   const unmeasurable = daysElapsed === null && turnsElapsed === null;
@@ -132,9 +173,50 @@ for (const [rawKey, rawRec] of Object.entries(_cooldownRaw)) {
   }
 }
 
-// 1. 重逢自然展露（在场 && 未获知，立即触发，不吃楼层冷却）
-const _revealList = _activeEntries.filter((e) => !e.retiring && !e.muted && e.present && !e.known);
+// 1. 重逢自然展露（在场 && 未获知，立即触发，不吃楼层冷却；单轮按优先级限流至多 2 人防回城扎堆报幕）
+const _sortRevealEntry = (a, b) => {
+  if (a.rel.contracted !== b.rel.contracted) return a.rel.contracted ? -1 : 1;
+  const aHigh = a.rel.affection >= 20;
+  const bHigh = b.rel.affection >= 20;
+  if (aHigh !== bHigh) return aHigh ? -1 : 1;
+  if (a.rel.affection !== b.rel.affection) return b.rel.affection - a.rel.affection;
+  if (a.stage !== b.stage) return b.stage - a.stage;
+  return a.rel.orderIdx - b.rel.orderIdx;
+};
+const _revealList = _activeEntries
+  .filter((e) => !e.retiring && !e.muted && e.present && !e.known)
+  .sort(_sortRevealEntry)
+  .slice(0, _cfg.maxRevealPerTurn);
+const _revealNameSet = new Set(_revealList.map((e) => e.name));
 const _conditionalRevealList = _revealList;
+
+const _regionSuffixRe = /(?:[境域国洲州陆省邦领郡区]|[东南西北中]部)$/;
+const _normalizeMainLoc = (rawLoc) => {
+  const s = _txt(rawLoc).trim();
+  if (!s || s === '未知地点') return '';
+  const parts = s.split(/[·•・/\-–－—\s(（)）]+/).filter(Boolean);
+  if (!parts.length || parts[0] === '未知地点') return '';
+  if (parts.length >= 2 && _regionSuffixRe.test(parts[0]) && parts[1] !== '未知地点') {
+    if (parts.length >= 3 && _regionSuffixRe.test(parts[1]) && parts[2] !== '未知地点') {
+      return `${parts[0]}·${parts[1]}·${parts[2]}`;
+    }
+    return `${parts[0]}·${parts[1]}`;
+  }
+  return parts[0].length >= 2 ? parts[0] : s;
+};
+const _getSameLocPeers = (selfName, loc) => {
+  const normLoc = _normalizeMainLoc(loc);
+  if (!normLoc) return [];
+  const peers = [];
+  for (const e of _activeEntries) {
+    if (e.retiring || e.muted || e.present || e.name === selfName) continue;
+    const peerNorm = _normalizeMainLoc(e.loc);
+    if (!peerNorm || peerNorm !== normLoc) continue;
+    peers.push(e.goal ? `${e.name}（${e.goal}）` : e.name);
+    if (peers.length >= _cfg.sameLocMaxPeers) break;
+  }
+  return peers;
+};
 
 // 2. 离场到期推进（流动满 2 天 / 定居满 7 天，单轮至多 2 节点）
 const _dueAdvanceList = _activeEntries
@@ -151,92 +233,185 @@ const _dueAdvanceList = _activeEntries
     if (ratioDiff !== 0) return ratioDiff;
     return b.elapsed - a.elapsed;
   })
-  .slice(0, _cfg.maxAdvancePerTurn);
+  .slice(0, _cfg.maxAdvancePerTurn)
+  .map((e) => ({
+    ...e,
+    sameLocPeers: _getSameLocPeers(e.name, e.loc),
+  }));
 
-function _isNameMentioned(text, fullName) {
-  if (!text || !fullName) return false;
-  if (text.includes(fullName)) return true;
-  const stripped = String(fullName).replace(/[（(][^）)]*[）)]/g, ' ').trim();
-  if (stripped && stripped !== fullName && text.includes(stripped)) return true;
-  const firstPart = stripped.split(/[·•・‧･.\s/\\-]+/).find(Boolean) || '';
-  if (!firstPart || firstPart === fullName) return false;
-  if (/^[A-Za-z0-9]+$/.test(firstPart)) {
-    if (firstPart.length < 3) return false;
-    let idx = text.indexOf(firstPart);
+function _matchShortSegment(text, seg, minCjkLen, minLatinLen) {
+  if (!seg) return false;
+  if (/^[A-Za-z0-9]+$/.test(seg)) {
+    if (seg.length < minLatinLen) return false;
+    let idx = text.indexOf(seg);
     while (idx !== -1) {
       const before = idx > 0 ? text[idx - 1] : '';
-      const after = idx + firstPart.length < text.length ? text[idx + firstPart.length] : '';
+      const after = idx + seg.length < text.length ? text[idx + seg.length] : '';
       if (!/[A-Za-z0-9]/.test(before) && !/[A-Za-z0-9]/.test(after)) return true;
-      idx = text.indexOf(firstPart, idx + 1);
+      idx = text.indexOf(seg, idx + 1);
     }
     return false;
   }
-  return firstPart.length >= 2 && text.includes(firstPart);
+  return seg.length >= minCjkLen && text.includes(seg);
+}
+
+function _isNameMentioned(text, fullName, { minCjkShortLen = 2, minLatinShortLen = 3 } = {}) {
+  if (!text || !fullName) return false;
+  if (/^[A-Za-z0-9]+$/.test(fullName)) {
+    if (_matchShortSegment(text, fullName, 1, 1)) return true;
+  } else if (text.includes(fullName)) {
+    return true;
+  }
+  const stripped = String(fullName).replace(/[（(][^）)]*[）)]/g, ' ').trim();
+  if (stripped && stripped !== fullName && _matchShortSegment(text, stripped, minCjkShortLen, minLatinShortLen)) {
+    return true;
+  }
+  const firstPart = stripped.split(/[·•・‧･.\s/\\-]+/).find(Boolean) || '';
+  if (!firstPart || firstPart === fullName) return false;
+  return _matchShortSegment(text, firstPart, minCjkShortLen, minLatinShortLen);
 }
 
 // 3. 楼层节拍（按全部玩家消息数计算回合，兼容记忆插件隐藏旧楼层，并确保首 roll 与 Swipe 重 roll 100% 一致）
 const _eligiblePresentList = _relList.filter((r) => r.present && !r.muted);
 const _presentCount = _eligiblePresentList.length;
 const _beatHit = _turnIndex > 0 && ((_turnIndex - 1) % _cfg.ambientBeatInterval === 0);
+const _beatSlot = _turnIndex > 0 ? Math.floor((_turnIndex - 1) / _cfg.ambientBeatInterval) : 0;
 const _showAmbientBeat = _presentCount > 0 && _beatHit;
 
-// 4. 在场目标按需同步（冻结后台走表；并做降频控制：仅在节拍轮、重逢展露或末条用户消息提及该角色全名/首段简称时渲染，避免平时每轮占位）
+// 4. 在场目标按需同步（冻结后台走表；并做降频控制：未获知角色仅本轮进入重逢展露时方放行，已获知角色在节拍轮或末条用户消息点名时同步）
 const _presentSyncList = _activeEntries.filter((e) => {
   if (e.retiring || e.muted || !e.present || e.stage >= 4) return false;
-  return _beatHit || !e.known || _isNameMentioned(_lastMsgRaw, e.name);
+  if (!e.known) return _revealNameSet.has(e.name);
+  return _beatHit || _isNameMentioned(_lastMsgRaw, e.name);
 });
 
-// 5. 4 人共用池选人入池（在场至多 2 席 + 离场至多 2 席；无离场候选时在场可临时借位，离场不反占在场保留位；单轮至多 1 人）
+// 5. 6 人共用池选人入池（1 在场 + 5 离场；双轨近期照面、在场/离场双防过客、非头部保底、滚动平手偏移与重载轮顺延）
+const _calcRecentMention = (name) => {
+  if (!_recentVisibleMsgs.length) return { strictRank: Infinity, strictCount: 0, looseAiRank: Infinity, looseAiCount: 0 };
+  let strictRank = Infinity;
+  let strictCount = 0;
+  let looseAiRank = Infinity;
+  let looseAiCount = 0;
+  for (let i = _recentVisibleMsgs.length - 1; i >= 0; i -= 1) {
+    const msg = _recentVisibleMsgs[i];
+    const dist = _recentVisibleMsgs.length - 1 - i;
+    if (msg.isUser) {
+      if (_isNameMentioned(msg.text, name, { minCjkShortLen: 2, minLatinShortLen: 3 })) {
+        if (strictRank === Infinity) strictRank = dist;
+        strictCount += 1;
+      }
+    } else if (_isNameMentioned(msg.text, name, { minCjkShortLen: 3, minLatinShortLen: 4 })) {
+      if (strictRank === Infinity) strictRank = dist;
+      strictCount += 1;
+    } else if (_isNameMentioned(msg.text, name, { minCjkShortLen: 2, minLatinShortLen: 3 })) {
+      if (looseAiRank === Infinity) looseAiRank = dist;
+      looseAiCount += 1;
+    }
+  }
+  return { strictRank, strictCount, looseAiRank, looseAiCount };
+};
+const _relTotal = _relList.length || 1;
+const _tieRotation = Math.floor(_turnIndex / 6) % _relTotal;
+const _rotatedOrder = (idx) => (idx - _tieRotation + _relTotal) % _relTotal;
+const _isFreshCandidate = (r) => !r.contracted && r.affection < _cfg.freshMaxAffection;
+
 const _sortCandidate = (a, b) => {
   if (a.contracted !== b.contracted) return a.contracted ? -1 : 1;
+  if (a.passesPasserbyGate !== b.passesPasserbyGate) return a.passesPasserbyGate ? -1 : 1;
+  const aBoosted = a.recentBoostRank < Infinity;
+  const bBoosted = b.recentBoostRank < Infinity;
+  if (aBoosted !== bBoosted) return aBoosted ? -1 : 1;
+  if (aBoosted && a.recentBoostRank !== b.recentBoostRank) {
+    return a.recentBoostRank - b.recentBoostRank;
+  }
   const aHigh = a.affection >= 20;
   const bHigh = b.affection >= 20;
   if (aHigh !== bHigh) return aHigh ? -1 : 1;
   if (a.affection !== b.affection) return b.affection - a.affection;
   if (a.hasBg !== b.hasBg) return a.hasBg ? -1 : 1;
-  return a.orderIdx - b.orderIdx;
+  return _rotatedOrder(a.orderIdx) - _rotatedOrder(b.orderIdx);
 };
 
 const _newEnrollList = [];
 const _curActiveCount = _activeEntries.length;
 const _occupiedSlotCount = _curActiveCount + _orphanRetireCount;
-if (!_mainEventActive && _occupiedSlotCount < _cfg.maxActive) {
+const _isHeavyUpdateTurn = _dueAdvanceList.length >= _cfg.maxAdvancePerTurn && _retireList.length >= 1;
+if (!_mainEventActive && !_isHeavyUpdateTurn && _occupiedSlotCount < _cfg.maxActive) {
   const curPresentInPool = _activeEntries.filter((e) => e.present).length;
   const curAbsentInPool = _curActiveCount - curPresentInPool;
+  const curAbsentFreshCount = _activeEntries.filter((e) => !e.present && _isFreshCandidate(e.rel)).length;
 
-  const poolCands = _relList.filter((r) => !_activeMap[r.name] && !r.muted && !_cooldownBlockedSet.has(r.name) && !_retireNameSet.has(r.name));
-  const presentCands = poolCands.filter((r) => r.present).sort(_sortCandidate);
-  const absentCands = poolCands.filter((r) => !r.present).sort(_sortCandidate);
+  const poolCands = _relList
+    .filter((r) => !_activeMap[r.name] && !r.muted && !_cooldownBlockedSet.has(r.name) && !_retireNameSet.has(r.name))
+    .map((r) => {
+      const m = _calcRecentMention(r.name);
+      const passesPasserbyGate = r.contracted || r.hasBg || r.affection >= 5 || m.strictCount >= 2;
+      const mentionRank = passesPasserbyGate
+        ? Math.min(m.strictRank, (m.strictCount + m.looseAiCount) >= 2 ? m.looseAiRank : Infinity)
+        : Infinity;
+      return {
+        ...r,
+        passesPasserbyGate,
+        recentBoostRank: mentionRank,
+      };
+    });
+  const _requirePresentPasserbyGate = _occupiedSlotCount > 0 || _hasCooldownObj;
+  const presentCandsRaw = poolCands.filter((r) => r.present).sort(_sortCandidate);
+  const presentCands = _requirePresentPasserbyGate
+    ? presentCandsRaw.filter((r) => r.passesPasserbyGate)
+    : presentCandsRaw;
+  const absentCandsRaw = poolCands.filter((r) => !r.present).sort(_sortCandidate);
+  const absentCands = curAbsentInPool >= 2
+    ? absentCandsRaw.filter((r) => r.passesPasserbyGate)
+    : absentCandsRaw;
 
-  const canEnrollPresent = presentCands.length > 0
-    && (curPresentInPool < _cfg.maxPresentQuota || absentCands.length === 0);
+  const canEnrollPresent = !_inPresentTeamGap
+    && presentCands.length > 0
+    && (curPresentInPool < _cfg.maxPresentQuota || (absentCands.length === 0 && curPresentInPool < _cfg.maxPresentBorrowQuota));
   const canEnrollAbsent = absentCands.length > 0
     && curAbsentInPool < _cfg.maxAbsentQuota;
+
+  const pickAbsentCand = () => {
+    if (!absentCands.length) return null;
+    const missingFresh = _cfg.absentFreshReserve - curAbsentFreshCount;
+    const remainingAbsentSlots = _cfg.maxAbsentQuota - curAbsentInPool;
+    const needFreshReserve = missingFresh > 0 && remainingAbsentSlots <= missingFresh;
+    if (needFreshReserve) {
+      const freshPool = absentCands.filter((r) => _isFreshCandidate(r) && r.passesPasserbyGate);
+      if (freshPool.length > 0) return freshPool[0];
+    }
+    return absentCands[0];
+  };
 
   let picked = null;
   if (canEnrollPresent && canEnrollAbsent) {
     // 两侧皆可补时平衡填充；人数相同时优先让身边角色先活起来
-    picked = curPresentInPool <= curAbsentInPool ? presentCands[0] : absentCands[0];
+    picked = curPresentInPool <= curAbsentInPool ? presentCands[0] : pickAbsentCand();
   } else if (canEnrollPresent) {
     picked = presentCands[0];
   } else if (canEnrollAbsent) {
-    picked = absentCands[0];
+    picked = pickAbsentCand();
   }
 
   if (picked) {
+    const suggestLoc = picked.present ? _worldLoc : picked.firstAssetLoc;
     _newEnrollList.push({
       name: picked.name,
       present: picked.present,
       suggestType: picked.suggestType,
-      suggestLoc: picked.present ? _worldLoc : picked.firstAssetLoc,
+      suggestLoc,
       identity: picked.identity,
       hiddenBrief: _buildHiddenBrief(picked),
+      sameLocPeers: picked.present ? [] : _getSameLocPeers(picked.name, suggestLoc),
     });
   }
 }
 
-// 已获知的在场活跃角色挂念（不与重逢展露重复展示）
+// 已获知的在场活跃角色挂念（不与重逢展露重复展示，每 2 次节拍轮亮 1 次即每 6 轮一次）
 const _presentKnownList = _activeEntries.filter((e) => !e.retiring && !e.muted && e.present && e.known);
+const _showPresentGoalBeat = _showAmbientBeat
+  && (_beatSlot % _cfg.presentGoalBeatFactor === 0)
+  && _presentKnownList.length > 0;
 
 // 6. 双条目真 +0 Token 门控与按需瘦身开关
 const _needInitRoot = !_hasRoot;

@@ -193,7 +193,30 @@ test('3. 开局首次初始化无冲突路径指令、含完整 7 字段契约�
   assert.match(all, /<\/群像动态>\n<群像状态更新协议>/);
 });
 
-test('4. 4 人共用池硬配额、平衡交替填充、排序链路与临时借位', () => {
+test('4. 6 人共用池配额（1 在场 + 5 离场）、平衡填充、排序链路与取消在场借位', () => {
+  // 0 在场 + 1 离场且两侧皆可补 -> 数量更少或相等时优先补在场让身边先活起来
+  const preferPresent = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-4月-16日', 地点: '银松镇' },
+      关系列表: {
+        在场1: { 在场: true, 好感度: 40 },
+        离场1: { 在场: false, 好感度: 50 },
+        离场2: { 在场: false, 好感度: 45 },
+      },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {
+            离场1: { 类型: '定居', 地点: '银松镇', 阶段: 1, 目标: 'B', 现状: 'b', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true },
+          },
+        },
+      },
+    },
+    nonSysCount: 4,
+  });
+  assert.match(preferPresent.update, /\* 在场1（/);
+  assert.doesNotMatch(preferPresent.update, /\* 离场2/);
+
   // 1 在场 + 0 离场 -> 优先补离场以保持平衡；同时测排序：affection=20 优先于 19，同好感 hasBg 优先
   const balanceRes = renderBoth({
     statData: {
@@ -220,8 +243,8 @@ test('4. 4 人共用池硬配额、平衡交替填充、排序链路与临时借
   assert.doesNotMatch(balanceRes.update, /\* 离场无背景/);
   assert.doesNotMatch(balanceRes.update, /\* 在场2/);
 
-  // 2 在场 + 0 离场，全场无离场候选 -> 允许第 3 名在场临时借位
-  const resBorrow = renderBoth({
+  // 1 在场 + 0 离场，全场无离场候选 -> 严守 1 在场配额，取消借位，严格留白 +0 Token
+  const noBorrowCap = renderBoth({
     statData: {
       世界: { 时间: '复兴纪元488年-4月-16日', 地点: '银松镇' },
       关系列表: {
@@ -234,32 +257,35 @@ test('4. 4 人共用池硬配额、平衡交替填充、排序链路与临时借
           版本: 1,
           活跃: {
             在场1: { 类型: '定居', 地点: '银松镇', 阶段: 1, 目标: 'A', 现状: 'a', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true },
-            在场2: { 类型: '定居', 地点: '银松镇', 阶段: 1, 目标: 'B', 现状: 'b', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true },
           },
         },
       },
     },
     nonSysCount: 4,
   });
-  assert.match(resBorrow.update, /\* 在场3（参考 `类型`：定居（以实际落脚态为准）｜参考 `地点`：银松镇/);
+  assert.equal(noBorrowCap.update, '');
 
-  // 1 在场 + 2 离场且无第 2 名在场候选，离场已达 2 席上限时不反占第 4 个在场保留位
+  // 0 在场 + 5 离场且无在场候选，离场已达 5 席上限时不反占在场保留位
   const noAbsentBorrow = renderBoth({
     statData: {
       世界: { 时间: '复兴纪元488年-4月-16日', 地点: '银松镇' },
       关系列表: {
-        在场1: { 在场: true, 好感度: 60 },
         离场1: { 在场: false, 好感度: 50 },
         离场2: { 在场: false, 好感度: 45 },
         离场3: { 在场: false, 好感度: 40 },
+        离场4: { 在场: false, 好感度: 35 },
+        离场5: { 在场: false, 好感度: 30 },
+        离场6: { 在场: false, 好感度: 25 },
       },
       事件: {
         群像助手: {
           版本: 1,
           活跃: {
-            在场1: { 类型: '流动', 地点: '银松镇', 阶段: 1, 目标: 'A', 现状: 'a', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true },
-            离场1: { 类型: '定居', 地点: '银松镇', 阶段: 1, 目标: 'B', 现状: 'b', 上次推进日: '复兴纪元488年-4月-16日', 已获知: false },
-            离场2: { 类型: '定居', 地点: '银松镇', 阶段: 1, 目标: 'C', 现状: 'c', 上次推进日: '复兴纪元488年-4月-16日', 已获知: false },
+            离场1: { 类型: '定居', 地点: '银松镇', 阶段: 1, 目标: 'B', 现状: 'b', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true },
+            离场2: { 类型: '定居', 地点: '银松镇', 阶段: 1, 目标: 'C', 现状: 'c', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true },
+            离场3: { 类型: '定居', 地点: '银松镇', 阶段: 1, 目标: 'D', 现状: 'd', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true },
+            离场4: { 类型: '定居', 地点: '银松镇', 阶段: 1, 目标: 'E', 现状: 'e', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true },
+            离场5: { 类型: '定居', 地点: '银松镇', 阶段: 1, 目标: 'F', 现状: 'f', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true },
           },
         },
       },
@@ -360,7 +386,7 @@ test('6. 离场分周期推进（流动 2 天 / 定居 7 天）且单轮硬顶 2
 
   assert.match(update, /本轮离场到期推进/);
   assert.match(update, /按子路径用 `replace`、缺失键用 `insert`/);
-  assert.match(update, /\* 流动超久C（流动｜当前地点：边城｜阶段 2 → 3｜.*｜已过 6 天）/);
+  assert.match(update, /\* 流动超久C（流动｜当前地点：边城｜阶段 2 → 3｜原目标：寻人｜原现状：追踪｜已过 6 天｜同地活跃：倒退E（休整））/);
   assert.match(update, /\* 定居到期B（定居｜当前地点：黑沼镇｜阶段 2 → 3｜.*｜已过 10 天）/);
   assert.match(update, /已有活跃角色：流动到期A、流动未满、定居到期B、流动超久C、跨纪元D、倒退E/);
   assert.doesNotMatch(update, /\* 流动到期A/);
@@ -947,16 +973,17 @@ test('18. 姓名首段简称点名唤醒在场同步（含同姓/短词/非末�
   assert.doesNotMatch(update, /\* 李·甲（/);
   assert.match(update, /\* 朱利安·凡斯（流动｜当前地点：铜铃旅店｜阶段 1 → 2/);
   assert.match(update, /\* 新镇民（/);
-  // 在场同步包含瘦身结构、`地点` 与必带 `上次推进日` 规则，锁定原 `目标` 不半途改写、已完结/转向直置 4 及战斗交锋软退让（且不带“输出吃紧”偷懒借口）
-  assert.match(update, /子路径用 `replace` 更新 `阶段`\/`现状`\/`地点` 与 `上次推进日/);
+  // 在场同步包含瘦身结构、随队改地点不误刷 `上次推进日` 及首次暂缓/暂离/告别必刷规则，锁定原 `目标` 不半途改写、已完结/转向直置 4 及战斗交锋软退让（且不带“输出吃紧”偷懒借口）
+  assert.match(update, /按需对变化字段按 `\/事件\/群像助手\/活跃\/<角色名>\/<字段>` 子路径用 `replace` 更新 `阶段`\/`现状`\/`地点`（缺失键用 `insert`），仅在目标出现实质进展、首次约定暂缓或即将暂离、或本轮正式告别离队时同步刷新 `上次推进日/);
   assert.match(update, /严禁半途改写已定的 `目标`/);
-  assert.match(update, /改写任一字段必带 `上次推进日`，地点实质转移时同步更新 `地点`/);
+  assert.match(update, /地点实质转移时同步更新 `地点`，仅因随队移动同步 `地点` 且目标尚无新进展或仍处暂缓待办时保留原 `上次推进日` 勿刷新/);
   assert.match(update, /若本轮正进入或处于战斗交锋，优先完整执行战斗与结算，可跳过本同步/);
   assert.doesNotMatch(update, /输出吃紧/);
   assert.match(update, /阶段只升不降/);
   assert.match(update, /个人目标尚在推进中时不置 `4`/);
   assert.match(update, /一轮入池始终只围绕原 `目标` 推进，严禁半途借原槽换写新目标/);
-  assert.match(update, /原过渡目标已告一段落并转入别的新事或小队正式委托（勿以小队委托尚未结束视作原目标未完结）/);
+  assert.match(update, /若角色与 `<user>` 明确约定先配合眼下事务、事毕再续办未竟的独立个人 `目标`，则保持原 `阶段` 不置 `4`，仅在 `现状` 注明已约定暂缓待办/);
+  assert.match(update, /原过渡目标本身已告一段落并转入别的新事或小队正式委托（勿以小队委托尚未结束视作已收口的过渡目标未完结）/);
   assert.match(update, /不受同日限制直接置 `阶段: 4` 以便下轮退池/);
   assert.match(update, /绝不从高阶段倒退回 `1~3` 原地续写或把小队即时日程\/委托流程写成个人目标/);
   assert.doesNotMatch(update, /仅在阶段 `1~3` 原心愿同线微调时才允许改写 `目标`/);
@@ -1169,7 +1196,7 @@ test('19. 战斗态双条目真 +0 Token 静音门控（兼容原版与 MOD v1.7
   assert.match(noUserMultiAiContinue.plot, /重逢自然展露/);
 });
 
-test('20. 退池冷却双轨门控（3天或8轮）、轮换让位、绝对 +0 Token 惰性清理与坏账自愈', () => {
+test('20. 退池冷却在场/离场拆轨（在场 7天&&20轮+14天安全阀 / 离场 5天||12轮）、全队喘息期与惰性清理自愈', () => {
   // 1) 冷却容器已存在时：禁止整块覆写 /冷却；正常退池按子路径 insert/replace，脏键/孤儿/重逢已活跃残留被顺带清理且不与同轮退池冲突
   const existingCdStat = {
     世界: { 时间: '复兴纪元488年-4月-12日', 地点: '风车镇' },
@@ -1190,7 +1217,7 @@ test('20. 退池冷却双轨门控（3天或8轮）、轮换让位、绝对 +0 T
         },
         冷却: {
           二次结案乙: { 日: '复兴纪元488年-4月-01日', 轮: 1 }, // 活跃与冷却重名且即将再度退池，不得同轮先删后改，应直接 replace
-          未满期旧人: { 日: '复兴纪元488年-4月-12日', 轮: 10 }, // turnIndex=12 -> 2轮 < 8 且 0天 < 3，保留不删
+          未满期旧人: { 日: '复兴纪元488年-4月-12日', 轮: 10 }, // turnIndex=12 -> 2轮 < 20 且 0天 < 7，保留不删
           仍在池中丁: { 日: '复兴纪元488年-4月-12日', 轮: 9 }, // 已在活跃池中，冗余清理
           被删角色戊: { 日: '复兴纪元488年-4月-12日', 轮: 9 }, // 已隐藏，失效清理
           ' 坏空格 ': { 日: '复兴纪元488年-4月-12日', 轮: 9 },
@@ -1221,7 +1248,7 @@ test('20. 退池冷却双轨门控（3天或8轮）、轮换让位、绝对 +0 T
   assert.ok(!cdRemovedPaths.includes('/事件/群像助手/冷却/二次结案乙'));
   assert.ok(!cdRemovedPaths.includes('/事件/群像助手/冷却/未满期旧人'));
 
-  // 2) 冷却期内（1天且7轮 < 3天且8轮）：跳过高好感契约者，优先轮换次顺位新人；无其他新人时严格留白 +0 Token
+  // 2) 全队喘息期（2天&&6轮，安全阀5天）：女主契约刚在场退池 1 天且 10 轮时，同队在场候补也暂缓入池，但离场候补正常补位；满 2 天且 6 轮后允许轮换入池
   const coolingStat = {
     世界: { 时间: '复兴纪元488年-4月-13日', 地点: '风车镇' },
     关系列表: {
@@ -1243,49 +1270,99 @@ test('20. 退池冷却双轨门控（3天或8轮）、轮换让位、绝对 +0 T
       },
     },
   };
-  const rotatedRes = renderBoth({ statData: coolingStat, nonSysCount: 54 }); // _turnIndex = 27 (turnsElapsed = 7 < 8, daysElapsed = 1 < 3)
+  const teamGapBlocked = renderBoth({ statData: coolingStat, nonSysCount: 60 }); // 1天 < 2天, 10轮 >= 6 -> 全队喘息拦截在场新镇民
+  assert.equal(teamGapBlocked.update, '');
+
+  const teamGapDaysOnlyBlocked = structuredClone(coolingStat);
+  teamGapDaysOnlyBlocked.世界.时间 = '复兴纪元488年-4月-14日'; // 2天 >= 2天，但 turnsElapsed=2 < 6 -> 仍处全队喘息拦截
+  teamGapDaysOnlyBlocked.事件.群像助手.活跃.离场A.上次推进日 = '复兴纪元488年-4月-14日';
+  teamGapDaysOnlyBlocked.事件.群像助手.活跃.离场B.上次推进日 = '复兴纪元488年-4月-14日';
+  assert.equal(renderBoth({ statData: teamGapDaysOnlyBlocked, nonSysCount: 44 }).update, ''); // _turnIndex = 22 -> turnsElapsed = 2 < 6
+
+  const teamGapHardDays = structuredClone(coolingStat);
+  teamGapHardDays.世界.时间 = '复兴纪元488年-4月-17日'; // 5天 >= 5 安全阀，即使 turnsElapsed=0 也强制解除喘息并入池新镇民
+  teamGapHardDays.事件.群像助手.活跃.离场A.上次推进日 = '复兴纪元488年-4月-17日';
+  teamGapHardDays.事件.群像助手.活跃.离场B.上次推进日 = '复兴纪元488年-4月-17日';
+  assert.match(renderBoth({ statData: teamGapHardDays, nonSysCount: 40 }).update, /\* 新镇民（/); // _turnIndex = 20 -> turnsElapsed = 0
+
+  const teamGapAllowsAbsent = structuredClone(coolingStat);
+  teamGapAllowsAbsent.关系列表.离场补位 = { 在场: false, 好感度: 35 };
+  assert.match(renderBoth({ statData: teamGapAllowsAbsent, nonSysCount: 60 }).update, /\* 离场补位（/);
+
+  const teamGapExpired = structuredClone(coolingStat);
+  teamGapExpired.世界.时间 = '复兴纪元488年-4月-14日'; // 2天 && 10轮 >= 2天 && 6轮 -> 喘息结束但女主个人仍在冷却(7天&&20轮)
+  const rotatedRes = renderBoth({ statData: teamGapExpired, nonSysCount: 60 });
   assert.match(rotatedRes.update, /\* 新镇民（/);
   assert.doesNotMatch(rotatedRes.update, /\* 女主契约/);
 
+  // 无新镇民时，在场个人冷却期间单满 7 天未满 20 轮、或单满 20 轮未满 7 天均仍拦截（绝不频频重入）
+  const withClock = (base, day) => {
+    const next = structuredClone(base);
+    next.世界.时间 = day;
+    if (next.事件?.群像助手?.活跃?.离场A) next.事件.群像助手.活跃.离场A.上次推进日 = day;
+    if (next.事件?.群像助手?.活跃?.离场B) next.事件.群像助手.活跃.离场B.上次推进日 = day;
+    return next;
+  };
   const noOtherCandidate = structuredClone(coolingStat);
   delete noOtherCandidate.关系列表.新镇民;
-  const breatherTurn = renderBoth({ statData: noOtherCandidate, nonSysCount: 54 }); // turnIndex=27 非节拍轮
-  assert.equal(breatherTurn.plot, '');
-  assert.equal(breatherTurn.update, '');
+  const daysOnlyBlocked = withClock(noOtherCandidate, '复兴纪元488年-4月-20日'); // 8天 >= 7，但 turnsElapsed=10 < 20
+  assert.equal(renderBoth({ statData: daysOnlyBlocked, nonSysCount: 60 }).update, '');
 
-  // 3) 即使冷却到期（turnsElapsed >= 8），只要池满且无其他更新任务，严守真 +0 Token 绝不单独为了清理冷却唤醒
-  const fullPoolExpired = structuredClone(noOtherCandidate);
-  fullPoolExpired.世界.时间 = '复兴纪元488年-4月-12日';
+  const turnsOnlyBlocked = withClock(noOtherCandidate, '复兴纪元488年-4月-15日'); // 3天 < 7，但 turnsElapsed=25 >= 20
+  assert.equal(renderBoth({ statData: turnsOnlyBlocked, nonSysCount: 90 }).update, '');
+
+  // 3) 即使双双到期，只要 6 席池满（1 在场 + 5 离场）且无其他更新任务，严守真 +0 Token 绝不单独为了清理冷却唤醒
+  const fullPoolExpired = withClock(noOtherCandidate, '复兴纪元488年-4月-26日');
   fullPoolExpired.关系列表.替补1 = { 在场: true, 好感度: 20 };
-  fullPoolExpired.关系列表.替补2 = { 在场: true, 好感度: 20 };
-  fullPoolExpired.事件.群像助手.活跃.替补1 = { 类型: '定居', 地点: '风车镇', 阶段: 1, 目标: 'A', 现状: 'a', 上次推进日: '复兴纪元488年-4月-12日', 已获知: true };
-  fullPoolExpired.事件.群像助手.活跃.替补2 = { 类型: '定居', 地点: '风车镇', 阶段: 1, 目标: 'B', 现状: 'b', 上次推进日: '复兴纪元488年-4月-12日', 已获知: true };
-  const idleExpired = renderBoth({ statData: fullPoolExpired, nonSysCount: 58 }); // _turnIndex = 29 (turnsElapsed=9>=8，非节拍轮)
+  fullPoolExpired.关系列表.离场C = { 在场: false, 好感度: 25 };
+  fullPoolExpired.关系列表.离场D = { 在场: false, 好感度: 25 };
+  fullPoolExpired.关系列表.离场E = { 在场: false, 好感度: 25 };
+  fullPoolExpired.事件.群像助手.活跃.替补1 = { 类型: '定居', 地点: '风车镇', 阶段: 1, 目标: 'A', 现状: 'a', 上次推进日: '复兴纪元488年-4月-26日', 已获知: true };
+  fullPoolExpired.事件.群像助手.活跃.离场C = { 类型: '定居', 地点: '港城', 阶段: 1, 目标: 'C', 现状: 'c', 上次推进日: '复兴纪元488年-4月-26日', 已获知: true };
+  fullPoolExpired.事件.群像助手.活跃.离场D = { 类型: '定居', 地点: '王都', 阶段: 1, 目标: 'D', 现状: 'd', 上次推进日: '复兴纪元488年-4月-26日', 已获知: true };
+  fullPoolExpired.事件.群像助手.活跃.离场E = { 类型: '定居', 地点: '边城', 阶段: 1, 目标: 'E', 现状: 'e', 上次推进日: '复兴纪元488年-4月-26日', 已获知: true };
+  const idleExpired = renderBoth({ statData: fullPoolExpired, nonSysCount: 90 }); // _turnIndex = 45 (非节拍轮)
   assert.equal(idleExpired.plot, '');
   assert.equal(idleExpired.update, '');
 
-  // 4) 轮次满 8 轮 或 天数满 3 天 任一条件达标即解冻重选，并顺带清理过期冷却键
-  const unlockByTurn = renderBoth({ statData: noOtherCandidate, nonSysCount: 56 }); // _turnIndex = 28 (turnsElapsed = 8 >= 8)
-  assert.match(unlockByTurn.update, /\* 女主契约/);
-  const turnCleanPatches = extractJsonPatches(unlockByTurn.update);
-  assert.ok(turnCleanPatches.some((p) => p.op === 'remove' && p.path === '/事件/群像助手/冷却/女主契约'));
+  // 4) 在场 7天 && 20轮 双达标解冻，以及 14天 安全阀（模拟硬删楼层 _turnIndex 停滞使 turnsElapsed=0 也不死锁）
+  const presentBothMet = withClock(noOtherCandidate, '复兴纪元488年-4月-19日'); // 7天 >= 7 且 turnsElapsed = 20 >= 20
+  const unlockPresentBoth = renderBoth({ statData: presentBothMet, nonSysCount: 80 });
+  assert.match(unlockPresentBoth.update, /\* 女主契约（/);
+  assert.ok(extractJsonPatches(unlockPresentBoth.update).some((p) => p.op === 'remove' && p.path === '/事件/群像助手/冷却/女主契约'));
 
-  const skipThreeDays = structuredClone(noOtherCandidate);
-  skipThreeDays.世界.时间 = '复兴纪元488年-4月-15日'; // daysElapsed = 3 >= 3
-  const unlockByDay = renderBoth({ statData: skipThreeDays, nonSysCount: 42 }); // _turnIndex = 21 (turnsElapsed = 1 < 8)
-  assert.match(unlockByDay.update, /\* 女主契约/);
-  assert.ok(extractJsonPatches(unlockByDay.update).some((p) => p.op === 'remove' && p.path === '/事件/群像助手/冷却/女主契约'));
+  const presentHardDays = withClock(noOtherCandidate, '复兴纪元488年-4月-26日'); // 14天 >= 14，即使 turnsElapsed = 0（硬删楼层卡死计数）也强制解冻
+  const unlockHardDays = renderBoth({ statData: presentHardDays, nonSysCount: 40 }); // _turnIndex = 20 === cTurn -> turnsElapsed = 0
+  assert.match(unlockHardDays.update, /\* 女主契约（/);
 
-  // 5) 边界兜底：新对话回合号重置（_turnIndex < 轮）时不崩溃也不误解冻同日冷却，满 3 天正常恢复；日期倒流或双失测坏账不死锁
-  const newChatSameDay = structuredClone(noOtherCandidate);
-  newChatSameDay.世界.时间 = '复兴纪元488年-4月-12日';
-  const stillBlockedNewChat = renderBoth({ statData: newChatSameDay, nonSysCount: 4 }); // _turnIndex = 2 < 20, daysElapsed = 0
-  assert.equal(stillBlockedNewChat.update, '');
+  // 在场冷却期间若角色离开队伍切为 在场:false，切换按离场口径（5天||12轮）自然解冻
+  const switchedToAbsent = withClock(noOtherCandidate, '复兴纪元488年-4月-13日'); // 1天，但 turnsElapsed = 12 >= 12
+  switchedToAbsent.关系列表.女主契约.在场 = false;
+  assert.match(renderBoth({ statData: switchedToAbsent, nonSysCount: 64 }).update, /\* 女主契约（/);
 
-  const newChatAfter3Days = structuredClone(newChatSameDay);
-  newChatAfter3Days.世界.时间 = '复兴纪元488年-4月-15日';
-  const unblockedNewChat = renderBoth({ statData: newChatAfter3Days, nonSysCount: 4 });
-  assert.match(unblockedNewChat.update, /\* 女主契约/);
+  // 离场独立维持 5 天 || 12 轮双达标其一解冻（3天&&1轮仍拦，12轮或5天任一解冻）
+  const absentCooldownStat = {
+    世界: { 时间: '复兴纪元488年-4月-15日', 地点: '风车镇' },
+    关系列表: { 远方熟人: { 在场: false, 好感度: 55 } },
+    事件: {
+      群像助手: {
+        版本: 1,
+        冷却: { 远方熟人: { 日: '复兴纪元488年-4月-12日', 轮: 20 } },
+      },
+    },
+  };
+  assert.equal(renderBoth({ statData: absentCooldownStat, nonSysCount: 42 }).update, ''); // 3天 < 5 && 1轮 < 12
+  assert.match(renderBoth({ statData: absentCooldownStat, nonSysCount: 64 }).update, /\* 远方熟人（/); // 12轮 >= 12
+  const absentFiveDays = structuredClone(absentCooldownStat);
+  absentFiveDays.世界.时间 = '复兴纪元488年-4月-17日'; // 5天 >= 5
+  assert.match(renderBoth({ statData: absentFiveDays, nonSysCount: 42 }).update, /\* 远方熟人（/);
+
+  // 5) 边界兜底：新对话回合号重置（_turnIndex < 轮）时不崩溃也不误解冻同日冷却，满 7 天正常恢复；日期倒流或双失测坏账不死锁
+  const newChatSameDay = withClock(noOtherCandidate, '复兴纪元488年-4月-12日');
+  assert.equal(renderBoth({ statData: newChatSameDay, nonSysCount: 4 }).update, ''); // _turnIndex=2 < 20, daysElapsed=0
+
+  const newChatAfter7Days = withClock(newChatSameDay, '复兴纪元488年-4月-19日');
+  assert.match(renderBoth({ statData: newChatAfter7Days, nonSysCount: 4 }).update, /\* 女主契约/);
 
   const corruptedCdStat = structuredClone(noOtherCandidate);
   corruptedCdStat.事件.群像助手.冷却.女主契约 = { 日: '', 轮: 0 };
@@ -1293,10 +1370,10 @@ test('20. 退池冷却双轨门控（3天或8轮）、轮换让位、绝对 +0 T
   assert.match(unblockedCorrupt.update, /\* 女主契约/);
   assert.ok(extractJsonPatches(unblockedCorrupt.update).some((p) => p.op === 'remove' && p.path === '/事件/群像助手/冷却/女主契约'));
 
-  // 6) 日期倒流（daysElapsed < 0 且 turnsElapsed < 8）立即解冻并清理；冷却容器为损坏非对象值时用 replace 重建且不误列禁止整块覆写
+  // 6) 日期倒流立即解冻并清理；冷却容器为损坏非对象值时用 replace 重建且不误列禁止整块覆写
   const clockBackwardStat = structuredClone(noOtherCandidate);
-  clockBackwardStat.世界.时间 = '复兴纪元488年-4月-10日'; // 早于 冷却.日 (4月-12日)
-  const unblockedClockBack = renderBoth({ statData: clockBackwardStat, nonSysCount: 42 }); // _turnIndex = 21 (turnsElapsed=1 < 8)
+  clockBackwardStat.世界.时间 = '复兴纪元488年-4月-10日';
+  const unblockedClockBack = renderBoth({ statData: clockBackwardStat, nonSysCount: 42 });
   assert.match(unblockedClockBack.update, /\* 女主契约/);
   assert.ok(extractJsonPatches(unblockedClockBack.update).some((p) => p.op === 'remove' && p.path === '/事件/群像助手/冷却/女主契约'));
 
@@ -1329,7 +1406,7 @@ test('20. 退池冷却双轨门控（3天或8轮）、轮换让位、绝对 +0 T
     主角: { 状态效果: {} },
     关系列表: {
       [specialCdName]: { 在场: true, 好感度: 75, 状态效果: {} },
-      过期特殊名: { 在场: true, 好感度: 20 },
+      过期特殊名: { 在场: false, 好感度: 20 },
     },
     事件: {
       群像助手: {
@@ -1360,4 +1437,589 @@ test('20. 退池冷却双轨门控（3天或8轮）、轮换让位、绝对 +0 T
   const combatMutedRetire = renderBoth({ statData: combatDuringRetire, nonSysCount: 24 });
   assert.equal(combatMutedRetire.plot, '');
   assert.equal(combatMutedRetire.update, '');
+});
+
+test('21. 选人防垄断（非头部保留位 <50、防 1 轮过客、标签剥离与开场白 Swipe 守卫）及确定性平手滚动', () => {
+  // 1) 离场第 4 席触发非头部保留位（!contracted && affection < 50），跳过 1 轮无背景低好感过客，选中合格非头部熟人（好感 35）；若无合格非头部则回落头部
+  const reserveStat = {
+    世界: { 时间: '复兴纪元488年-4月-16日', 地点: '银松镇' },
+    关系列表: {
+      头部1: { 在场: false, 好感度: 80 },
+      头部2: { 在场: false, 好感度: 75 },
+      头部3: { 在场: false, 好感度: 70 },
+      头部候补: { 在场: false, 命定契约: true, 好感度: 95 },
+      一轮过客: { 在场: false, 好感度: 2 },
+      普通熟人: { 在场: false, 好感度: 35, 身份: '铁匠学徒' },
+      普通熟人2: { 在场: false, 好感度: 30, 身份: '采药人' },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          头部1: { 类型: '定居', 地点: '银松镇', 阶段: 1, 目标: 'G1', 现状: 'S1', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true },
+          头部2: { 类型: '定居', 地点: '港城', 阶段: 1, 目标: 'G2', 现状: 'S2', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true },
+          头部3: { 类型: '定居', 地点: '王都', 阶段: 1, 目标: 'G3', 现状: 'S3', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true },
+        },
+      },
+    },
+  };
+  const chatWithPasserbyOnce = [
+    { is_system: false, is_user: false, mes: '开场白' },
+    { is_system: false, is_user: true, mes: '路过集市碰到一轮过客问了声路。' },
+    { is_system: false, is_user: false, mes: '对方摇摇头转身走远了。' },
+    { is_system: false, is_user: true, mes: '继续逛街。' },
+  ];
+  const reserveRes = renderBoth({ statData: reserveStat, chat: chatWithPasserbyOnce });
+  assert.match(reserveRes.update, /\* 普通熟人（/);
+  assert.doesNotMatch(reserveRes.update, /\* 一轮过客/);
+  assert.doesNotMatch(reserveRes.update, /\* 头部候补/);
+
+  // 已有 3 头部 + 1 非头部（普通熟人）在池时，第 5 席仍保底选中第 2 个非头部熟人（普通熟人2），绝不反选头部候补
+  const fifthSlotReserveStat = structuredClone(reserveStat);
+  fifthSlotReserveStat.事件.群像助手.活跃.普通熟人 = { 类型: '定居', 地点: '银松镇', 阶段: 1, 目标: 'G4', 现状: 'S4', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true };
+  const fifthSlotRes = renderBoth({ statData: fifthSlotReserveStat, chat: chatWithPasserbyOnce });
+  assert.match(fifthSlotRes.update, /\* 普通熟人2（/);
+  assert.doesNotMatch(fifthSlotRes.update, /\* 头部候补/);
+
+  // 若一轮过客仅出现 1 次且无合格非头部，则回落头部候补
+  const noFreshFallbackStat = structuredClone(reserveStat);
+  delete noFreshFallbackStat.关系列表.普通熟人;
+  delete noFreshFallbackStat.关系列表.普通熟人2;
+  const fallbackHeadRes = renderBoth({ statData: noFreshFallbackStat, chat: chatWithPasserbyOnce });
+  assert.match(fallbackHeadRes.update, /\* 头部候补（/);
+
+  // 2) _recentVisibleTexts 剥离 <UpdateVariable>/<think>/<thinking>/<details> 标签且免疫 Swipe，无玩家消息多 AI Continue 不误吞末尾
+  const mentionStripStat = {
+    世界: { 时间: '复兴纪元488年-4月-16日', 地点: '银松镇' },
+    关系列表: {
+      高好感远客: { 在场: false, 好感度: 85 },
+      擦肩熟人: { 在场: false, 好感度: 25, 背景故事: '镇西面包房学徒' },
+    },
+    事件: {},
+  };
+  const hiddenTagsChat = [
+    { is_system: false, is_user: false, mes: '开场白' },
+    { is_system: false, is_user: true, mes: '去面包房转转。' },
+    {
+      is_system: false,
+      is_user: false,
+      mes: '<think>高好感远客还在北境</think><thinking>不要选高好感远客</thinking><details><summary>变量</summary>高好感远客</details><UpdateVariable>高好感远客</UpdateVariable>柜台前只有擦肩熟人在烤面包。',
+    },
+    { is_system: false, is_user: true, mes: '买两块面包就走。' },
+  ];
+  const firstMentionRes = renderBoth({ statData: mentionStripStat, chat: hiddenTagsChat });
+  const swipeMentionRes = renderBoth({
+    statData: mentionStripStat,
+    chat: [...hiddenTagsChat, { is_system: false, is_user: false, mes: '旧AI回复突然提到高好感远客' }],
+  });
+  assert.match(firstMentionRes.update, /\* 擦肩熟人（/);
+  assert.doesNotMatch(firstMentionRes.update, /\* 高好感远客/);
+  assert.equal(swipeMentionRes.update, firstMentionRes.update);
+
+  // 无玩家消息多 AI Continue：单条开场白纳入，2 条以上 AI 忽略防止 Swipe 漂移
+  const singleAiIntroChat = [{ is_system: false, is_user: false, mes: '门外站着擦肩熟人。' }];
+  const multiAiContinueChat = [
+    { is_system: false, is_user: false, mes: '开场白只是一段风景描写。' },
+    { is_system: false, is_user: false, mes: 'Continue 出来的 AI 里突然出现了擦肩熟人。' },
+  ];
+  assert.match(renderBoth({ statData: mentionStripStat, chat: singleAiIntroChat }).update, /\* 擦肩熟人（/);
+  assert.match(renderBoth({ statData: mentionStripStat, chat: multiAiContinueChat }).update, /\* 高好感远客（/);
+
+  // 3) 同分平手使用 Math.floor(_turnIndex / 6) 确定性滚动偏移：前 5 轮稳选首位，第 6 轮起轮转且免疫 Swipe
+  const tieStat = {
+    世界: { 时间: '复兴纪元488年-4月-16日', 地点: '银松镇' },
+    关系列表: {
+      平手甲: { 在场: false, 好感度: 20 },
+      平手乙: { 在场: false, 好感度: 20 },
+      平手丙: { 在场: false, 好感度: 20 },
+    },
+    事件: {},
+  };
+  const turn2Tie = renderBoth({ statData: tieStat, nonSysCount: 4 }); // _turnIndex = 2 -> rot = 0
+  const turn6TieFirst = renderBoth({ statData: tieStat, nonSysCount: 12 }); // _turnIndex = 6 -> rot = 1
+  const turn6TieSwipe = renderBoth({ statData: tieStat, nonSysCount: 13, lastAiMes: '旧AI' });
+  assert.match(turn2Tie.update, /\* 平手甲（/);
+  assert.match(turn6TieFirst.update, /\* 平手乙（/);
+  assert.equal(turn6TieSwipe.update, turn6TieFirst.update);
+});
+
+test('22. 同地活跃防时空穿帮（排除在场、主地名归一化、限 2 人附目标）与重逢展露单轮限流至多 2 人', () => {
+  const { plot, update } = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-4月-20日', 地点: '风车镇-广场' },
+      关系列表: {
+        在场契约甲: { 在场: true, 命定契约: true, 好感度: 90 },
+        在场熟人乙: { 在场: true, 好感度: 60 },
+        在场普通丙: { 在场: true, 好感度: 30 },
+        在场同城队友: { 在场: true, 好感度: 50 },
+        离场主推者: { 在场: false, 好感度: 40 },
+        离场同行A: { 在场: false, 好感度: 35 },
+        离场同行B: { 在场: false, 好感度: 30 },
+        离场同行C: { 在场: false, 好感度: 25 },
+        离场异城: { 在场: false, 好感度: 25 },
+      },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {
+            在场契约甲: { 类型: '流动', 地点: '风车镇', 阶段: 2, 目标: 'G甲', 现状: 'S甲', 上次推进日: '复兴纪元488年-4月-19日', 已获知: false },
+            在场熟人乙: { 类型: '流动', 地点: '风车镇', 阶段: 3, 目标: 'G乙', 现状: 'S乙', 上次推进日: '复兴纪元488年-4月-19日', 已获知: false },
+            在场普通丙: { 类型: '定居', 地点: '风车镇', 阶段: 1, 目标: 'G丙', 现状: 'S丙', 上次推进日: '复兴纪元488年-4月-19日', 已获知: false },
+            在场同城队友: { 类型: '定居', 地点: '风车镇', 阶段: 1, 目标: '陪逛', 现状: '站在身边', 上次推进日: '复兴纪元488年-4月-19日', 已获知: true },
+            离场主推者: { 类型: '流动', 地点: '风车镇-东门', 阶段: 1, 目标: '打听车队', 现状: '询价中', 上次推进日: '复兴纪元488年-4月-17日', 已获知: true },
+            离场同行A: { 类型: '定居', 地点: '风车镇·铁匠铺', 阶段: 2, 目标: '修补炉具', 现状: '备炭', 上次推进日: '复兴纪元488年-4月-19日', 已获知: true },
+            离场同行B: { 类型: '定居', 地点: '风车镇（南街）', 阶段: 1, 目标: '进货香料', 现状: '比价', 上次推进日: '复兴纪元488年-4月-19日', 已获知: true },
+            离场同行C: { 类型: '定居', 地点: '风车镇', 阶段: 1, 目标: '晒麦子', 现状: '铺谷', 上次推进日: '复兴纪元488年-4月-19日', 已获知: true },
+            离场异城: { 类型: '定居', 地点: '未知地点', 阶段: 1, 目标: '闲逛', 现状: '无', 上次推进日: '复兴纪元488年-4月-19日', 已获知: true },
+          },
+        },
+      },
+    },
+    nonSysCount: 4, // 非节拍轮
+  });
+
+  // 1) 重逢展露单轮至多 2 人：按 契约 > 高好感 选出 甲、乙；丙 留待下轮，且无论非节拍轮、节拍轮或点名丙时，均绝不泄露进 99998 在场同步清单
+  assert.match(plot, /在场契约甲（目标：G甲）：S甲/);
+  assert.match(plot, /在场熟人乙（目标：G乙）：S乙/);
+  assert.doesNotMatch(plot, /在场普通丙/);
+  assert.doesNotMatch(update, /\* 在场普通丙（/);
+  const revealPatches = extractJsonPatches(update).filter((p) => p.path.endsWith('/已获知'));
+  assert.equal(revealPatches.length, 2);
+  assert.ok(revealPatches.some((p) => p.path === '/事件/群像助手/活跃/在场契约甲/已获知'));
+  assert.ok(revealPatches.some((p) => p.path === '/事件/群像助手/活跃/在场熟人乙/已获知'));
+
+  // 回归（#004 中危 1）：节拍轮（nonSysCount=2）且玩家直接点名第 3 名未获知角色 在场普通丙 时，丙仍只留待下轮、绝不提前泄露进 99998 在场目标按需同步
+  const beatMentionCappedRes = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-4月-20日', 地点: '风车镇-广场' },
+      关系列表: {
+        在场契约甲: { 在场: true, 命定契约: true, 好感度: 90 },
+        在场熟人乙: { 在场: true, 好感度: 60 },
+        在场普通丙: { 在场: true, 好感度: 30 },
+      },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {
+            在场契约甲: { 类型: '流动', 地点: '风车镇', 阶段: 2, 目标: 'G甲', 现状: 'S甲', 上次推进日: '复兴纪元488年-4月-19日', 已获知: false },
+            在场熟人乙: { 类型: '流动', 地点: '风车镇', 阶段: 3, 目标: 'G乙', 现状: 'S乙', 上次推进日: '复兴纪元488年-4月-19日', 已获知: false },
+            在场普通丙: { 类型: '定居', 地点: '风车镇', 阶段: 1, 目标: 'G丙', 现状: 'S丙', 上次推进日: '复兴纪元488年-4月-19日', 已获知: false },
+          },
+        },
+      },
+    },
+    nonSysCount: 2, // _turnIndex = 1 -> _beatHit = true
+    lastUserMes: '在场普通丙，你也一起过来吗？',
+  });
+  assert.doesNotMatch(beatMentionCappedRes.plot, /在场普通丙/);
+  assert.doesNotMatch(beatMentionCappedRes.update, /\* 在场普通丙（/);
+  assert.match(beatMentionCappedRes.update, /\* 在场契约甲（/);
+  assert.match(beatMentionCappedRes.update, /\* 在场熟人乙（/);
+
+  // 2) 同地活跃严格排除在场同城队友，经主地名归一化匹配同行 A、B（带简短目标且至多 2 人），排除第 3 人 C 与 未知地点
+  assert.match(update, /\* 离场主推者（[^）]*｜同地活跃：离场同行A（修补炉具）、离场同行B（进货香料））/);
+  assert.doesNotMatch(update, /同地活跃：[^）]*在场同城队友/);
+  assert.doesNotMatch(update, /同地活跃：[^）]*离场同行C/);
+  assert.doesNotMatch(update, /同地活跃：[^）]*离场异城/);
+});
+
+test('23. 重载更新轮（推进>=2 且 退池>=1）顺延新入池压平 Patch 峰值', () => {
+  const baseStat = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '风车镇' },
+    关系列表: {
+      推进1: { 在场: false, 好感度: 50 },
+      推进2: { 在场: false, 好感度: 45 },
+      退池者: { 在场: true, 好感度: 40 },
+      候补新人: { 在场: false, 好感度: 70, 身份: '学者' },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          推进1: { 类型: '流动', 地点: '港城', 阶段: 1, 目标: 'G1', 现状: 'S1', 上次推进日: '复兴纪元488年-4月-17日', 已获知: true },
+          推进2: { 类型: '流动', 地点: '王都', 阶段: 1, 目标: 'G2', 现状: 'S2', 上次推进日: '复兴纪元488年-4月-17日', 已获知: true },
+          退池者: { 类型: '定居', 地点: '风车镇', 阶段: 4, 目标: 'G3', 现状: 'S3', 上次推进日: '复兴纪元488年-4月-20日', 已获知: true },
+        },
+      },
+    },
+  };
+  // 2 推进 + 1 退池 -> 重载轮暂缓新入池
+  const heavyRes = renderBoth({ statData: baseStat, nonSysCount: 4 });
+  assert.match(heavyRes.update, /本轮离场到期推进/);
+  assert.match(heavyRes.update, /弧光结案退池/);
+  assert.doesNotMatch(heavyRes.update, /本轮新入池起念/);
+  assert.doesNotMatch(heavyRes.update, /\* 候补新人/);
+
+  // 若仅有 1 推进 + 1 退池 -> 正常允许新入池
+  const lightStat = structuredClone(baseStat);
+  lightStat.事件.群像助手.活跃.推进2.上次推进日 = '复兴纪元488年-4月-19日';
+  const lightRes = renderBoth({ statData: lightStat, nonSysCount: 4 });
+  assert.match(lightRes.update, /本轮新入池起念/);
+  assert.match(lightRes.update, /\* 候补新人/);
+});
+
+test('24. 需求 B 温和日程协商闭环（6 轮挂念降频 + 硬冲突窄口 + 条件久滞出口 + 不污染离场）', () => {
+  const statData = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '风车镇' },
+    关系列表: {
+      队友甲: { 在场: true, 命定契约: true, 好感度: 85 },
+      队友乙: { 在场: true, 好感度: 35 },
+      离场丙: { 在场: false, 好感度: 40 },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          队友甲: { 类型: '流动', 地点: '风车镇', 阶段: 1, 目标: '找地方小吃', 现状: '正惦记街尾点心铺', 上次推进日: '复兴纪元488年-4月-20日', 已获知: true },
+          队友乙: { 类型: '流动', 地点: '风车镇', 阶段: 3, 目标: '赴旧友密约', 现状: '已到约定日正整理行囊', 上次推进日: '复兴纪元488年-4月-20日', 已获知: true },
+          离场丙: { 类型: '流动', 地点: '王都', 阶段: 2, 目标: '递送家书', 现状: '刚到城门口', 上次推进日: '复兴纪元488年-4月-17日', 已获知: true },
+        },
+      },
+    },
+  };
+
+  // 1) 第 1 轮（turnIndex=1，奇节拍轮）：plot 亮出群像基调与在场挂念；未满 7 天搁置时不渲染“搁置多日”出口句
+  const beat1Res = renderBoth({ statData, nonSysCount: 2, lastUserMes: '走，我们出发去做农会委托。' });
+  assert.match(beat1Res.plot, /在场角色手头挂念（[^）]*无硬性时效或可顺路兼顾者只顺嘴带过或顺路推进[^）]*仅路线、时效确与 <user> 动向硬冲突时，同轮至多 1 人[^）]*已约暂缓者于眼下该事务收尾前勿重复催促[^）]*仅非深绑定极独立、或达关键节点确属急事且非危急时[^）]*实际离开当前场景的去向/);
+  assert.doesNotMatch(beat1Res.plot, /搁置多日|已搁置/);
+  assert.match(beat1Res.plot, /- 队友甲（起念筹备｜目标：找地方小吃）：正惦记街尾点心铺/);
+  assert.match(beat1Res.plot, /- 队友乙（关键节点｜目标：赴旧友密约）：已到约定日正整理行囊/);
+  assert.match(beat1Res.update, /若角色与 `<user>` 明确约定先配合眼下事务、事毕再续办未竟的独立个人 `目标`，则保持原 `阶段` 不置 `4`/);
+  assert.match(beat1Res.update, /仅在目标出现实质进展、首次约定暂缓或即将暂离、或本轮正式告别离队时同步刷新 `上次推进日/);
+
+  // 2) 第 4 轮（turnIndex=4，偶节拍轮）：仅出群像基调，不贴在场挂念；第 7 轮（turnIndex=7）再度亮出挂念
+  const beat4Res = renderBoth({ statData, nonSysCount: 8, lastUserMes: '继续赶路。' });
+  assert.match(beat4Res.plot, /群像基调:/);
+  assert.doesNotMatch(beat4Res.plot, /在场角色手头挂念/);
+  const beat7Res = renderBoth({ statData, nonSysCount: 14, lastUserMes: '进镇休息。' });
+  assert.match(beat7Res.plot, /在场角色手头挂念/);
+
+  // 3) 约定暂缓满 7 天搁置（stalePresent）：条件亮出“已搁置X天”与双端收口台阶
+  const staleStat = structuredClone(statData);
+  staleStat.事件.群像助手.活跃.队友甲.上次推进日 = '复兴纪元488年-4月-12日';
+  const staleRes = renderBoth({ statData: staleStat, nonSysCount: 2, lastUserMes: '今天接着去委托。' });
+  assert.match(staleRes.plot, /已搁置多日且当下无紧要事务时可温和重提或改期放下、勿无限挂起/);
+  assert.match(staleRes.plot, /- 队友甲（起念筹备｜已搁置8天｜目标：找地方小吃）：正惦记街尾点心铺/);
+  assert.match(staleRes.update, /\* 队友甲（流动｜阶段 1\/4｜已获知：true｜目标：找地方小吃｜现状：正惦记街尾点心铺｜当前地点：风车镇｜已搁置8天）/);
+  assert.match(staleRes.update, /若正文明确表态该暂缓目标因搁置多日、跨城远行或时机已过而先放下或改期另办，则视为作罢直接置 `阶段: 4` 结案释槽/);
+
+  // 4) 非节拍轮（turn=2）且无重逢展露时：plot 仍严格 +0 Token；纯离场推进轮绝不出现“暂缓”
+  const offBeatOnlyAbsent = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-4月-20日', 地点: '风车镇' },
+      关系列表: {
+        队友甲: { 在场: true, 好感度: 85 },
+        离场丙: { 在场: false, 好感度: 40 },
+      },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {
+            队友甲: { 类型: '流动', 地点: '风车镇', 阶段: 1, 目标: 'G', 现状: 'S', 上次推进日: '复兴纪元488年-4月-20日', 已获知: true },
+            离场丙: { 类型: '流动', 地点: '王都', 阶段: 2, 目标: '递送家书', 现状: '刚到城门口', 上次推进日: '复兴纪元488年-4月-17日', 已获知: true },
+          },
+        },
+      },
+    },
+    nonSysCount: 4,
+    lastUserMes: '今天休息。',
+  });
+  assert.equal(offBeatOnlyAbsent.plot, '');
+  assert.match(offBeatOnlyAbsent.update, /本轮离场到期推进/);
+  assert.doesNotMatch(offBeatOnlyAbsent.update, /暂缓|观望/);
+});
+
+test('25. 长冷却下防 1 轮酒馆路人抢占在场空槽 & 离场后半程过客门槛留白', () => {
+  // 1) 非冷启动（已有冷却记录且已跨过 5 天全队喘息期、仍在 14 天/20 轮个人冷却内）：
+  // 仅出现 1 次的 0 好感无背景在场路人被 _requirePresentPasserbyGate 拦死留白 +0 Token；正对照换好感 20 在场熟人则正常入池（证明未被全队喘息拦死）
+  const cooledBarStat = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '风车镇酒馆' },
+    关系列表: {
+      固定队友: { 在场: true, 命定契约: true, 好感度: 80 },
+      酒馆路人: { 在场: true, 好感度: 0 },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        冷却: { 固定队友: { 日: '复兴纪元488年-4月-15日', 轮: 1 } }, // 5天 >= 5 越过全队喘息安全阀；未满 7天&&20轮 及 14天 仍在个人冷却中
+      },
+    },
+  };
+  const barChatOnce = [
+    { is_system: false, is_user: false, mes: '开场白' },
+    { is_system: false, is_user: true, mes: '推门进酒馆向酒馆路人要了杯麦酒。' }, // strictCount = 1 (< 2)
+    { is_system: false, is_user: false, mes: '柜台后的身影沉默擦拭杯盏。' },
+    { is_system: false, is_user: true, mes: '靠墙坐下歇脚。' },
+  ];
+  assert.equal(renderBoth({ statData: cooledBarStat, chat: barChatOnce }).update, '');
+
+  const barAcquaintanceControl = structuredClone(cooledBarStat);
+  barAcquaintanceControl.关系列表.酒馆熟人 = { 在场: true, 好感度: 20 };
+  assert.match(renderBoth({ statData: barAcquaintanceControl, chat: barChatOnce }).update, /\* 酒馆熟人（/);
+
+  // 冷启动全空极简档（无活跃、无冷却）仅有 1 名 0 好感在场角色时，仍保留开局破冰兼容
+  const coldStartMinimal = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '风车镇' },
+    关系列表: { 初见角色: { 在场: true, 好感度: 0 } },
+    事件: {},
+  };
+  assert.match(renderBoth({ statData: coldStartMinimal, nonSysCount: 4 }).update, /\* 初见角色（/);
+
+  // 2) 离场已有 2 名活跃角色时（curAbsentInPool >= 2）：先有合格在场熟人按平衡优先补在场；若无在场熟人而离场仅余 1 轮过客，同样严格留白 +0 Token
+  const absentPasserbyStat = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '风车镇' },
+    关系列表: {
+      在场熟人: { 在场: true, 好感度: 30 },
+      离场甲: { 在场: false, 好感度: 40 },
+      离场乙: { 在场: false, 好感度: 40 },
+      离场过客: { 在场: false, 好感度: 1 },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          离场甲: { 类型: '定居', 地点: '港城', 阶段: 1, 目标: 'G1', 现状: 'S1', 上次推进日: '复兴纪元488年-4月-20日', 已获知: true },
+          离场乙: { 类型: '定居', 地点: '王都', 阶段: 1, 目标: 'G2', 现状: 'S2', 上次推进日: '复兴纪元488年-4月-20日', 已获知: true },
+        },
+      },
+    },
+  };
+  assert.match(renderBoth({ statData: absentPasserbyStat, nonSysCount: 4 }).update, /\* 在场熟人（/);
+  const noPresentEither = structuredClone(absentPasserbyStat);
+  delete noPresentEither.关系列表.在场熟人;
+  assert.equal(renderBoth({ statData: noPresentEither, nonSysCount: 4 }).update, '');
+});
+
+test('26. 双轨简称与纯拉丁短全名词边界、护 2 字西幻熟人及 <thought>/HTML 注释剥离', () => {
+  // 1) stripped 长度守卫 + 纯拉丁短全名区分大小写词边界（'Al' 不命中 'All' 与 'al'，精准单词 'Al' 正常唤醒）
+  const strippedBypassStat = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '风车镇' },
+    关系列表: {
+      '李（杂役）': { 在场: true, 好感度: 30 },
+      'Al（随行）': { 在场: true, 好感度: 30 },
+      Al: { 在场: true, 好感度: 30 },
+      '诺拉（随行）': { 在场: true, 好感度: 30 },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          '李（杂役）': { 类型: '定居', 地点: '风车镇', 阶段: 1, 目标: 'G1', 现状: 'S1', 上次推进日: '复兴纪元488年-4月-20日', 已获知: true },
+          'Al（随行）': { 类型: '流动', 地点: '风车镇', 阶段: 1, 目标: 'G2', 现状: 'S2', 上次推进日: '复兴纪元488年-4月-20日', 已获知: true },
+          Al: { 类型: '流动', 地点: '风车镇', 阶段: 1, 目标: 'G4', 现状: 'S4', 上次推进日: '复兴纪元488年-4月-20日', 已获知: true },
+          '诺拉（随行）': { 类型: '流动', 地点: '风车镇', 阶段: 1, 目标: 'G3', 现状: 'S3', 上次推进日: '复兴纪元488年-4月-20日', 已获知: true },
+        },
+      },
+    },
+  };
+  const strippedRes = renderBoth({
+    statData: strippedBypassStat,
+    nonSysCount: 4,
+    lastUserMes: 'All ready! ask al to check, 去李家药铺买药顺便叫诺拉一起。',
+  });
+  assert.match(strippedRes.update, /\* 诺拉（随行）（/);
+  assert.doesNotMatch(strippedRes.update, /\* 李（杂役）（/);
+  assert.doesNotMatch(strippedRes.update, /\* Al（随行）（/);
+  assert.doesNotMatch(strippedRes.update, /\* Al（/);
+
+  const exactShortLatinRes = renderBoth({
+    statData: strippedBypassStat,
+    nonSysCount: 4,
+    lastUserMes: 'Ask Al to wait here.',
+  });
+  assert.match(exactShortLatinRes.update, /\* Al（/);
+
+  // 2) AI 正文 2 字环境泛词“白月”连现 2 条也不帮无背景 0 好感路人过门控，但 2 字西幻熟人艾琳·温德姆被 AI 连叫 2 次可保住近期加权；<thought>/注释照常剥离
+  const dualTrackStat = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '风车镇' },
+    关系列表: {
+      高好感远客: { 在场: false, 好感度: 85 },
+      '艾琳·温德姆': { 在场: false, 好感度: 30 },
+      '白月·路人': { 在场: false, 好感度: 0 },
+    },
+    事件: {},
+  };
+  const aiChats = [
+    { is_system: false, is_user: false, mes: '<thought>高好感远客</thought><!-- 高好感远客 -->窗外挂着一轮白月。' },
+    { is_system: false, is_user: true, mes: '继续前进。' },
+    { is_system: false, is_user: false, mes: '路边遇到艾琳，头顶仍是皎洁白月。' },
+    { is_system: false, is_user: true, mes: '记下消息。' },
+    { is_system: false, is_user: false, mes: '艾琳挥手道别。' },
+    { is_system: false, is_user: true, mes: '回旅店休息。' },
+  ];
+  assert.match(renderBoth({ statData: dualTrackStat, chat: aiChats }).update, /\* 艾琳·温德姆（/);
+
+  const passerbyAiOnlyStat = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '风车镇' },
+    关系列表: {
+      高好感远客: { 在场: false, 好感度: 85 },
+      '白月·路人': { 在场: false, 好感度: 0 },
+    },
+    事件: {},
+  };
+  assert.match(renderBoth({ statData: passerbyAiOnlyStat, chat: aiChats }).update, /\* 高好感远客（/);
+
+  // 3) 回归（#004 中危 3）：AI 前文首提全名 艾琳·温德姆，后文最近 1 条改叫 2 字简称 艾琳，仍采信最新距离击败中间轮次提及的 远客·安东
+  const firstFullThenShortStat = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '风车镇' },
+    关系列表: {
+      '远客·安东': { 在场: false, 好感度: 80 },
+      '艾琳·温德姆': { 在场: false, 好感度: 30 },
+    },
+    事件: {},
+  };
+  const fullThenShortChat = [
+    { is_system: false, is_user: false, mes: '清晨集市遇见艾琳·温德姆。' },
+    { is_system: false, is_user: true, mes: '打了个招呼。' },
+    { is_system: false, is_user: false, mes: '午后偶遇远客·安东。' },
+    { is_system: false, is_user: false, mes: '傍晚艾琳又送来草药包。' },
+    { is_system: false, is_user: true, mes: '道谢收下。' },
+  ];
+  assert.match(renderBoth({ statData: firstFullThenShortStat, chat: fullThenShortChat }).update, /\* 艾琳·温德姆（/);
+
+  // 4) _lastMsgRaw 同套 _stripHiddenBlocks 且零玩家消息多 AI Continue 时不取末尾 AI 文本误唤醒在场同步
+  assert.equal(renderBoth({
+    statData: strippedBypassStat,
+    nonSysCount: 4,
+    lastUserMes: '今天休息。<!-- 诺拉 别唤醒 -->',
+  }).update, '');
+  assert.equal(renderBoth({
+    statData: strippedBypassStat,
+    chat: [
+      { is_system: false, is_user: false, mes: '开场白。' },
+      { is_system: false, is_user: false, mes: 'Continue-1 风景描写。' },
+      { is_system: false, is_user: false, mes: 'Continue-2 风景描写。' },
+      { is_system: false, is_user: false, mes: 'Continue-3 里提到诺拉。' }, // _nonSysMsgCount=4 -> _turnIndex=2 非节拍轮
+    ],
+  }).update, '');
+});
+
+test('27. 多层大区地名归一化（含 州/领/郡 与 3 级前缀）、在场起念同行引导与退池留白校验', () => {
+  // 1) 北境·雪原 vs 北境·港城 互不误判同地；北境·港城·码头精准命中北境·港城
+  const regionStat = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '王都' },
+    关系列表: {
+      雪原行者: { 在场: false, 好感度: 40 },
+      港城商贩: { 在场: false, 好感度: 40 },
+      码头水手: { 在场: false, 好感度: 40 },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          雪原行者: { 类型: '流动', 地点: '北境·雪原', 阶段: 1, 目标: '采雪莲', 现状: '搜寻中', 上次推进日: '复兴纪元488年-4月-17日', 已获知: true },
+          港城商贩: { 类型: '定居', 地点: '北境·港城', 阶段: 1, 目标: '收海货', 现状: '议价中', 上次推进日: '复兴纪元488年-4月-19日', 已获知: true },
+          码头水手: { 类型: '流动', 地点: '北境·港城·码头', 阶段: 1, 目标: '修船帆', 现状: '拉缆绳', 上次推进日: '复兴纪元488年-4月-17日', 已获知: true },
+        },
+      },
+    },
+  };
+  const regionRes = renderBoth({ statData: regionStat, nonSysCount: 4 });
+  assert.match(regionRes.update, /\* 码头水手（[^）]*｜同地活跃：港城商贩（收海货））/);
+  assert.doesNotMatch(regionRes.update, /雪原行者（[^）]*同地活跃/);
+  assert.doesNotMatch(regionRes.update, /同地活跃：[^）]*雪原行者/);
+
+  // 独立验证 州/领/郡 与连续 2 层大区前缀（王国·北境·雪原 vs 王国·北境·港城 分离，王国·北境·港城·码头 精准命中 王国·北境·港城）
+  const multiTierRegionStat = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '王都' },
+    关系列表: {
+      红枫猎人: { 在场: false, 好感度: 40 },
+      青石学者: { 在场: false, 好感度: 40 },
+      霜谷守卫: { 在场: false, 好感度: 40 },
+      铁郡匠人: { 在场: false, 好感度: 40 },
+      雪原探子: { 在场: false, 好感度: 40 },
+      三段港商: { 在场: false, 好感度: 40 },
+      三段码头: { 在场: false, 好感度: 40 },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          红枫猎人: { 类型: '流动', 地点: '银月州·红枫村', 阶段: 1, 目标: '寻兽迹', 现状: '布设陷阱', 上次推进日: '复兴纪元488年-4月-17日', 已获知: true },
+          青石学者: { 类型: '定居', 地点: '银月州·青石镇', 阶段: 1, 目标: '译古碑', 现状: '拓印中', 上次推进日: '复兴纪元488年-4月-19日', 已获知: true },
+          霜谷守卫: { 类型: '流动', 地点: '北风领·霜谷', 阶段: 1, 目标: '巡哨塔', 现状: '换防中', 上次推进日: '复兴纪元488年-4月-19日', 已获知: true },
+          铁郡匠人: { 类型: '定居', 地点: '北风领·铁郡', 阶段: 1, 目标: '修冶炉', 现状: '购焦炭', 上次推进日: '复兴纪元488年-4月-19日', 已获知: true },
+          雪原探子: { 类型: '定居', 地点: '王国·北境·雪原', 阶段: 1, 目标: '绘地图', 现状: '勘测中', 上次推进日: '复兴纪元488年-4月-19日', 已获知: true },
+          三段港商: { 类型: '定居', 地点: '王国·北境·港城', 阶段: 1, 目标: '盘货栈', 现状: '点账本', 上次推进日: '复兴纪元488年-4月-19日', 已获知: true },
+          三段码头: { 类型: '流动', 地点: '王国·北境·港城·码头', 阶段: 1, 目标: '修渔网', 现状: '补破洞', 上次推进日: '复兴纪元488年-4月-17日', 已获知: true },
+        },
+      },
+    },
+  };
+  const multiTierRes = renderBoth({ statData: multiTierRegionStat, nonSysCount: 4 });
+  assert.match(multiTierRes.update, /\* 红枫猎人（/);
+  assert.doesNotMatch(multiTierRes.update, /红枫猎人（[^）]*同地活跃/);
+  assert.match(multiTierRes.update, /\* 三段码头（[^）]*｜同地活跃：三段港商（盘货栈））/);
+  assert.doesNotMatch(multiTierRes.update, /同地活跃：[^）]*雪原探子/);
+
+  // 独立验证 领/郡 后缀与短横线分隔符 –/－ 真实触发推进时互不误合同地
+  const lingJunStat = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '王都' },
+    关系列表: {
+      霜谷守卫: { 在场: false, 好感度: 40 },
+      铁郡匠人: { 在场: false, 好感度: 40 },
+      北镇车夫: { 在场: false, 好感度: 40 },
+      南港船工: { 在场: false, 好感度: 40 },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          霜谷守卫: { 类型: '流动', 地点: '北风领·霜谷', 阶段: 1, 目标: '巡哨塔', 现状: '换防中', 上次推进日: '复兴纪元488年-4月-17日', 已获知: true },
+          铁郡匠人: { 类型: '定居', 地点: '北风领·铁郡', 阶段: 1, 目标: '修冶炉', 现状: '购焦炭', 上次推进日: '复兴纪元488年-4月-19日', 已获知: true },
+          北镇车夫: { 类型: '流动', 地点: '白崖郡–北镇', 阶段: 1, 目标: '修车轮', 现状: '换木轴', 上次推进日: '复兴纪元488年-4月-17日', 已获知: true },
+          南港船工: { 类型: '定居', 地点: '白崖郡－南港', 阶段: 1, 目标: '补船底', 现状: '涂桐油', 上次推进日: '复兴纪元488年-4月-19日', 已获知: true },
+        },
+      },
+    },
+  };
+  const lingJunRes = renderBoth({ statData: lingJunStat, nonSysCount: 4 });
+  assert.match(lingJunRes.update, /\* 霜谷守卫（/);
+  assert.doesNotMatch(lingJunRes.update, /霜谷守卫（[^）]*同地活跃/);
+  assert.match(lingJunRes.update, /\* 北镇车夫（/);
+  assert.doesNotMatch(lingJunRes.update, /北镇车夫（[^）]*同地活跃/);
+
+  // 2) 在场新入池包含“在场同行者宜取可穿插于同行途中或停驻间隙推进的挂念”，纯离场新入池不输出该句
+  const presentEnroll = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-4月-20日', 地点: '王都' },
+      关系列表: { 同行伙伴: { 在场: true, 好感度: 50 } },
+      事件: {},
+    },
+    nonSysCount: 4,
+  });
+  assert.match(presentEnroll.update, /在场同行者宜取可穿插于同行途中或停驻间隙推进的挂念，不必刻意制造离队冲突/);
+
+  const absentEnroll = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-4月-20日', 地点: '王都' },
+      关系列表: { 远方旧友: { 在场: false, 好感度: 50 } },
+      事件: {},
+    },
+    nonSysCount: 4,
+  });
+  assert.doesNotMatch(absentEnroll.update, /在场同行者宜取/);
+
+  // 3) 在场队友本轮到达阶段 4 结案退池并初始化冷却时，当轮全队即时留白，不额外为候补在场角色开新目标（在 1 席制下由配额与同轮退池双层保底）
+  const retireGapRes = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-4月-20日', 地点: '王都' },
+      关系列表: {
+        结案队友: { 在场: true, 好感度: 80 },
+        候补队友: { 在场: true, 好感度: 75 },
+      },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {
+            结案队友: { 类型: '流动', 地点: '王都', 阶段: 4, 目标: 'G', 现状: 'S', 上次推进日: '复兴纪元488年-4月-20日', 已获知: true },
+          },
+        },
+      },
+    },
+    nonSysCount: 4,
+  });
+  assert.match(retireGapRes.update, /弧光结案退池/);
+  assert.doesNotMatch(retireGapRes.update, /本轮新入池起念/);
+  assert.doesNotMatch(retireGapRes.update, /\* 候补队友（/);
 });
