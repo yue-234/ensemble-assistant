@@ -17,6 +17,38 @@ const _clip = (raw, maxLen) => {
   if (!s) return '';
   return s.length > maxLen ? `${s.slice(0, maxLen)}…` : s;
 };
+const _soulKwRe = /性格|脾气|原则|底线|禁忌|执念|目标|动机|经历|关系|秘密|弱点|习惯|喜好|厌恶|势力|立场|擅长|理想|信念|仇恨|愧疚|心愿|宿敌|出身/;
+const _appearOnlyRe = /身高|体重|三围|发色|瞳色|肌肤|皮肤|长发|短发|身穿|穿着|穿搭|衣着|外貌|容貌|眉眼|身材|双眸|长相/;
+const _clipPersonaSoul = (raw, maxLen) => {
+  const clean = _txt(raw).replace(/[\r\n\t]+/g, '\n').trim();
+  if (!clean) return '';
+  if (clean.length <= maxLen) return _clip(clean, maxLen);
+  const sents = clean
+    .split(/(?<=[。！？!?；;])|\n+/)
+    .map((s) => s.replace(/\s{2,}/g, ' ').trim())
+    .filter(Boolean);
+  if (sents.length <= 1) return _clip(clean, maxLen);
+  const scored = sents.map((text, idx) => {
+    const hasSoul = _soulKwRe.test(text);
+    const hasAppear = _appearOnlyRe.test(text);
+    let score = 0;
+    if (hasSoul) score += 3;
+    if (hasAppear && !hasSoul) score -= 2;
+    return { text, idx, score };
+  });
+  const ranked = scored.slice().sort((a, b) => (b.score - a.score) || (a.idx - b.idx));
+  const nonAppear = ranked.filter((x) => x.score >= 0);
+  const pool = nonAppear.length ? nonAppear : ranked;
+  const picked = [];
+  let used = 0;
+  for (const item of pool) {
+    picked.push(item);
+    used += item.text.length;
+    if (used >= maxLen) break;
+  }
+  picked.sort((a, b) => a.idx - b.idx);
+  return _clip(picked.map((x) => x.text).join(' '), maxLen);
+};
 const _num = (v) => {
   if (typeof v === 'number' && Number.isFinite(v)) return v;
   const cleaned = String(v ?? '').replace(/[,，\s]/g, '');
@@ -116,13 +148,32 @@ const _nonSysMsgCount = _nonSysMsgs.length;
 const _hiddenUserMsgCount = _chatList.filter((m) => m && m.is_system && m.is_user === true).length;
 // 对齐《任务助手》长周期轨道公式（非系统可见消息数 + 已隐藏玩家楼层数 × 2），开启柏宝书等滚动隐藏时免疫冻结且不被系统摘要虚增
 const _bondProgressMsgCount = _nonSysMsgCount + _hiddenUserMsgCount * 2;
-const _stripHiddenBlocks = (raw) => _txt(raw)
-  .replace(/<UpdateVariable>[\s\S]*?<\/UpdateVariable>/gi, ' ')
-  .replace(/<think>[\s\S]*?<\/think>/gi, ' ')
-  .replace(/<thinking>[\s\S]*?<\/thinking>/gi, ' ')
-  .replace(/<thought>[\s\S]*?<\/thought>/gi, ' ')
-  .replace(/<details\b[^>]*>[\s\S]*?<\/details>/gi, ' ')
-  .replace(/<!--[\s\S]*?-->/g, ' ');
+const _cotTagGroup = 'think_nya|think|thinking|thought|thoughts|thought_process|cot|chain_of_thought|reasoning|analysis|reflection|scratchpad|inner_thought|inner_monologue|planning|plan|director_think|director_note|思考|思考过程|思维链|推理|推理过程|构思|剧情规划|导演思考';
+const _cotBlockRe = new RegExp(`<(${_cotTagGroup})(?=[\\s>])[^>]*>[\\s\\S]*?<\\/\\1>`, 'gi');
+const _cotOrphanCloseRe = new RegExp(`^[\\s\\S]*?<\\/(?:${_cotTagGroup})>\\s*`, 'i');
+const _innerDetailsRe = /<details\b[^>]*>(?:(?!<details\b)[\s\S])*?<\/details>/gi;
+const _stripCombatNoise = (raw) => {
+  let s = _txt(raw)
+    .replace(/<UpdateVariable>[\s\S]*?<\/UpdateVariable>/gi, ' ')
+    .replace(_cotBlockRe, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ');
+  const trimmed = s.trimStart();
+  const m = trimmed.match(_cotOrphanCloseRe);
+  if (m) {
+    const rest = trimmed.slice(m[0].length);
+    if (rest.trim().length >= 20) s = rest;
+  }
+  return s;
+};
+const _stripHiddenBlocks = (raw) => {
+  let s = _stripCombatNoise(raw);
+  for (let i = 0; i < 2; i += 1) {
+    s = s.replace(_innerDetailsRe, ' ');
+  }
+  return s
+    .replace(/<(status|statusblock|状态栏|variables)(?=[\s>])[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/```[\s\S]*?```/g, ' ');
+};
 // 统计全部玩家消息（不过滤 is_system），防止记忆压缩插件隐藏旧楼层后回合计数停滞
 const _userMsgs = _chatList.filter((m) => m && m.is_user === true);
 const _lastMsgRaw = _userMsgs.length
@@ -278,7 +329,7 @@ for (const [rawName, rawVal] of Object.entries(_relRoot)) {
   if (rawId) idParts.push(rawId);
   if (rawJob && rawJob !== rawId) idParts.push(rawJob);
   const identity = idParts.join(' / ');
-  const bgClip = _clip(rawVal['背景故事'], _cfg.bgClipLen);
+  const bgClip = _clipPersonaSoul(rawVal['背景故事'], _cfg.bgClipLen);
   const likesClip = _formatLikes(rawVal['喜爱']);
   const assetInfo = _extractVisibleAssets(rawVal['资产']);
   const visibleAssets = assetInfo.items;
@@ -329,19 +380,23 @@ const _lastIndexOfAny = (text, tokens) => {
 // 1) 主角或在场未隐藏伙伴状态效果存在战斗独占计时（直至战斗结束 / 直到本场战斗结束，不匹配通用 X回合）
 // 2) 末条玩家消息前紧邻 1 条可见 AI 回复处于战前/战中面板流且未出 {战斗结算}（跳过 is_system 摘要；无玩家消息时仅单条开场白纳入，防 Continue+Swipe 不一致及非结算退出多吞）
 const _combatPanelTokens = ['{战前资源推演}', '{资源总结}', '{战况总览}', '{行动顺序}', '{战术动作}', '{攻击行动}'];
+const _priorVisibleAi = _lastUserIdx >= 0
+  ? _chatList.slice(0, _lastUserIdx).filter((m) => m && !m.is_system && m.is_user === false)
+  : (() => {
+      const allVisibleAi = _nonSysMsgs.filter((m) => m.is_user === false);
+      return allVisibleAi.length === 1 ? allVisibleAi : [];
+    })();
+const _lastPriorAiCombatText = _priorVisibleAi.length
+  ? _stripCombatNoise(_priorVisibleAi[_priorVisibleAi.length - 1].mes)
+  : '';
 const _inCombat = (() => {
   const playerObj = _obj(_sd['主角']);
   if (_hasPartnerCombatStatus || _hasCombatStatusEffect(playerObj['状态效果'])) return true;
-  const priorVisibleAi = _lastUserIdx >= 0
-    ? _chatList.slice(0, _lastUserIdx).filter((m) => m && !m.is_system && m.is_user === false)
-    : (() => {
-        const allVisibleAi = _nonSysMsgs.filter((m) => m.is_user === false);
-        return allVisibleAi.length === 1 ? allVisibleAi : [];
-      })();
-  if (!priorVisibleAi.length) return false;
-
-  const last1Text = _txt(priorVisibleAi[priorVisibleAi.length - 1].mes);
-  const startIdx = _lastIndexOfAny(last1Text, _combatPanelTokens);
-  const endIdx = last1Text.lastIndexOf('{战斗结算}');
+  if (!_lastPriorAiCombatText) return false;
+  const startIdx = _lastIndexOfAny(_lastPriorAiCombatText, _combatPanelTokens);
+  const endIdx = _lastPriorAiCombatText.lastIndexOf('{战斗结算}');
   return startIdx !== -1 && startIdx > endIdx;
 })();
+const _postCombatSettleHit = !_inCombat
+  && _lastUserIdx >= 0
+  && _lastPriorAiCombatText.includes('{战斗结算}');

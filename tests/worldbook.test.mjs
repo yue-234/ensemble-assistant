@@ -2023,3 +2023,169 @@ test('27. 多层大区地名归一化（含 州/领/郡 与 3 级前缀）、在
   assert.doesNotMatch(retireGapRes.update, /本轮新入池起念/);
   assert.doesNotMatch(retireGapRes.update, /\* 候补队友（/);
 });
+
+test('28. A1~A5 清洗提纯地名互斥泛称 + I-7 战后喘息互斥与思考块边界', () => {
+  // 1) A1：预填孤立闭合 </think>、扩展 CoT（<cot>/<思考>）、双层嵌套 <details>、<status> 与代码块全剥离；<div> 正文保留；短文本(<20字)不误裁
+  const a1Stat = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '风车镇' },
+    关系列表: {
+      高好感干扰: { 在场: false, 好感度: 85 },
+      正文熟人: { 在场: false, 好感度: 30, 背景故事: '面包师' },
+    },
+    事件: {},
+  };
+  const a1Chat = [
+    { is_system: false, is_user: false, mes: '开场白' },
+    { is_system: false, is_user: true, mes: '去街上看看。' },
+    {
+      is_system: false,
+      is_user: false,
+      mes: '预填思考提到高好感干扰</think><cot>高好感干扰</cot><思考>高好感干扰</思考><details>外层<details>高好感干扰</details>残余高好感干扰</details><status>高好感干扰</status>```\n高好感干扰\n```<div>清晨广场上只有正文熟人在摆摊卖热乎乎的面包，香气飘满整条街道。</div>',
+    },
+    { is_system: false, is_user: true, mes: '买两个面包。' },
+  ];
+  const a1Res = renderBoth({ statData: a1Stat, chat: a1Chat });
+  assert.match(a1Res.update, /\* 正文熟人（/);
+  assert.doesNotMatch(a1Res.update, /\* 高好感干扰（/);
+
+  // 短文本(<20字)遇到孤立闭合 </think> 不误裁
+  const a1ShortChat = [
+    { is_system: false, is_user: false, mes: '开场白' },
+    { is_system: false, is_user: true, mes: '去看看。' },
+    { is_system: false, is_user: false, mes: '提到正文熟人</think>短句。' },
+    { is_system: false, is_user: true, mes: '嗯。' },
+  ];
+  const a1ShortRes = renderBoth({ statData: a1Stat, chat: a1ShortChat });
+  assert.match(a1ShortRes.update, /\* 正文熟人（/);
+
+  // 2) A2：人设去外貌提纯——前段纯外貌描写被压低，后段性格/目标句被保序保留
+  const a2Stat = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '王都' },
+    关系列表: {
+      铁匠姑娘: {
+        在场: false,
+        命定契约: false,
+        好感度: 35,
+        背景故事: '她身高一米七，留着金色长发，瞳色如琥珀，身穿白色长裙，肌肤白皙。性格倔强重义气，立志重振家族铁匠铺。擅长锻造轻甲，厌恶欺诈商人。',
+      },
+    },
+    事件: {},
+  };
+  const a2Res = renderBoth({ statData: a2Stat, nonSysCount: 4 });
+  assert.match(a2Res.update, /性格倔强重义气/);
+  assert.doesNotMatch(a2Res.update, /身高一米七/);
+
+  // 3) A3：无主地名（房间/街道）不误判同地；方位后缀（门口/大厅）正确归一
+  const a3Stat = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '王都' },
+    关系列表: {
+      房客甲: { 在场: false, 好感度: 40 },
+      房客乙: { 在场: false, 好感度: 40 },
+      酒馆甲: { 在场: false, 好感度: 40 },
+      酒馆乙: { 在场: false, 好感度: 40 },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          房客甲: { 类型: '流动', 地点: '房间', 阶段: 1, 目标: '写信', 现状: '研墨', 上次推进日: '复兴纪元488年-4月-17日', 已获知: true },
+          房客乙: { 类型: '定居', 地点: '房间', 阶段: 1, 目标: '缝衣', 现状: '穿针', 上次推进日: '复兴纪元488年-4月-19日', 已获知: true },
+          酒馆甲: { 类型: '流动', 地点: '北境·橡木酒馆门口', 阶段: 1, 目标: '等人', 现状: '张望', 上次推进日: '复兴纪元488年-4月-17日', 已获知: true },
+          酒馆乙: { 类型: '定居', 地点: '北境·橡木酒馆大厅', 阶段: 1, 目标: '盘账', 现状: '核对', 上次推进日: '复兴纪元488年-4月-19日', 已获知: true },
+        },
+      },
+    },
+  };
+  const a3Res = renderBoth({ statData: a3Stat, nonSysCount: 4 });
+  assert.doesNotMatch(a3Res.update, /房客甲（[^）]*同地活跃/);
+  assert.match(a3Res.update, /\* 酒馆甲（[^）]*｜同地活跃：酒馆乙（盘账））/);
+
+  // 4) A4：第 1 轮同时存在重逢展露与在场已获知挂念时，挂念让路不堆叠
+  const a4Stat = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '风车镇' },
+    关系列表: {
+      重逢甲: { 在场: true, 好感度: 60 },
+      随行乙: { 在场: true, 好感度: 60 },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          重逢甲: { 类型: '流动', 地点: '风车镇', 阶段: 2, 目标: '寻旧友', 现状: '已打听到线索', 上次推进日: '复兴纪元488年-4月-18日', 已获知: false },
+          随行乙: { 类型: '流动', 地点: '风车镇', 阶段: 1, 目标: '买琴弦', 现状: '惦记乐器铺', 上次推进日: '复兴纪元488年-4月-20日', 已获知: true },
+        },
+      },
+    },
+  };
+  const a4Res = renderBoth({ statData: a4Stat, nonSysCount: 2 });
+  assert.match(a4Res.plot, /重逢自然展露/);
+  assert.doesNotMatch(a4Res.plot, /在场角色手头挂念/);
+
+  // 5) A5：泛称/头衔前缀（酒馆·老板 / Sir·Gawain）不因简称误唤醒，全名仍正常唤醒
+  const a5Stat = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '风车镇' },
+    关系列表: {
+      '酒馆·老板': { 在场: true, 好感度: 40 },
+      'Sir·Gawain': { 在场: true, 好感度: 40 },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          '酒馆·老板': { 类型: '定居', 地点: '风车镇', 阶段: 1, 目标: '酿新酒', 现状: '备麦芽', 上次推进日: '复兴纪元488年-4月-20日', 已获知: true },
+          'Sir·Gawain': { 类型: '流动', 地点: '风车镇', 阶段: 1, 目标: '修铠甲', 现状: '找铁匠', 上次推进日: '复兴纪元488年-4月-20日', 已获知: true },
+        },
+      },
+    },
+  };
+  assert.equal(renderBoth({ statData: a5Stat, nonSysCount: 4, lastUserMes: '我们去酒馆吧，Sir 您先请。' }).update, '');
+  assert.match(renderBoth({ statData: a5Stat, nonSysCount: 4, lastUserMes: '请问 Sir·Gawain 在吗？' }).update, /\* Sir·Gawain（/);
+
+  // 6) I-7：脱战首轮（非节拍轮）触发战后余波；节拍轮与群像基调互斥并压制在场挂念；<details> 包裹结算仍命中；思考块含 {行动顺序}/{战斗结算} 不误锁也不误触
+  const i7Stat = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '林间营地' },
+    关系列表: { 随行乙: { 在场: true, 好感度: 60 } },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          随行乙: { 类型: '流动', 地点: '林间营地', 阶段: 1, 目标: '修弓弦', 现状: '找松脂', 上次推进日: '复兴纪元488年-4月-20日', 已获知: true },
+        },
+      },
+    },
+  };
+  const postCombatOffBeat = renderBoth({
+    statData: i7Stat,
+    chat: [
+      { is_system: false, is_user: false, mes: '开场白' },
+      { is_system: false, is_user: true, mes: '迎敌！' },
+      { is_system: false, is_user: false, mes: '<think>回顾{行动顺序}</think><details><summary>战报</summary>{战斗结算}</details>魔物倒地。' },
+      { is_system: false, is_user: true, mes: '呼，总算结束了。' },
+    ],
+  });
+  assert.match(postCombatOffBeat.plot, /战后余波:/);
+  assert.doesNotMatch(postCombatOffBeat.plot, /群像基调:/);
+  assert.doesNotMatch(postCombatOffBeat.plot, /在场角色手头挂念/);
+
+  const postCombatOnBeat = renderBoth({
+    statData: i7Stat,
+    chat: [
+      { is_system: false, is_user: false, mes: '{战斗结算}\n战斗结束。' },
+      { is_system: false, is_user: true, mes: '大家没事吧？' },
+    ],
+  });
+  assert.match(postCombatOnBeat.plot, /战后余波:/);
+  assert.doesNotMatch(postCombatOnBeat.plot, /群像基调:/);
+  assert.doesNotMatch(postCombatOnBeat.plot, /在场角色手头挂念/);
+
+  const cotFakeSettle = renderBoth({
+    statData: i7Stat,
+    chat: [
+      { is_system: false, is_user: false, mes: '开场白' },
+      { is_system: false, is_user: true, mes: '进镇逛街。' },
+      { is_system: false, is_user: false, mes: '<thinking>上章出了{战斗结算}和{行动顺序}</thinking>午后阳光很好，街上人来人往。' },
+      { is_system: false, is_user: true, mes: '去买点水果。' },
+    ],
+  });
+  assert.equal(cotFakeSettle.plot, '');
+});

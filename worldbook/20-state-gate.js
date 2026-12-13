@@ -191,18 +191,32 @@ const _revealNameSet = new Set(_revealList.map((e) => e.name));
 const _conditionalRevealList = _revealList;
 
 const _regionSuffixRe = /(?:[境域国洲州陆省邦领郡区]|[东南西北中]部)$/;
+const _ownerlessLocSet = new Set([
+  '未知地点', '房间', '屋内', '室内', '室外', '屋外', '路上', '路边', '走廊',
+  '门口', '附近', '这里', '那里', '原处', '某处', '外面', '里面', '街上', '街道',
+  '大厅', '大堂',
+]);
+const _locPosSuffixRe = /(?:门口|门外|门前|里面|内部|附近|大厅|大堂|一楼|二楼|三楼|室内|室外|楼上|楼下)$/;
+const _stripLocPosSuffix = (seg) => {
+  const trimmed = seg.replace(_locPosSuffixRe, '');
+  return trimmed.length >= 2 ? trimmed : seg;
+};
 const _normalizeMainLoc = (rawLoc) => {
   const s = _txt(rawLoc).trim();
-  if (!s || s === '未知地点') return '';
+  if (!s || _ownerlessLocSet.has(s)) return '';
   const parts = s.split(/[·•・/\-–－—\s(（)）]+/).filter(Boolean);
-  if (!parts.length || parts[0] === '未知地点') return '';
-  if (parts.length >= 2 && _regionSuffixRe.test(parts[0]) && parts[1] !== '未知地点') {
-    if (parts.length >= 3 && _regionSuffixRe.test(parts[1]) && parts[2] !== '未知地点') {
-      return `${parts[0]}·${parts[1]}·${parts[2]}`;
+  if (!parts.length || _ownerlessLocSet.has(parts[0])) return '';
+  if (parts.length >= 2 && _regionSuffixRe.test(parts[0]) && !_ownerlessLocSet.has(parts[1])) {
+    if (parts.length >= 3 && _regionSuffixRe.test(parts[1]) && !_ownerlessLocSet.has(parts[2])) {
+      const leaf = _stripLocPosSuffix(parts[2]);
+      return _ownerlessLocSet.has(leaf) ? '' : `${parts[0]}·${parts[1]}·${leaf}`;
     }
-    return `${parts[0]}·${parts[1]}`;
+    const mid = _stripLocPosSuffix(parts[1]);
+    return _ownerlessLocSet.has(mid) ? '' : `${parts[0]}·${mid}`;
   }
-  return parts[0].length >= 2 ? parts[0] : s;
+  const core = _stripLocPosSuffix(parts[0]);
+  if (_ownerlessLocSet.has(core)) return '';
+  return core.length >= 2 ? core : s;
 };
 const _getSameLocPeers = (selfName, loc) => {
   const normLoc = _normalizeMainLoc(loc);
@@ -255,6 +269,16 @@ function _matchShortSegment(text, seg, minCjkLen, minLatinLen) {
   return seg.length >= minCjkLen && text.includes(seg);
 }
 
+const _genericShortParts = new Set([
+  '老板', '老板娘', '店主', '掌柜', '店员', '伙计', '侍女', '女仆', '管家', '厨师',
+  '守卫', '护卫', '卫兵', '士兵', '骑士', '冒险者', '佣兵', '旅人', '行商', '商队',
+  '路人', '村民', '镇民', '居民', '学者', '法师', '牧师', '修女', '医师', '医生',
+  '铁匠', '工匠', '学徒', '老人', '老者', '少女', '少年', '青年', '男子', '女子',
+  '神秘', '酒馆', '旅店', '公会', '商会',
+  'sir', 'lady', 'lord', 'king', 'queen', 'prince', 'princess', 'duke', 'count',
+  'master', 'captain', 'chief', 'doctor', 'professor', 'sister', 'brother', 'father', 'mother', 'elder', 'guard',
+]);
+
 function _isNameMentioned(text, fullName, { minCjkShortLen = 2, minLatinShortLen = 3 } = {}) {
   if (!text || !fullName) return false;
   if (/^[A-Za-z0-9]+$/.test(fullName)) {
@@ -268,6 +292,7 @@ function _isNameMentioned(text, fullName, { minCjkShortLen = 2, minLatinShortLen
   }
   const firstPart = stripped.split(/[·•・‧･.\s/\\-]+/).find(Boolean) || '';
   if (!firstPart || firstPart === fullName) return false;
+  if (_genericShortParts.has(firstPart.toLowerCase())) return false;
   return _matchShortSegment(text, firstPart, minCjkShortLen, minLatinShortLen);
 }
 
@@ -407,9 +432,12 @@ if (!_mainEventActive && !_isHeavyUpdateTurn && _occupiedSlotCount < _cfg.maxAct
   }
 }
 
-// 已获知的在场活跃角色挂念（不与重逢展露重复展示，每 2 次节拍轮亮 1 次即每 6 轮一次）
+// 战后喘息与在场挂念互斥（A4 + I-7）
+const _showPostCombatBreather = _postCombatSettleHit && _presentCount > 0;
 const _presentKnownList = _activeEntries.filter((e) => !e.retiring && !e.muted && e.present && e.known);
 const _showPresentGoalBeat = _showAmbientBeat
+  && !_revealList.length
+  && !_showPostCombatBreather
   && (_beatSlot % _cfg.presentGoalBeatFactor === 0)
   && _presentKnownList.length > 0;
 
@@ -419,7 +447,7 @@ const _needInitActive = _hasRoot && !_hasActiveObj;
 // 仅在“新入池起念”或“离场推进”时输出演进风格与覆写通则；纯在场同步/纯退池/纯已获知轮保持极简瘦身
 const _hasGenOrAdvance = _newEnrollList.length > 0 || _dueAdvanceList.length > 0;
 const _hasOffstageWrite = _dueAdvanceList.length > 0 || _newEnrollList.some((c) => !c.present);
-const _hasPlotOutput = !_inCombat && _emitPlot && (_revealList.length > 0 || _showAmbientBeat);
+const _hasPlotOutput = !_inCombat && _emitPlot && (_revealList.length > 0 || _showAmbientBeat || _showPostCombatBreather);
 const _hasUpdateOutput = !_inCombat && _emitUpdate && (
   _newEnrollList.length > 0
   || _dueAdvanceList.length > 0
