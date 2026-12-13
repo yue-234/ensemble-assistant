@@ -69,9 +69,16 @@ for (const [rawKey, rawRec] of Object.entries(_activeRaw)) {
   const known = !_isExplicitFalse(rawRec['已获知']);
   const elapsed = (_currentDay && lastDay) ? _diffDays(lastDay, _currentDay) : null;
 
-  const retireStaleDays = (type === '流动' && !rel.contracted)
-    ? _cfg.mobileRetireStaleDays
-    : _cfg.settledRetireStaleDays;
+  const cycleDays = type === '流动' ? _cfg.mobileCycleDays : _cfg.settledCycleDays;
+  // 余数满 75% 周期即进 1 步（纯整数写法避免浮点误差：定居 7 天直推 +2，流动 3 天仍守 +1）
+  const advanceSteps = (elapsed !== null && elapsed >= cycleDays)
+    ? Math.max(1, Math.floor((elapsed * 4 + cycleDays) / (cycleDays * 4)))
+    : 1;
+  const nextStage = Math.min(4, stage + advanceSteps);
+
+  const retireStaleDays = rel.contracted
+    ? _cfg.contractedRetireStaleDays
+    : (type === '流动' ? _cfg.mobileRetireStaleDays : _cfg.settledRetireStaleDays);
   const isRetireDue = !rel.muted && stage >= 4 && (known || (elapsed !== null && elapsed >= retireStaleDays));
   const stalePresent = !rel.muted && !isRetireDue && rel.present && known && stage < 4
     && elapsed !== null && elapsed >= _cfg.presentStaleDays;
@@ -82,9 +89,10 @@ for (const [rawKey, rawRec] of Object.entries(_activeRaw)) {
     present: rel.present,
     muted: rel.muted,
     type,
+    cycleDays,
     loc: loc || (rel.present ? _worldLoc : '未知地点'),
     stage,
-    nextStage: Math.min(4, stage + 1),
+    nextStage,
     goal,
     status,
     lastDay,
@@ -247,7 +255,7 @@ const _getSameLocPeers = (selfName, loc) => {
   return peers;
 };
 
-// 2. 离场到期推进（流动满 2 天 / 定居满 7 天，单轮至多 2 节点；纯 JS 静态观望检测）
+// 2. 离场到期推进（流动满 2 天 / 定居满 4 天，单轮至多 2 节点；纯 JS 静态观望检测）
 const _passiveStallRe = /观望|等待时机|按兵不动|静观其变|原地等待|暂缓|搁置|伺机|尚未动身|犹豫不决|徘徊|待定|无进展/;
 const _concreteActRe = /已完成|已购|已签|已谈妥|已找到|已抵达|已交接|已修好|已制好|已启程|已递交|已筹齐|已成交|已获/;
 const _isStatusStalled = (status) => {
@@ -258,13 +266,10 @@ const _dueAdvanceList = _activeEntries
   .filter((e) => {
     if (e.retiring || e.muted || e.present || e.stage >= 4) return false;
     if (e.elapsed === null) return false;
-    const threshold = e.type === '流动' ? _cfg.mobileCycleDays : _cfg.settledCycleDays;
-    return e.elapsed >= threshold;
+    return e.elapsed >= e.cycleDays;
   })
   .sort((a, b) => {
-    const ta = a.type === '流动' ? _cfg.mobileCycleDays : _cfg.settledCycleDays;
-    const tb = b.type === '流动' ? _cfg.mobileCycleDays : _cfg.settledCycleDays;
-    const ratioDiff = (b.elapsed / tb) - (a.elapsed / ta);
+    const ratioDiff = (b.elapsed / b.cycleDays) - (a.elapsed / a.cycleDays);
     if (ratioDiff !== 0) return ratioDiff;
     return b.elapsed - a.elapsed;
   })

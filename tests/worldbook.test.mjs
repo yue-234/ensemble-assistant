@@ -355,7 +355,7 @@ test('5. 离场非契约透传喜爱/短背景/优先带位置资产，绝不泄
   assert.doesNotMatch(contractedRes.update, /名下资产：/);
 });
 
-test('6. 离场分周期推进（流动 2 天 / 定居 7 天）且单轮硬顶 2 节点，跨纪元与时间倒退安全忽略', () => {
+test('6. 离场分周期推进（流动 2 天 / 定居 4 天）与 75% 进位多阶步进，单轮硬顶 2 节点，跨纪元与时间倒退安全忽略', () => {
   const { update } = renderBoth({
     statData: {
       世界: { 时间: '复兴纪元488年-4月-20日', 地点: '王都' },
@@ -385,9 +385,9 @@ test('6. 离场分周期推进（流动 2 天 / 定居 7 天）且单轮硬顶 2
   });
 
   assert.match(update, /本轮离场到期推进/);
-  assert.match(update, /按子路径用 `replace`、缺失键用 `insert`/);
-  assert.match(update, /\* 流动超久C（流动｜当前地点：边城｜阶段 2 → 3｜原目标：寻人｜原现状：追踪｜已过 6 天｜同地活跃：倒退E（休整））/);
-  assert.match(update, /\* 定居到期B（定居｜当前地点：黑沼镇｜阶段 2 → 3｜.*｜已过 10 天）/);
+  assert.match(update, /仅对已有标准键按子路径用 `replace`、标准键缺失时用 `insert`/);
+  assert.match(update, /\* 流动超久C（流动｜地点：边城｜阶段 2 → 4｜目标：寻人｜现状：追踪｜已过 6 天｜同地活跃：倒退E（休整））/);
+  assert.match(update, /\* 定居到期B（定居｜地点：黑沼镇｜阶段 2 → 4｜.*｜已过 10 天）/);
   assert.match(update, /已有活跃角色：流动到期A、流动未满、定居到期B、流动超久C、跨纪元D、倒退E/);
   assert.doesNotMatch(update, /\* 流动到期A/);
   assert.doesNotMatch(update, /\* 流动未满/);
@@ -423,7 +423,7 @@ test('7. 在场角色冻结后台走表 + 降频防常驻 + 末条用户消息�
   assert.doesNotMatch(mentionedTurn.update, /本轮离场到期推进/);
   assert.doesNotMatch(mentionedTurn.update, /演进风格/);
   assert.doesNotMatch(mentionedTurn.update, /公共事实一致性/);
-  assert.match(mentionedTurn.update, /按 `\/事件\/群像助手\/活跃\/<角色名>\/<字段>` 子路径用 `replace` 更新 `阶段`\/`现状`\/`地点`/);
+  assert.match(mentionedTurn.update, /按 `\/事件\/群像助手\/活跃\/<角色名>\/<字段>` 子路径用 `replace` 更新 `阶段`\/`现状`（覆写原值 ≤30字，省去角色名主语，单句短语写核心结果与动向，不追加历史）\/`地点`/);
   assert.match(mentionedTurn.update, /严禁整块覆写角色对象，严禁半途改写已定的 `目标`/);
   assert.match(mentionedTurn.update, /仅重逢提及后台近况不视为新进展/);
 
@@ -969,12 +969,12 @@ test('18. 姓名首段简称点名唤醒在场同步（含同姓/短词/非末�
   assert.equal(plot, '');
   // 简称“米莉安”精确唤醒米莉安·温德姆且展示当前地点，单字“李”不误唤醒李·甲；离场朱利安与新镇民正常渲染
   assert.match(update, /在场目标按需同步/);
-  assert.match(update, /\* 米莉安·温德姆（流动｜阶段 1\/4｜已获知：true｜目标：攒够路费南下｜现状：在车行盘货｜当前地点：风车镇-西郊）/);
+  assert.match(update, /\* 米莉安·温德姆（流动｜阶段 1\/4｜已获知：true｜目标：攒够路费南下｜现状：在车行盘货｜地点：风车镇-西郊）/);
   assert.doesNotMatch(update, /\* 李·甲（/);
-  assert.match(update, /\* 朱利安·凡斯（流动｜当前地点：铜铃旅店｜阶段 1 → 2/);
+  assert.match(update, /\* 朱利安·凡斯（流动｜地点：铜铃旅店｜阶段 1 → 至少 2/);
   assert.match(update, /\* 新镇民（/);
   // 在场同步包含瘦身结构、随队改地点不误刷 `上次推进日` 及首次暂缓/暂离/告别必刷规则，锁定原 `目标` 不半途改写、已完结/转向直置 4 及战斗交锋软退让（且不带“输出吃紧”偷懒借口）
-  assert.match(update, /按需对变化字段按 `\/事件\/群像助手\/活跃\/<角色名>\/<字段>` 子路径用 `replace` 更新 `阶段`\/`现状`\/`地点`（缺失键用 `insert`），仅在目标出现实质进展、首次约定暂缓或即将暂离、或本轮正式告别离队时同步刷新 `上次推进日/);
+  assert.match(update, /按需对变化字段按 `\/事件\/群像助手\/活跃\/<角色名>\/<字段>` 子路径用 `replace` 更新 `阶段`\/`现状`（覆写原值 ≤30字，省去角色名主语，单句短语写核心结果与动向，不追加历史）\/`地点`（仅当标准键缺失时用 `insert`），仅在目标出现实质进展、首次约定暂缓或即将暂离、或本轮正式告别离队时同步刷新 `上次推进日/);
   assert.match(update, /严禁半途改写已定的 `目标`/);
   assert.match(update, /地点实质转移时同步更新 `地点`，仅因随队移动同步 `地点` 且目标尚无新进展或仍处暂缓待办时保留原 `上次推进日` 勿刷新/);
   assert.match(update, /若本轮正进入或处于战斗交锋，优先完整执行战斗与结算，可跳过本同步/);
@@ -987,12 +987,12 @@ test('18. 姓名首段简称点名唤醒在场同步（含同姓/短词/非末�
   assert.match(update, /不受同日限制直接置 `阶段: 4` 以便下轮退池/);
   assert.match(update, /绝不从高阶段倒退回 `1~3` 原地续写或把小队即时日程\/委托流程写成个人目标/);
   assert.doesNotMatch(update, /仅在阶段 `1~3` 原心愿同线微调时才允许改写 `目标`/);
-  // 离场到期包含时间门路常识与“同脉络顺延微调、禁止跨行当跳槽”约束
-  assert.match(update, /原属短期即应见分晓的事务不可跨越数日仍停在最初动作，应按其身份门路转入后续交涉、借助渠道处置、结果落定，或沿原目标同一事务脉络转入深化与波折转折（禁止跳往毫不相干的新事务，若已脱离原主线应直接推至 `4` 结案）/);
-  assert.match(update, /更新 `阶段`\/`目标`（仅限同一脉络顺延微调）\/`现状`\/`地点`\/`上次推进日`/);
-  // 入池起念避免零碎杂事且不以小队共行日程代充
-  assert.match(update, /适合跨数日（流动）或数周（定居）分阶段展开的个人事务或生计规划，避免取当场或数小时内即可了结的零碎杂事/);
-  assert.match(update, /仅写角色独立规划，不以小队眼下共行的委托或即时日程代充/);
+  // 离场到期包含推进尺度、时间门路常识与“同脉络顺延微调、禁止跨行当跳槽”约束
+  assert.match(update, /仅当已过天数明显超出该事务合理耗时、或核心依赖的公共事态已在正文了结时，方可多进 1 格或直置 `4` 结案，否则按所标阶段稳步推进；原属短期即应见分晓的事务不可跨越数日仍停在最初动作，应按其身份门路转入后续交涉、借助渠道处置、结果落定，或沿原目标同一事务脉络转入深化与波折转折，禁止跳往毫不相干的新事务，已脱离原主线时直置 `4` 结案/);
+  assert.match(update, /更新 `阶段`\/`目标`（仅限同一脉络顺延微调，≤20字）\/`现状`（跨日阶段结果，≤30字）\/`地点`\/`上次推进日` 与 `已获知: false`/);
+  // 入池起念避免零碎杂事且不以小队共行日程或突发案情代充
+  assert.match(update, /适合跨数日（流动）或一两周（定居）分阶段展开的个人事务或生计规划，避免取当场或数小时内即可了结的零碎杂事/);
+  assert.match(update, /仅写角色自身的手艺、生计、职守、人际或心愿等独立规划，不以小队眼下共行的委托、即时日程，或当地正在发酵的突发案情与公共悬赏代充/);
 
   // 姓名匹配防误触与边界矩阵（非节拍轮 turnIndex=2）
   const edgeStat = {
@@ -1700,7 +1700,7 @@ test('24. 需求 B 温和日程协商闭环（6 轮挂念降频 + 硬冲突窄�
   const staleRes = renderBoth({ statData: staleStat, nonSysCount: 2, lastUserMes: '今天接着去委托。' });
   assert.match(staleRes.plot, /已搁置多日且当下无紧要事务时可温和重提或改期放下、勿无限挂起/);
   assert.match(staleRes.plot, /- 队友甲（起念筹备｜已搁置8天｜目标：找地方小吃）：正惦记街尾点心铺/);
-  assert.match(staleRes.update, /\* 队友甲（流动｜阶段 1\/4｜已获知：true｜目标：找地方小吃｜现状：正惦记街尾点心铺｜当前地点：风车镇｜已搁置8天）/);
+  assert.match(staleRes.update, /\* 队友甲（流动｜阶段 1\/4｜已获知：true｜目标：找地方小吃｜现状：正惦记街尾点心铺｜地点：风车镇｜已搁置8天）/);
   assert.match(staleRes.update, /若正文明确表态该暂缓目标因搁置多日、跨城远行或时机已过而先放下或改期另办，则视为作罢直接置 `阶段: 4` 结案释槽/);
 
   // 4) 非节拍轮（turn=2）且无重逢展露时：plot 仍严格 +0 Token；纯离场推进轮绝不出现“暂缓”
@@ -2209,13 +2209,14 @@ test('28. A1~A5 清洗提纯地名互斥泛称 + I-7 战后喘息互斥与思考
   assert.equal(cotFakeSettle.plot, '');
 });
 
-test('29. I-2 归档宽限分化与 40 天驻留占槽压测（流动非契约 10 天 / 定居与契约流动 21 天）', () => {
+test('29. I-2 三档归档宽限分化与 40 天驻留占槽压测（流动非契约 10 天 / 定居非契约 14 天 / 契约 21 天）', () => {
   const baseStat = (day) => ({
     世界: { 时间: day, 地点: '风车镇' },
     关系列表: {
       流动普通: { 在场: false, 命定契约: false, 好感度: 40 },
       流动契约: { 在场: false, 命定契约: true, 好感度: 85 },
       定居普通: { 在场: false, 命定契约: false, 好感度: 40 },
+      定居契约: { 在场: false, 命定契约: true, 好感度: 88 },
     },
     事件: {
       群像助手: {
@@ -2224,6 +2225,7 @@ test('29. I-2 归档宽限分化与 40 天驻留占槽压测（流动非契约 1
           流动普通: { 类型: '流动', 地点: '港城', 阶段: 4, 目标: 'G1', 现状: 'S1', 上次推进日: '复兴纪元488年-4月-1日', 已获知: false },
           流动契约: { 类型: '流动', 地点: '王都', 阶段: 4, 目标: 'G2', 现状: 'S2', 上次推进日: '复兴纪元488年-4月-1日', 已获知: false },
           定居普通: { 类型: '定居', 地点: '边城', 阶段: 4, 目标: 'G3', 现状: 'S3', 上次推进日: '复兴纪元488年-4月-1日', 已获知: false },
+          定居契约: { 类型: '定居', 地点: '风车镇', 阶段: 4, 目标: 'G4', 现状: 'S4', 上次推进日: '复兴纪元488年-4月-1日', 已获知: false },
         },
       },
     },
@@ -2231,58 +2233,88 @@ test('29. I-2 归档宽限分化与 40 天驻留占槽压测（流动非契约 1
   const day10 = renderBoth({ statData: baseStat('复兴纪元488年-4月-11日'), nonSysCount: 4 });
   const p10 = extractJsonPatches(day10.update).filter((p) => p.op === 'remove').map((p) => p.path);
   assert.ok(p10.includes('/事件/群像助手/活跃/流动普通'));
-  assert.ok(!p10.includes('/事件/群像助手/活跃/流动契约'));
   assert.ok(!p10.includes('/事件/群像助手/活跃/定居普通'));
+  assert.ok(!p10.includes('/事件/群像助手/活跃/流动契约'));
+  assert.ok(!p10.includes('/事件/群像助手/活跃/定居契约'));
+
+  const day13 = renderBoth({ statData: baseStat('复兴纪元488年-4月-14日'), nonSysCount: 4 });
+  const p13 = extractJsonPatches(day13.update).filter((p) => p.op === 'remove').map((p) => p.path);
+  assert.ok(!p13.includes('/事件/群像助手/活跃/定居普通'));
+
+  const day14 = renderBoth({ statData: baseStat('复兴纪元488年-4月-15日'), nonSysCount: 4 });
+  const p14 = extractJsonPatches(day14.update).filter((p) => p.op === 'remove').map((p) => p.path);
+  assert.ok(p14.includes('/事件/群像助手/活跃/流动普通'));
+  assert.ok(p14.includes('/事件/群像助手/活跃/定居普通'));
+  assert.ok(!p14.includes('/事件/群像助手/活跃/流动契约'));
+  assert.ok(!p14.includes('/事件/群像助手/活跃/定居契约'));
 
   const day21 = renderBoth({ statData: baseStat('复兴纪元488年-4月-22日'), nonSysCount: 4 });
   const p21 = extractJsonPatches(day21.update).filter((p) => p.op === 'remove').map((p) => p.path);
   assert.ok(p21.includes('/事件/群像助手/活跃/流动契约'));
-  assert.ok(p21.includes('/事件/群像助手/活跃/定居普通'));
+  assert.ok(p21.includes('/事件/群像助手/活跃/定居契约'));
 
-  // 40 天连续驻留模拟：5 席全为流动非契约，统计 4 阶未获知占槽率显著低于 21 天基线（< 0.65）
-  const active = {};
-  const rels = {};
-  for (let i = 1; i <= 8; i += 1) {
-    rels[`旅人${i}`] = { 在场: false, 命定契约: false, 好感度: 30 + i, 身份: '冒险者' };
-  }
-  let stage4Slots = 0;
-  let totalSlots = 0;
-  const cd = {};
-  for (let d = 1; d <= 40; d += 1) {
-    const dayStr = d <= 30 ? `复兴纪元488年-4月-${d}日` : `复兴纪元488年-5月-${d - 30}日`;
-    const sd = {
-      世界: { 时间: dayStr, 地点: '风车镇' },
-      关系列表: rels,
-      事件: { 群像助手: { 版本: 1, 活跃: active, 冷却: cd } },
-    };
-    const res = renderBoth({ statData: sd, nonSysCount: d * 4 });
-    const patches = extractJsonPatches(res.update);
-    for (const p of patches) {
-      if (p.op === 'remove' && p.path.startsWith('/事件/群像助手/活跃/')) {
-        delete active[p.path.slice('/事件/群像助手/活跃/'.length)];
-      } else if (p.op === 'remove' && p.path.startsWith('/事件/群像助手/冷却/')) {
-        delete cd[p.path.slice('/事件/群像助手/冷却/'.length)];
-      } else if ((p.op === 'insert' || p.op === 'replace') && p.path.startsWith('/事件/群像助手/冷却/')) {
-        cd[p.path.slice('/事件/群像助手/冷却/'.length)] = p.value;
-      } else if (p.op === 'insert' && p.path.startsWith('/事件/群像助手/活跃/')) {
-        const k = p.path.slice('/事件/群像助手/活跃/'.length);
-        active[k] = { ...p.value, 类型: '流动', 地点: '港城', 目标: '游历', 现状: '刚启程' };
-      }
+  // 40 天连续驻留模拟：流动非契约（2 天周期 / 10 天归档）与定居非契约（4 天周期 / 14 天归档）4 阶未获知占槽率均 < 0.65
+  const runStaySim = (prefix, type, identity, loc, goal, status) => {
+    const active = {};
+    const rels = {};
+    for (let i = 1; i <= 8; i += 1) {
+      rels[`${prefix}${i}`] = { 在场: false, 命定契约: false, 好感度: 30 + i, 身份: identity };
     }
-    for (const m of res.update.matchAll(/\* (旅人\d+)（流动｜[^）]*｜阶段 (\d) → (\d)/g)) {
-      const k = m[1];
-      if (active[k]) {
-        active[k].阶段 = Number(m[3]);
-        active[k].上次推进日 = dayStr;
-        active[k].已获知 = false;
+    let stage4Slots = 0;
+    let totalSlots = 0;
+    let advanceCount = 0;
+    let retireCount = 0;
+    const cd = {};
+    const advanceRe = new RegExp(`\\* (${prefix}\\d+)（${type}｜[^）]*｜阶段 (\\d) → (?:至少 )?(\\d)`, 'g');
+    for (let d = 1; d <= 40; d += 1) {
+      const dayStr = d <= 30 ? `复兴纪元488年-4月-${d}日` : `复兴纪元488年-5月-${d - 30}日`;
+      const sd = {
+        世界: { 时间: dayStr, 地点: '风车镇' },
+        关系列表: rels,
+        事件: { 群像助手: { 版本: 1, 活跃: active, 冷却: cd } },
+      };
+      const res = renderBoth({ statData: sd, nonSysCount: d * 4 });
+      const patches = extractJsonPatches(res.update);
+      for (const p of patches) {
+        if (p.op === 'remove' && p.path.startsWith('/事件/群像助手/活跃/')) {
+          delete active[p.path.slice('/事件/群像助手/活跃/'.length)];
+          retireCount += 1;
+        } else if (p.op === 'remove' && p.path.startsWith('/事件/群像助手/冷却/')) {
+          delete cd[p.path.slice('/事件/群像助手/冷却/'.length)];
+        } else if ((p.op === 'insert' || p.op === 'replace') && p.path === '/事件/群像助手/冷却') {
+          Object.assign(cd, p.value);
+        } else if ((p.op === 'insert' || p.op === 'replace') && p.path.startsWith('/事件/群像助手/冷却/')) {
+          cd[p.path.slice('/事件/群像助手/冷却/'.length)] = p.value;
+        } else if (p.op === 'insert' && p.path.startsWith('/事件/群像助手/活跃/')) {
+          const k = p.path.slice('/事件/群像助手/活跃/'.length);
+          active[k] = { ...p.value, 类型: type, 地点: loc, 目标: goal, 现状: status };
+        }
       }
+      for (const m of res.update.matchAll(advanceRe)) {
+        const k = m[1];
+        if (active[k]) {
+          active[k].阶段 = Number(m[3]);
+          active[k].上次推进日 = dayStr;
+          active[k].已获知 = false;
+          advanceCount += 1;
+        }
+      }
+      const vals = Object.values(active);
+      totalSlots += vals.length;
+      stage4Slots += vals.filter((x) => x.阶段 >= 4 && !x.已获知).length;
     }
-    const vals = Object.values(active);
-    totalSlots += vals.length;
-    stage4Slots += vals.filter((x) => x.阶段 >= 4 && !x.已获知).length;
-  }
-  assert.ok(totalSlots > 100);
-  assert.ok(stage4Slots / totalSlots < 0.65, `4阶占槽占比过高: ${(stage4Slots / totalSlots).toFixed(3)}`);
+    return { totalSlots, stage4Slots, advanceCount, retireCount };
+  };
+
+  const mobileSim = runStaySim('旅人', '流动', '冒险者', '港城', '游历', '刚启程');
+  assert.ok(mobileSim.totalSlots > 100);
+  assert.ok(mobileSim.advanceCount > 0 && mobileSim.retireCount > 0 && mobileSim.stage4Slots > 0);
+  assert.ok(mobileSim.stage4Slots / mobileSim.totalSlots < 0.65, `流动4阶占槽占比过高: ${(mobileSim.stage4Slots / mobileSim.totalSlots).toFixed(3)}`);
+
+  const settledSim = runStaySim('匠人', '定居', '铁匠', '风车镇', '修缮工坊', '清点材料');
+  assert.ok(settledSim.totalSlots > 100);
+  assert.ok(settledSim.advanceCount > 0 && settledSim.retireCount > 0 && settledSim.stage4Slots > 0);
+  assert.ok(settledSim.stage4Slots / settledSim.totalSlots < 0.65, `定居4阶占槽占比过高: ${(settledSim.stage4Slots / settledSim.totalSlots).toFixed(3)}`);
 });
 
 test('30. I-6 单日百轮压测：7 席软溢位防饿死 + 在场冷却 hardTurns 保底', () => {
@@ -2541,4 +2573,113 @@ test('32. A6 离场推进静态观望停滞标记与具体物事防泛化原则'
   assert.match(res.update, /\* 停滞角色（[^）]*｜上轮偏停滞，本轮务必落子产出具体行动结果）/);
   assert.doesNotMatch(res.update, /\* 实干角色（[^）]*上轮偏停滞/);
   assert.doesNotMatch(res.update, /观望|暂缓/);
+});
+
+test('33. #008 75% 进位多阶步进全边界 + 全模板标准键零偏差 + 句法字数与防案情夹带', () => {
+  const mkAdvanceCase = (type, elapsedDays, stage = 1) => {
+    const day = 1 + elapsedDays;
+    return renderBoth({
+      statData: {
+        世界: { 时间: `复兴纪元488年-4月-${day}日`, 地点: '王都' },
+        关系列表: { 观察角色: { 在场: false, 好感度: 40 } },
+        事件: {
+          群像助手: {
+            版本: 1,
+            活跃: {
+              观察角色: {
+                类型: type,
+                地点: '风车镇',
+                阶段: stage,
+                目标: '核对商栈旧账',
+                现状: '翻阅去冬票据',
+                上次推进日: '复兴纪元488年-4月-1日',
+                已获知: true,
+              },
+            },
+          },
+        },
+      },
+      nonSysCount: 4,
+    });
+  };
+
+  // 1) 定居（4 天周期）阶段 1 全边界
+  assert.equal(mkAdvanceCase('定居', 3).update, '');
+  assert.match(mkAdvanceCase('定居', 4).update, /\* 观察角色（定居｜地点：风车镇｜阶段 1 → 至少 2｜目标：核对商栈旧账｜现状：翻阅去冬票据｜已过 4 天）/);
+  assert.match(mkAdvanceCase('定居', 6).update, /\* 观察角色（定居｜地点：风车镇｜阶段 1 → 至少 2｜.*｜已过 6 天）/);
+  assert.match(mkAdvanceCase('定居', 7).update, /\* 观察角色（定居｜地点：风车镇｜阶段 1 → 至少 3｜.*｜已过 7 天）/);
+  assert.match(mkAdvanceCase('定居', 10).update, /\* 观察角色（定居｜地点：风车镇｜阶段 1 → 至少 3｜.*｜已过 10 天）/);
+  const settled11 = mkAdvanceCase('定居', 11).update;
+  assert.match(settled11, /\* 观察角色（定居｜地点：风车镇｜阶段 1 → 4｜.*｜已过 11 天）/);
+  assert.doesNotMatch(settled11, /至少 4/);
+  const settledS2D7 = mkAdvanceCase('定居', 7, 2).update;
+  assert.match(settledS2D7, /\* 观察角色（定居｜地点：风车镇｜阶段 2 → 4｜.*｜已过 7 天）/);
+  assert.doesNotMatch(settledS2D7, /至少 4/);
+  const settledS3D4 = mkAdvanceCase('定居', 4, 3).update;
+  assert.match(settledS3D4, /\* 观察角色（定居｜地点：风车镇｜阶段 3 → 4｜.*｜已过 4 天）/);
+  assert.doesNotMatch(settledS3D4, /至少 4/);
+
+  // 2) 流动（2 天周期）阶段 1 全边界（3 天守 +1 不误跳）
+  assert.equal(mkAdvanceCase('流动', 1).update, '');
+  assert.match(mkAdvanceCase('流动', 2).update, /\* 观察角色（流动｜地点：风车镇｜阶段 1 → 至少 2｜.*｜已过 2 天）/);
+  assert.match(mkAdvanceCase('流动', 3).update, /\* 观察角色（流动｜地点：风车镇｜阶段 1 → 至少 2｜.*｜已过 3 天）/);
+  assert.match(mkAdvanceCase('流动', 4).update, /\* 观察角色（流动｜地点：风车镇｜阶段 1 → 至少 3｜.*｜已过 4 天）/);
+  assert.match(mkAdvanceCase('流动', 5).update, /\* 观察角色（流动｜地点：风车镇｜阶段 1 → 至少 3｜.*｜已过 5 天）/);
+  const mobile6 = mkAdvanceCase('流动', 6).update;
+  assert.match(mobile6, /\* 观察角色（流动｜地点：风车镇｜阶段 1 → 4｜.*｜已过 6 天）/);
+  assert.doesNotMatch(mobile6, /至少 4/);
+
+  // 3) 离场推进轮标准标签零偏差 + L14/L28 去重拆句与首行高亮已获知 + 不含观望/暂缓
+  const advOut = mkAdvanceCase('定居', 7).update;
+  assert.doesNotMatch(advOut, /当前地点：|原目标：|原现状：/);
+  assert.match(advOut, /严禁新增自定义字段/);
+  assert.match(advOut, /`目标` ≤20字，`现状` ≤30字，省去角色名主语，单句短语写核心结果与动向/);
+  assert.match(advOut, /本轮离场到期推进（以下离场角色已满周期，即使正文未描写也静默推进，并将 `已获知` 置为 `false`）：/);
+  assert.match(advOut, /· 推进尺度：/);
+  assert.match(advOut, /· 写入方式：/);
+  assert.match(advOut, /核心依赖的公共事态已在正文了结/);
+  assert.match(advOut, /`现状`（跨日阶段结果，≤30字）/);
+  assert.doesNotMatch(advOut, /观望|暂缓/);
+
+  // 4) 纯在场同步轮标准标签零偏差 + 字数/句法约束 + 句尾严禁新增自定义字段
+  const presentOnly = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-4月-8日', 地点: '风车镇' },
+      关系列表: { 随行角色: { 在场: true, 好感度: 50 } },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {
+            随行角色: {
+              类型: '流动',
+              地点: '风车镇',
+              阶段: 1,
+              目标: '抄录地方民谣',
+              现状: '正收集集市曲调',
+              上次推进日: '复兴纪元488年-4月-1日',
+              已获知: true,
+            },
+          },
+        },
+      },
+    },
+    nonSysCount: 4,
+    lastUserMes: '随行角色，我们动身吧。',
+  }).update;
+  assert.doesNotMatch(presentOnly, /当前地点：|原目标：|原现状：/);
+  assert.match(presentOnly, /\* 随行角色（流动｜阶段 1\/4｜已获知：true｜目标：抄录地方民谣｜现状：正收集集市曲调｜地点：风车镇｜已搁置7天）/);
+  assert.match(presentOnly, /覆写原值 ≤30字，省去角色名主语，单句短语写核心结果与动向，不追加历史/);
+  assert.match(presentOnly, /仅当标准键缺失时用 `insert`/);
+  assert.match(presentOnly, /严禁新增自定义字段。/);
+
+  // 5) 新入池起念排除突发案情与公共悬赏
+  const enrollOut = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-4月-8日', 地点: '风车镇' },
+      关系列表: { 本地新熟人: { 在场: false, 好感度: 30, 身份: '店主' } },
+      事件: {},
+    },
+    nonSysCount: 4,
+  }).update;
+  assert.match(enrollOut, /不以小队眼下共行的委托、即时日程，或当地正在发酵的突发案情与公共悬赏代充/);
 });
