@@ -58,6 +58,14 @@ if (fs.existsSync(lockPath)) {
     errors.push(`package-lock.json 解析失败：${err.message}`);
   }
 }
+const headerPath = path.join(ROOT, 'worldbook', '00-header.ejs');
+if (fs.existsSync(headerPath)) {
+  const headerText = fs.readFileSync(headerPath, 'utf8');
+  const m = headerText.match(/\/\/\s*@ea-version\s+(v[^\s]+)/);
+  if (!m || m[1] !== VERSION) {
+    errors.push(`worldbook/00-header.ejs 的 @ea-version（${m ? m[1] : '缺失'}）与 package.json（${VERSION}）不一致`);
+  }
+}
 
 const outName = worldbookFilename(VERSION);
 for (const ent of fs.readdirSync(ROOT, { withFileTypes: true })) {

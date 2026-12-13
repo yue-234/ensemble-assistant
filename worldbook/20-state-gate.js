@@ -206,16 +206,23 @@ const _ownerlessLocSet = new Set([
 ]);
 const _locPosSuffixRe = /(?:门口|门外|门前|里面|内部|附近|大厅|大堂|一楼|二楼|三楼|室内|室外|楼上|楼下)$/;
 const _stripLocPosSuffix = (seg) => {
-  const trimmed = seg.replace(_locPosSuffixRe, '');
-  return trimmed.length >= 2 ? trimmed : seg;
+  let cur = seg;
+  for (let i = 0; i < 3; i += 1) {
+    const trimmed = cur.replace(_locPosSuffixRe, '');
+    if (trimmed === cur || trimmed.length < 2 || _ownerlessLocSet.has(trimmed)) break;
+    cur = trimmed;
+  }
+  return cur;
 };
 const _normalizeMainLoc = (rawLoc) => {
   const s = _txt(rawLoc).trim();
   if (!s || _ownerlessLocSet.has(s)) return '';
   const parts = s.split(/[·•・/\-–－—\s(（)）]+/).filter(Boolean);
   if (!parts.length || _ownerlessLocSet.has(parts[0])) return '';
-  if (parts.length >= 2 && _regionSuffixRe.test(parts[0]) && !_ownerlessLocSet.has(parts[1])) {
-    if (parts.length >= 3 && _regionSuffixRe.test(parts[1]) && !_ownerlessLocSet.has(parts[2])) {
+  if (parts.length >= 2 && _regionSuffixRe.test(parts[0])) {
+    if (_ownerlessLocSet.has(parts[1])) return '';
+    if (parts.length >= 3 && _regionSuffixRe.test(parts[1])) {
+      if (_ownerlessLocSet.has(parts[2])) return '';
       const leaf = _stripLocPosSuffix(parts[2]);
       return _ownerlessLocSet.has(leaf) ? '' : `${parts[0]}·${parts[1]}·${leaf}`;
     }
@@ -305,10 +312,10 @@ function _isNameMentioned(text, fullName, { minCjkShortLen = 2, minLatinShortLen
   if (stripped && stripped !== fullName && _matchShortSegment(text, stripped, minCjkShortLen, minLatinShortLen)) {
     return true;
   }
-  const firstPart = stripped.split(/[·•・‧･.\s/\\-]+/).find(Boolean) || '';
-  if (!firstPart || firstPart === fullName) return false;
-  if (_genericShortParts.has(firstPart.toLowerCase())) return false;
-  return _matchShortSegment(text, firstPart, minCjkShortLen, minLatinShortLen);
+  const parts = stripped.split(/[·•・‧･.\s/\\-]+/).filter(Boolean);
+  const shortPart = parts.find((p) => !_genericShortParts.has(p.toLowerCase())) || '';
+  if (!shortPart || shortPart === fullName) return false;
+  return _matchShortSegment(text, shortPart, minCjkShortLen, minLatinShortLen);
 }
 
 // 3. 楼层节拍（按全部玩家消息数计算回合，兼容记忆插件隐藏旧楼层，并确保首 roll 与 Swipe 重 roll 100% 一致）
@@ -317,12 +324,13 @@ const _presentCount = _eligiblePresentList.length;
 const _beatHit = _turnIndex > 0 && ((_turnIndex - 1) % _cfg.ambientBeatInterval === 0);
 const _beatSlot = _turnIndex > 0 ? Math.floor((_turnIndex - 1) / _cfg.ambientBeatInterval) : 0;
 const _showAmbientBeat = _presentCount > 0 && _beatHit;
+const _showPostCombatBreather = _postCombatSettleHit && _presentCount > 0;
 
-// 4. 在场目标按需同步（冻结后台走表；并做降频控制：未获知角色仅本轮进入重逢展露时方放行，已获知角色在节拍轮或末条用户消息点名时同步）
+// 4. 在场目标按需同步（冻结后台走表；并做降频控制：未获知角色仅本轮进入重逢展露时方放行，已获知角色在非战后喘息的节拍轮或末条用户消息点名时同步）
 const _presentSyncList = _activeEntries.filter((e) => {
   if (e.retiring || e.muted || !e.present || e.stage >= 4) return false;
   if (!e.known) return _revealNameSet.has(e.name);
-  return _beatHit || _isNameMentioned(_lastMsgRaw, e.name);
+  return (_beatHit && !_showPostCombatBreather) || _isNameMentioned(_lastMsgRaw, e.name);
 });
 
 // 5. 6 人共用池 + 7 席软溢位保护与满池精准腾挪
@@ -527,8 +535,7 @@ if (
   }
 }
 
-// 战后喘息与在场挂念互斥（A4 + I-7）
-const _showPostCombatBreather = _postCombatSettleHit && _presentCount > 0;
+// 在场挂念与重逢/战后喘息互斥（A4 + I-7）
 const _presentKnownList = _activeEntries.filter((e) => !e.retiring && !e.muted && e.present && e.known);
 const _showPresentGoalBeat = _showAmbientBeat
   && !_revealList.length

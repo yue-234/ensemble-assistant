@@ -2040,7 +2040,7 @@ test('28. A1~A5 清洗提纯地名互斥泛称 + I-7 战后喘息互斥与思考
     {
       is_system: false,
       is_user: false,
-      mes: '预填思考提到高好感干扰</think><cot>高好感干扰</cot><思考>高好感干扰</思考><details>外层<details>高好感干扰</details>残余高好感干扰</details><status>高好感干扰</status>```\n高好感干扰\n```<div>清晨广场上只有正文熟人在摆摊卖热乎乎的面包，香气飘满整条街道。</div>',
+      mes: '预填思考提到高好感干扰</think><cot>高好感干扰</cot><思考>高好感干扰</思考><details>外层<details>高好感干扰</details>残余高好感干扰</details><status>高好感干扰</status><状态栏>高好感干扰</状态栏>```\n高好感干扰\n```<div>清晨广场上只有正文熟人在摆摊卖热乎乎的面包，香气飘满整条街道。</div>',
     },
     { is_system: false, is_user: true, mes: '买两个面包。' },
   ];
@@ -2075,7 +2075,7 @@ test('28. A1~A5 清洗提纯地名互斥泛称 + I-7 战后喘息互斥与思考
   assert.match(a2Res.update, /性格倔强重义气/);
   assert.doesNotMatch(a2Res.update, /身高一米七/);
 
-  // 3) A3：无主地名（房间/街道）不误判同地；方位后缀（门口/大厅）正确归一
+  // 3) A3：无主地名（房间/街道）与大区+无主词（北境·房间）均不误判同地；单/多重方位后缀（门口/大厅门口）正确归一
   const a3Stat = {
     世界: { 时间: '复兴纪元488年-4月-20日', 地点: '王都' },
     关系列表: {
@@ -2088,15 +2088,16 @@ test('28. A1~A5 清洗提纯地名互斥泛称 + I-7 战后喘息互斥与思考
       群像助手: {
         版本: 1,
         活跃: {
-          房客甲: { 类型: '流动', 地点: '房间', 阶段: 1, 目标: '写信', 现状: '研墨', 上次推进日: '复兴纪元488年-4月-17日', 已获知: true },
-          房客乙: { 类型: '定居', 地点: '房间', 阶段: 1, 目标: '缝衣', 现状: '穿针', 上次推进日: '复兴纪元488年-4月-19日', 已获知: true },
-          酒馆甲: { 类型: '流动', 地点: '北境·橡木酒馆门口', 阶段: 1, 目标: '等人', 现状: '张望', 上次推进日: '复兴纪元488年-4月-17日', 已获知: true },
-          酒馆乙: { 类型: '定居', 地点: '北境·橡木酒馆大厅', 阶段: 1, 目标: '盘账', 现状: '核对', 上次推进日: '复兴纪元488年-4月-19日', 已获知: true },
+          房客甲: { 类型: '流动', 地点: '北境·房间', 阶段: 1, 目标: '写信', 现状: '研墨', 上次推进日: '复兴纪元488年-4月-17日', 已获知: true },
+          房客乙: { 类型: '定居', 地点: '北境·路上', 阶段: 1, 目标: '缝衣', 现状: '穿针', 上次推进日: '复兴纪元488年-4月-19日', 已获知: true },
+          酒馆甲: { 类型: '流动', 地点: '北境·城主府大厅门口', 阶段: 1, 目标: '等人', 现状: '张望', 上次推进日: '复兴纪元488年-4月-17日', 已获知: true },
+          酒馆乙: { 类型: '定居', 地点: '北境·城主府大厅', 阶段: 1, 目标: '盘账', 现状: '核对', 上次推进日: '复兴纪元488年-4月-19日', 已获知: true },
         },
       },
     },
   };
   const a3Res = renderBoth({ statData: a3Stat, nonSysCount: 4 });
+  assert.match(a3Res.update, /\* 房客甲（/);
   assert.doesNotMatch(a3Res.update, /房客甲（[^）]*同地活跃/);
   assert.match(a3Res.update, /\* 酒馆甲（[^）]*｜同地活跃：酒馆乙（盘账））/);
 
@@ -2138,7 +2139,8 @@ test('28. A1~A5 清洗提纯地名互斥泛称 + I-7 战后喘息互斥与思考
       },
     },
   };
-  assert.equal(renderBoth({ statData: a5Stat, nonSysCount: 4, lastUserMes: '我们去酒馆吧，Sir 您先请。' }).update, '');
+  assert.equal(renderBoth({ statData: a5Stat, nonSysCount: 4, lastUserMes: '我们去酒馆吧，老板，Sir 您先请。' }).update, '');
+  assert.match(renderBoth({ statData: a5Stat, nonSysCount: 4, lastUserMes: 'Gawain 你来看看这份地图。' }).update, /\* Sir·Gawain（/);
   assert.match(renderBoth({ statData: a5Stat, nonSysCount: 4, lastUserMes: '请问 Sir·Gawain 在吗？' }).update, /\* Sir·Gawain（/);
 
   // 6) I-7：脱战首轮（非节拍轮）触发战后余波；节拍轮与群像基调互斥并压制在场挂念；<details> 包裹结算仍命中；思考块含 {行动顺序}/{战斗结算} 不误锁也不误触
@@ -2177,6 +2179,7 @@ test('28. A1~A5 清洗提纯地名互斥泛称 + I-7 战后喘息互斥与思考
   assert.match(postCombatOnBeat.plot, /战后余波:/);
   assert.doesNotMatch(postCombatOnBeat.plot, /群像基调:/);
   assert.doesNotMatch(postCombatOnBeat.plot, /在场角色手头挂念/);
+  assert.equal(postCombatOnBeat.update, '');
 
   const cotFakeSettle = renderBoth({
     statData: i7Stat,
@@ -2316,6 +2319,11 @@ test('30. I-6 单日百轮压测：7 席软溢位防饿死 + 在场冷却 hardTu
   const selfUnlocked = renderBoth({ statData: soloCdStat, nonSysCount: 128 });
   assert.match(selfUnlocked.update, /\* 刚退池队友（/);
   assert.ok(extractJsonPatches(selfUnlocked.update).some((p) => p.op === 'remove' && p.path === '/事件/群像助手/冷却/刚退池队友'));
+
+  // 旧存档跨新对话导致 _turnIndex < cTurn（turnsElapsed=null）时，不触发 hardTurns 误解冻同日冷却，安全回落天数判定
+  const resetTurnStat = structuredClone(sameDayCdStat);
+  resetTurnStat.事件.群像助手.冷却.刚退池队友 = { 日: '复兴纪元488年-4月-20日', 轮: 999 };
+  assert.equal(renderBoth({ statData: resetTurnStat, nonSysCount: 68 }).update, '');
 });
 
 test('31. I-6 高频换队两层闭环（4 桶西幻短名破门 + 满 7 席三级精准无痛腾挪）+ 负好感护栏与烈度保护', () => {
