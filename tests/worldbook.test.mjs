@@ -2075,6 +2075,22 @@ test('28. A1~A5 清洗提纯地名互斥泛称 + I-7 战后喘息互斥与思考
   assert.match(a2Res.update, /性格倔强重义气/);
   assert.doesNotMatch(a2Res.update, /身高一米七/);
 
+  // 前段 60+ 字中性铺垫 + 后段灵魂句：高分灵魂句稳居前段不被截断挤出
+  const a2LongNeutralStat = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '王都' },
+    关系列表: {
+      书店学徒: {
+        在场: false,
+        命定契约: false,
+        好感度: 35,
+        背景故事: '他住在王都西街转角的一间老旧木屋里，每天清晨都会推开百叶窗擦拭货架，午后整理来自四面八方的账册与羊皮卷，傍晚关店前再清点铜币。执念是找回失踪兄长留下的星象笔记。',
+      },
+    },
+    事件: {},
+  };
+  const a2LongRes = renderBoth({ statData: a2LongNeutralStat, nonSysCount: 4 });
+  assert.match(a2LongRes.update, /执念是找回失踪兄长留下的星象笔记/);
+
   // 3) A3：无主地名（房间/街道）与大区+无主词（北境·房间）均不误判同地；单/多重方位后缀（门口/大厅门口）正确归一
   const a3Stat = {
     世界: { 时间: '复兴纪元488年-4月-20日', 地点: '王都' },
@@ -2358,7 +2374,7 @@ test('31. I-6 高频换队两层闭环（4 桶西幻短名破门 + 满 7 席三�
   const chat4Turns = [
     ...chat3Turns,
     { is_system: false, is_user: false, mes: '艾拉泡了热茶。' },
-    { is_system: false, is_user: true, mes: '谢谢艾拉。' },
+    { is_system: false, is_user: true, mes: '嗯，谢了。' },
   ];
   assert.match(renderBoth({ statData: interviewStat, chat: chat4Turns }).update, /\* 艾拉·维斯特（/);
 

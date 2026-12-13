@@ -46,7 +46,6 @@ const _clipPersonaSoul = (raw, maxLen) => {
     used += item.text.length;
     if (used >= maxLen) break;
   }
-  picked.sort((a, b) => a.idx - b.idx);
   return _clip(picked.map((x) => x.text).join(' '), maxLen);
 };
 const _num = (v) => {
