@@ -1,220 +1,1125 @@
 # 网页端 → 本地端回传箱（仅网页端写入，本地端读取）
 
-- **消息编号**：`#005`
-- **更新时间**：`2026-12-13 00:05`
-- **基准版本**：`v0.1.0-test.3`（Git HEAD `5670beb`，对比对象：`muzi9277/st-npc-life` `v4.5.1`）
+- **消息编号**：`#006`
+- **更新时间**：`2026-12-13 13:25`
+- **基准版本**：`v0.1.0-test.3`（`dev` 分支 HEAD `f32b929`）→ 目标交付 `v0.1.0-test.4`
 - **状态**：`待本地端审阅消化`
 
 ---
 
-## 1. 核心结论
+## 1. 核心结论与参数定案表
 
-1. **总体判定：`st-npc-life` 对《群像助手》有显著的“机制与文本工程借鉴价值”，但二者处于完全不同的架构赛道——绝不能照搬其整体框架，而应按“立即可偷的纯文本/门控微技巧 → v0.2.0 轻量调度与暗骰思想 → 远期方案 B 工程样板”三层拆解吸收。**
-   - 《群像助手》走的是**寄生《命定之诗》`stat_data` 的零前端、零副 API、极轻状态（6 人共用池 + 单节点 7 字段）路线**，天然免疫重 roll/删楼且非触发轮真 `+0 Token`；
-   - `st-npc-life` 是**通用无卡依赖的原生前端重型扩展**（副 API 异步驱动 + 独立聊天元数据存储 + 10 楼层快照回滚 + 19 字段 NPC 卡 + 9 大 `world` 子系统），它用近 280 KB 引擎代码解决的许多问题（自动建档、防删楼回滚、独立副 API 并发与缓存）在我们零前端架构里**本来就不存在**，但在**“如何让后台推演不空转、如何让 Depth 1 不稀释指令、如何从长文本提纯人设与清洗思维链”**这些共性痛点上，对方踩坑极深、代码实战经验很值钱。
-2. **最值得偷师的 Top 5 招**：
-   1. **人设去外貌提纯（`src/text.js:extractPersonaSoul`）**：替换当前 `10-adapter.js` 对离场非契约角色 `背景故事` 生切前 60 字的做法，按性格/执念/目标/关系打分保序提纯，零 Schema 改动、零额外 Token 直接提升首轮入池起念质量。
-   2. **思维链预填孤立闭合清洗 + 无主地名/方位后缀归一化（`src/text.js:cleanReplyText`、`normalizeLocationCore`、`OWNERLESS_LOCATIONS`）**：直接补齐当前 `10-adapter.js` 漏剥预填 `</think>` 与常见 CoT 标签、以及 `20-state-gate.js` `_normalizeMainLoc` 未过滤“房间/室内/街道”等无主泛词和“门口/二楼”等方位后缀的实锤盲区。
-   3. **Depth 1 焦点互斥让路 + 单角色唯一指挥权（`src/livingWorld.js:buildStagePromptInjectionDetailed`、`planDirectorDirectives`）**：重逢展露轮让常规手头挂念让路防指令堆叠；中长期新增机制时严格保证同一角色单轮只吃一条最高优先级指令。
-   4. **Swipe 稳定的确定性权重暗骰（`src/livingWorld.js:rollArcOutcomeTone` + `src/text.js:fastHash`）**：`v0.2.0` 离场推进到阶段 3/4 时用纯哈希确定性抽取“顺风/小代价/波折转向/受挫”基调，零新增字段、首 roll 与 Swipe 100% 一致，专治大模型后台推进千篇一律“顺风顺水办妥”的平庸感。
-   5. **三档重要度轮换 + 远期方案 B 的“0 正文物理隔离与分工防双写”（`src/livingWorld.js:selectNpcsForUpdateTurn`、`runBackstageArbiter`、`src/engine.js:willAutoArbiter`）**：前者无缝对接 `stage0-spec.md 4.1` 的百人分级调度，后者直接为远期方案 B 提供“主更新与幕后推演按在场/离场切权不打架”的成熟蓝本。
-3. **绝对不能抄的四大禁区**：
-   - **世界命运钟 / 幕后自动判死（`src/clocks.js`）**：与《群像助手》“温和生活感、禁无故发刀”基调及原卡 `/事件`、《任务助手》定位正面冲突，绝不能背着玩家把原卡角色判死；
-   - **19 字段重卡片 + 9 子系统状态树（`src/constants.js`、`src/storage.js`）**：照搬进主模型 `<UpdateVariable>` JSON Patch 会立刻导致 Token 爆炸与 Patch 大面积漏写；
-   - **重正则驱动的“高亲密思念寻人 / 夜访修罗场 / Boss 警戒派兵”强偶遇引擎（`src/livingWorld.js:selectBestEncounterCandidate`）**：表面标榜去中心化，实则把大量离场角色重新绑回围绕 `<user>` 转的偶遇戏码，与《群像助手》“去中心化 + 主权极硬 + 温和克制”哲学背道而驰；
-   - **提示词内具象举例与禁词表、以及一刀切剥离 `<div>`/`<table>`**：前者直接撞穿 `AGENTS.md` 与 `tools/check-repo.mjs` 模板红线，后者会误杀用 `<div>` 包裹正文的美化预设。
+1. **总体判定**：`I-1 / I-2 / I-6 / I-7 / I-5` 与 `#005` 的 `A1~A6` 全部可在**零持久态 Schema 变更**前提下一次收口进 `v0.1.0-test.4`；所有模板改动已逐字对照 `tools/check-repo.mjs` 与既有 27 项单测正则校验，100% 严守零具象举例、零具象禁词表与 `+0 Token` 红线。
+2. **四大交叉核查点定案**：
+   - **A1 + I-7 去噪分工**：`10-adapter.js` 抽取 `_stripCombatNoise`（剥离扩展 CoT 标签、开头孤立闭合前缀、`<UpdateVariable>`、`<!-- -->`，**严格保留 `<details>`**）供 `_inCombat` 与 `_postCombatSettleHit` 共用；`_stripHiddenBlocks` 在此基础上采用**负向前瞻最内层匹配**执行 2 遍 `<details>` 剥离（修复双层嵌套 `<details>` 漏剥残留）并剥离 `<status>/<statusblock>/<状态栏>/<variables>` 与三反引号代码块，**绝不剥 `<div>`/`<table>`**。
+   - **满 7 席腾挪时序边界**：定案为**本轮仅腾位（仅 `remove` 1 名离场角色、绝不写入 `冷却`），新在场候补留到下一轮入池**。本轮只出 1 条 `remove` 降低主模型漏删/写歪风险且具备幂等自愈性；下轮开局为 `0 在场 + 6 离场`，离场侧因 `_occupiedSlotCount < maxActive (6)` 与 `curAbsentInPool < maxAbsentQuota (5)` 双重锁死绝不抢位，新在场候补稳拿第 7 席。
+   - **模板红线自检**：`30-tpl-plot.ejs` 与 `40-tpl-update.ejs` 最终文案不含 `check-repo.mjs` 任一违禁词，离场推进不含“观望/暂缓”，A6 静态观望正则全留在纯 JS 侧。
+   - **既有 27 项单测影响**：精确锁定仅 **2 处**需同步微调（**Test 9 L516** `未超期完结` 因流动短宽限 `12 >= 10` 需调整日期；**Test 20 L1247** `新镇民` 因在场过客门去掉 `affection >= 5` 直通票需调高好感至 `20`），其余 25 项零破坏。
 
----
+### 1.1 `00-header.ejs` 待定参数最终定案表
 
-## 2. 详细对比分析
-
-### 2.1 架构路线的根本差异与绝对禁区
-
-| 对比维度 | 《群像助手》（`v0.1.0-test.3`） | `st-npc-life`（`v4.5.1`） | 路线分歧结论 |
+| 配置键 | 现值（test.3） | 定案值（test.4） | 简明定案理由 |
 | :--- | :--- | :--- | :--- |
-| **宿主与存储载体** | 寄生《命定之诗》`stat_data` 的 `/事件/群像助手`（零前端、纯双 `[mvu_plot]` EJS） | 独立 SillyTavern 原生前端扩展 + `chat_metadata` + 每楼层 10 层滚动快照（`src/storage.js:saveFloorSnapshot`） | **路线根本分歧**：我们天然借 MVU 实现重 roll/删楼 100% 同步，省掉 500+ 行快照、防抖、事件竞态代码。 |
-| **驱动模型与成本** | 主模型随正文同轮输出 `<UpdateVariable>`，非触发/战斗轮真 `+0 Token` | 强依赖独立副 API（每次 AI 回复后发 1 次主更新 + 可选 `arbiter` 群像请求 + 可选 `isolated` 最多 10 路请求） | **v0.x~v1.x 绝对禁区**：绝不要求玩家配置副 API；仅远期方案 B 可参考其异步分工模式。 |
-| **角色真源与建档** | 严格只读《命定之诗》`/关系列表`，绝不自建 NPC 或回写 `/关系列表` | 副 API 从自由正文自动识别建档并维护 `aliases`、`playerAliases` | **天然优势差异**：我们无需自建 NPC 与主角化名隔离表，仅在扫名防误唤醒上做轻量参考。 |
-| **状态体量** | 单角色 7 个短字段（活跃上限 6 人）+ 轻量 `冷却` 字典 | 单角色 19 个字段 + `world` 下 9 大数组/字典（`ledger.knows`、`rumors`、`queue`、`trends`、`interactions`、`relations`、`arcs`、`clocks`、`deceased`） | **绝对禁区**：单次主模型 `<UpdateVariable>` 承载不了重状态树，必须死守极简持久态。 |
-| **世界观调性** | 温和生活感、主权极硬、无他向暧昧、绝不无故发刀 | 偏向强戏剧/强冲突/强偶遇（死亡钟、夜访修罗场、敌对盯梢、Boss 派兵、反派视角） | **调性分歧**：只吸取其“防空转、防洗白、防 OOC”的机制骨架，剥离其戏剧化/催偶遇外壳。 |
+| `maxSoftActive` | *(新增)* | `7` | `maxActive + 1`，仅基础在场 1 席可借 7 席防饿死；离场与未来借位配额均死守 `maxActive: 6`。 |
+| `mobileRetireStaleDays` | 原共 `21` | `10` | 流动角色 6 天走完 1→4 阶，再留 10 天重逢窗口（总 16 天），40 天驻留周转率显著提升；**契约流动角色仍走 `settledRetireStaleDays: 21`**。 |
+| `settledRetireStaleDays` | 原共 `21` | `21` | 保持定居角色与契约流动角色 21 天长宽限，避免异地长线任务期间抹掉核心同伴结局。 |
+| `presentTeamGapHardTurns` | *(新增)* | `24` | 常规全队喘息为 `2天 && 6轮`；单日百轮时至多静默 24 轮（8 次 3 轮节拍）即解锁，防单日死锁且不抢主线戏。 |
+| `presentCooldownHardTurns` | *(新增)* | `54` | 常规个人冷却为 `7天 && 20轮`；单日百轮若仅单队友，超半百轮后自然复苏第二轮挂念，避免 20 轮频刷。 |
+| `presentPasserbyAffection` | 原共 `5` | `20` | 与全局 `_sortCandidate` / `_sortRevealEntry` 的 `>= 20` 熟人分界线完全对齐；`< 20` 的在场浅交须满 4 桶交互破门。 |
+| `presentPasserbyTurns` | *(新增)* | `4` | 按每条 `isUser === true` 开桶（首条用户前开场白单算一桶），满 4 桶破门；对在场候补允许 `looseAi` 计入桶适配西幻 2 字简称。 |
+| `recentMentionWindow` | `12` | `16` | 覆盖约 8 轮完整对话，为在场 4 桶持续交互提供充裕回溯缓冲，且不影响既有 27 项单测。 |
+| `absentMinAffection` | *(新增)* | `-15` | 离场自动入池负向护栏（`r.contracted || r.affection >= -15`），拦截 `-50` 杂兵后门同时兼容 `-15 ~ 0` 冷淡熟人。 |
+| `evictProtectAffection` | *(新增)* | `40` | 满 7 腾挪一/二顺位情绪烈度保护线（`Math.abs(affection) < 40`），比 `freshMaxAffection: 50` 更保守，保住 40~49 准核心同伴与 `-40` 以下翻脸前队友。 |
+
+### 1.2 两批 Commit 拆分落盘计划
+
+1. **Commit 1（去噪 + 战后喘息 + A1~A5 + I-1，纯增量低风险）**：
+   - 修改：`README.md`（I-1）、`worldbook/10-adapter.js`（A1、A2、I-7）、`worldbook/20-state-gate.js`（A3、A4、A5、I-7）、`worldbook/30-tpl-plot.ejs`（I-7）、`tests/worldbook.test.mjs`（新增 A1~A5 与 I-7 专项回归）。
+   - 校验：运行 `npm run check`（此批暂不升版本号，仅重跑产物同步确认 27 + 新增用例全绿）。
+2. **Commit 2（I-2 + I-6 + A6 + I-5 压测 + 切 `v0.1.0-test.4` 正式发测产物）**：
+   - 修改：`worldbook/00-header.ejs`（版本号切 `v0.1.0-test.4` + 定案参数）、`worldbook/20-state-gate.js`（I-2、I-6、A6）、`worldbook/40-tpl-update.ejs`（A6、I-6）、`tests/worldbook.test.mjs`（迁移 Test 9 / Test 20 + 新增 I-5 三组核心压测与 A6 回归）、`package.json`、`package-lock.json`、`README.md`（版本标注更新至 `v0.1.0-test.4`）、`CHANGELOG.md`。
+   - 校验：运行 `npm run check`，确认自动生成 `命定群像助手世界书v0.1.0-test.4.json` 并清理旧 `v0.1.0-test.3.json`，全部单测与校验 100% 通过。
 
 ---
 
-### 2.2 维度一：对当前 `v0.1.x`（零前端、零 Schema 变更）的立即可用微启发
+## 2. 逐文件精确改动方案与核心代码段
 
-#### 1. Depth 1「3 槽聚光灯」与指令防稀释（对比 `worldbook/30-tpl-plot.ejs`）
-- **对方源码机制（`src/livingWorld.js:buildStagePromptInjectionDetailed`）**：
-  - 将原先最多 11 块 Depth 1 提示词强行收拢为 3 槽：**Slot 1（极简底线 + 最多 2 条点名立场锁）→ Slot 2（在场焦点聚光灯：合并支线交棒 `100`/重逢 `90`/心绪 `82`/暗打算 `76`/关系暗流 `72`/提及第三方 `70`/余波 `66`/`60`，硬限最多 2 条且优先分给 2 名不同角色）→ Slot 3（场外唯一入口：偶遇 > 临近世界钟 > 后台风声，严格三选一互斥）**。
-  - 同时通过 `detectExplicitOoc(latestUserText)`（`src/text.js`）实现 OOC 最高让路。
-- **对比《群像助手》现状与可落点**：
-  - 我们的 `30-tpl-plot.ejs` 本身已很克制（最多 3 短块，远轻于对方），但存在一个真实重叠点：**当回城重逢轮（`_revealList.length > 0`）恰好撞上每 6 轮的 `_showPresentGoalBeat` 时**，同一轮会同时亮出 `群像基调` + `重逢自然展露（至多 2 人）` + `在场角色手头挂念（1 人）`，主模型在同一楼层要兼顾 3 组角色动态，注意力容易稀释。
-  - **零 Schema 极简借鉴**：在 `20-state-gate.js` 中给 `_showPresentGoalBeat` 增加 `!_revealList.length` 互斥条件（重逢展露轮直接把当轮聚光灯留给重逢角色，在场常规挂念顺延），一行业务代码即可落实现场焦点互斥。
-  - **关于 `detectExplicitOoc` 的审慎评估**：`st-npc-life` 的正则 `/(\(\s*ooc\b|（\s*ooc\b|\[\s*ooc\b|【\s*ooc\b|(?:^|\n)\s*ooc\s*[:：])/i` 只要玩家消息任何位置带了 `(OOC: ...)` 就会拦截偶遇。对《群像助手》而言，玩家经常发“正常正文 + 末尾一句 `(OOC: 保持轻松节奏)`”，若一刀切静音 `plot`/`update` 反而漏推进；仅在**整条玩家消息去除 OOC 括号/前缀后剩余正文极短（纯 OOC 指令轮）**时静音 `plot` 才稳妥，且绝不改动 `update` 的退池/重逢逻辑。
+### 2.1 `worldbook/00-header.ejs`
 
-#### 2. 隐蔽标签 / 思维链深度清洗（对比 `worldbook/10-adapter.js:_stripHiddenBlocks`）
-- **对方源码机制（`src/text.js:cleanReplyText`、`extractNarrativeForPresence`）**：
-  - `COT_TAG_GROUP` 覆盖了酒馆生态大量真实预设标签：`think_nya|think|thinking|thought|thoughts|thought_process|cot|chain_of_thought|reasoning|analysis|reflection|scratchpad|inner_thought|inner_monologue|planning|plan|director_think|director_note|思考|思考过程|思维链|推理|推理过程|构思|剧情规划|导演思考`；
-  - **`COT_ORPHAN_CLOSE_RE` 处理预填孤立闭合前缀**：很多酒馆预设把 `<think>` 写在 Assistant Prefill 里，导致保存进 `chat[].mes` 的文本**没有开标签、只有前半段思维链 + `</think>` + 后半段正文**；对方检测开头到首个闭合 CoT 标签，仅当剩余正文 `>= 20` 字时安全裁去前缀；
-  - `extractNarrativeForPresence` 还做了 2 遍循环剥离一层嵌套 `<details>`，以及剥离 `<status>` / `<状态栏>` / `<variables>` / `_.set(...)` 等。
-- **对比《群像助手》现状与可落点**：
-  - 当前 `10-adapter.js:122-128` 仅做 1 遍剥离 `<UpdateVariable>`、`<think>`、`<thinking>`、`<thought>`、`<details>`、`<!-- -->`。如果玩家使用的预设带 `<cot>` / `<thinking>` 预填孤立闭合或 `<思考>` 标签，思维链中反复权衡的配角名会直接污染 `_recentVisibleMsgs` 与 `_lastMsgRaw`，造成“正文没写、脑补里提了两次”的假点名与假近期权重！
-  - **立即可抄（注意避坑）**：
-    1. 扩充 `_stripHiddenBlocks` 的 CoT 标签集合 + 补上 `COT_ORPHAN_CLOSE_RE`（要求裁后剩余 `>= 20` 字防误伤）；
-    2. 对 `<details>` 跑 2 遍循环覆盖常见双层折叠；
-    3. 补充剥离 `<status>` / `<statusblock>` / `<状态栏>` / `<variables>` 与 Markdown 三反引号代码块（仅影响 `_stripHiddenBlocks`，绝不影响 `_inCombat` 读取原始战中面板）；
-    4. **严禁盲抄对方剥离 `<div>` / `<table>`**：部分酒馆美化正则/预设会将整段正文放进 `<div>` 容器，盲剥会把正文直接洗空。
+- **锚点**：L4 版本号注释，L9~L38 `_cfg` 对象（替换原 `retireStaleDays: 21` 与 `recentMentionWindow: 12`，新增 I-2 / I-6 配置键）。
+- **完整替换代码**：
 
-#### 3. 离场远端渗入、同场景推进、人设去外貌提纯与地名去泛化
-- **人设去外貌提纯（`src/text.js:extractPersonaSoul`）→ 立即可抄**：
-  - 当前 `10-adapter.js:230` 用 `_clip(rawVal['背景故事'], _cfg.bgClipLen)` 生硬截取前 60 字；若角色背景前两句是外貌/发色/出身套话，最关键的性格底线、执念或人际线索会被直接截断。
-  - 借鉴 `extractPersonaSoul` 的句级打分思路，在 `10-adapter.js` 写一个约 20 行的轻量 `_clipPersonaSoul(raw, maxLen)`：按句末标点/换行切句，命中 `性格|脾气|原则|底线|禁忌|执念|目标|动机|经历|关系|秘密|弱点|习惯|喜好|厌恶|势力|立场|擅长` 加分，仅命中 `身高|体重|三围|发色|瞳色|肌肤|长发|短发|身穿|穿搭` 且无灵魂词减分，按分数挑选后再**按原句序拼装**至上限。零 Schema 改动、零额外 Token，直接提升离场非契约角色首次入池起念的立目标质量。
-- **无主地名过滤 + 方位后缀剥离（`src/text.js:OWNERLESS_LOCATIONS`、`normalizeLocationCore`）→ 立即可抄**：
-  - 当前 `20-state-gate.js:205-215` 的 `_normalizeMainLoc` 仅过滤了 `未知地点`。若两名分处不同城镇的离场角色在原卡/旧态下被写成 `地点: "房间"` / `"屋内"` / `"街道"` / `"路上"`，`_normalizeMainLoc` 会返回相同的 `"房间"`，导致 `_getSameLocPeers` 误报 `同地活跃`！同时若写成 `黑沼镇·酒馆门口` 与 `黑沼镇·酒馆大厅`，末段因带方位后缀无法归一。
-  - 在 `20-state-gate.js` 补入极简无主泛词黑名单（`房间/屋内/室内/室外/屋外/路上/路边/走廊/门口/附近/这里/那里/原处/某处/外面/里面/街上/街道`）并对末段剥离方位后缀（`门口/门外/门前/里面/内部/附近/大厅/大堂/一楼/二楼/室内/室外`），零 Schema 改动且完全放在纯 JS 中（不触碰模板红线）。
-- **离场远端渗入（`selectAmbientProseHint`）与同场景时间推进（`estimateStoryTimeGapMinutes`）→ 暂不塞入 `v0.1.x`**：
-  - `v0.1.x` 坚持离场静默、零传闻/消息队列字段，且离场本来就按历法 `2 天 / 7 天` 推进（不会出现 5 分钟后台乱跳），因此这两项在 `v0.1.x` 无需强塞；其中“定居/高位角色靠渠道交涉而非硬出门”的思想，当前 `40-tpl-update.ejs` 已通过抽象句“按其身份门路转入后续交涉、借助渠道处置”覆盖。
-- **单轮静态防观望提醒 + 具体实体名防泛化（零具象红线自检通过）**：
-  - `st-npc-life` 揭示了模型后台更新的两大通病：① 写“观望/等待时机/按兵不动”原地空转（`PASSIVE_STALL_RE`）；② 把旧态里具体的物品/地点/人名泛化成“东西/某处”（`COMPACT_SYSTEM_PROMPT` 铁律 4）。
-  - 在《群像助手》中，无需任何历史数组：可在 `20-state-gate.js` 中对 `_dueAdvanceList` 角色的当前 `e.status` 做一次纯 JS 静态检测（命中观望空转正则且未命中实质动作结果时标 `stalled: true`），在 `40-tpl-update.ejs` 该行仅追加抽象提示 `｜上轮偏停滞，本轮务必落子产出具体行动结果`；并在推进通则补半句抽象原则“保留原目标与现状中已确立的具体物事与对象名，勿泛化为笼统代称”。**红线自检**：正则全留在 JS 代码中，模板**零具象举例、零具象禁词表**，且绝对没有把“允许观望/暂缓”混入离场推进（恰恰相反，是强制打破观望）。
-
-#### 4. 主角化名 / 泛称头衔防误唤醒（对比 `worldbook/20-state-gate.js:_isNameMentioned`）
-- **对方源码机制（`src/constants.js:GENERIC_TITLES`、`src/text.js:normalizeAliases`、`src/engine.js:playerAliases`）**：
-  - 对方因自由正文建档，需要用 `playerAliases` 拦截主角马甲、用 `GENERIC_TITLES` 过滤泛称别名。
-- **对比《群像助手》现状与可落点**：
-  - 我们只读 `/关系列表`，天然不会把主角或主角化名误建成 NPC；且在 `_calcRecentMention` 中玩家“提起/打听”离场熟人本就是合理的入池加权信号，**不需要**照抄 `MEMORY_OR_DISTANT_MENTION_RE`。
-  - 但 `20-state-gate.js:273` 的简称切分 `stripped.split(/[·•・‧･.\s/\\-]+/).find(Boolean)` 有一个真实隐患：若 `/关系列表` 存在 `酒馆·老板`、`商队·护卫`、`神秘·老人`、`Sir·Gawain`、`Lady·Sarah` 这类带泛称/头衔前缀的角色名，`firstPart` 会被提取为 `酒馆` / `商队` / `神秘` / `Sir` / `Lady` 并直接拿去匹配正文，极易误唤醒或误判玩家点名！
-  - **立即可抄**：借鉴 `GENERIC_TITLES` 思路，在 `20-state-gate.js` 纯 JS 侧为 `firstPart` 增加轻量 `_genericShortParts` 黑名单（屏蔽中英文常见泛称与头衔作为简称命中，**不影响全名匹配**），且绝不写入提示词模板。
-
----
-
-### 2.3 维度二：对后续版本（`v0.2.0` / `stage0-spec.md` v0.5~v1.0 及远期方案 B）的中长期机制借鉴
-
-#### 1. 角色重要度分级（核心 / 常驻 / 边缘）与轮换保活
-- **对方源码（`src/livingWorld.js:resolveNpcTier`、`selectNpcsForUpdateTurn`）**：
-  - `core`（高羁绊/Boss/手动锁定，每轮必更）> `normal`（隔 4 楼即 2 轮轮换）> `minor`（离场每 10 楼休眠，出场立刻唤醒），单轮硬顶 `maxNpcsPerUpdate: 6`，桶内按 `lastUpdatedFloor` 升序（最久未更优先）公平轮换。
-- **适配《群像助手》的评估与方案（`v0.2.0` 高度推荐）**：
-  - 与 `stage0-spec.md 4.1` 的「百人级群像三层分级调度」高度同构，且我们甚至可以**零新增角色配置字段**直接从原卡 `/关系列表` 派生三档：`命定契约 || 好感度 >= 50` 为核心；`好感度 >= 10 || 有背景故事` 为常驻；其余为边缘（边缘不主动占离场 5 席，仅在在场连续互动后破门）。
-  - 搭配 `stage0-spec.md 4.1` 规划的极简 `休眠印记`（`{ 角色名: 上次结案日 }`，替代或复用扩展后的 `冷却` 时间戳），即可用**“离场退池最久优先”**替代当前纯靠 `orderIdx` 滚动偏移的选人平手规则，大幅改善大存档的轮换体感。
-
-#### 2. 信息差（知情账本）与单向暗中行动防全知
-- **对方源码（`src/livingWorld.js:recordKnows`、`upsertNpcInteraction`、`runBackstageArbiter`、`runIsolatedNpcUpdates`）**：
-  - `ledger.knows` 维护 60 条活跃 + 25 条终态事实；`upsertNpcInteraction` 用 `"单向": true` + `ONEWAY_STEALTH_RE && !MUTUAL_EXPOSED_RE` 双保险隔离暗中偷听/盯梢的 `awareNpcs` 与 `rel.secretTo`；真正的物理防全知靠独立副 API 请求 `runBackstageArbiter`（0 主角正文）与 `runIsolatedNpcUpdates`（单角色隔离包）。
-- **适配《群像助手》的评估**：
-  - **`v0.x~v1.x` 明确不引入 `ledger.knows`**：主模型本身能看见完整聊天正文，靠在 `stat_data` 维护几十条账本再回喂主模型属于典型的重状态膨胀与无效消耗；我们现有 `已获知: boolean` + `公共事实一致性` 是零副 API 架构下的最优解。
-  - **远期方案 B 极高价值**：`src/engine.js:willAutoArbiter` + `src/livingWorld.js:runBackstageArbiter` 演示了一套非常干净的**“主更新与幕后推演分权防双写协议”**——当幕后独立模型触发轮到来时，主更新显式跳过离场角色只管在场与正文新事，幕后引擎只吃离场精简卡 + 精简人设 + 各自知情切片（0 主角正文），推完直接写回并同步刷新停滞/轮换计数。这套接口切分值得直接写入方案 B 架构参考。
-
-#### 3. 多拍半随机支线暗骰（顺风/代价/转向/吃瘪）与“场内交棒 / 一次性余波”
-- **对方源码（`src/livingWorld.js:rollArcOutcomeTone`、`planDirectorDirectives`、`applyArcUpdatesAndEffects`、`buildStagePromptInjectionDetailed`）**：
-  - `rollArcOutcomeTone` 用 `fastHash(arcId|step|npcName|friction)` 在 4 档基调（`顺风得手 / 带代价惨胜 / 意外转向 / 受挫吃瘪`）中做**确定性加权暗骰**，且会读角色 `伤势/体力` 自动把部分顺风权重挪给代价/吃瘪；
-  - 支线中途若主角遇见角色或踏入支线地点触发 `[支线交棒]`，完结后保留 `completedFloor` 窗口与 `surfaceCount`（最多提示 3 次或正文提及即销号）。
-- **适配《群像助手》的评估（`v0.2.0` 强推荐轻量化移植）**：
-  - **完全不需要建 `arcs` 新表！** 我们的活跃池本身就是单向 4 阶段（`1 起念 → 2 着手 → 3 波折/转折 → 4 落定/收尾`），只需在 `20-state-gate.js` 中对进入 `阶段 3` 或 `阶段 4` 的离场推进节点，用 `fastHash(name + '|' + goal + '|' + lastDay)` 确定性抽出本轮结果倾向（温和默认档以“顺利推进 / 小有代价 / 意外转向”为主、极低概率“暂遇受挫”，绝不发刀；未来接入 `stage0-spec.md 4.2` 离场演进烈度开关后联动调权重，甚至可读原卡角色 `状态效果` 中的虚弱/受伤态微调权重！）。
-  - **优点**：**0 新增持久态字段、首 roll 与 Swipe 100% 稳定、约 +15 Token/到期角色**，就能彻底解决离场 4 阶段永远是直线平推的审美疲劳！
-  - **单角色唯一指挥权**：`v0.2.0` 以后若同时拥有“远方传闻/来信”、“双轨推进”、“分歧锁定”等模块，应严格借鉴其 `seekingPrioritySet / handledArcNpcs` 互斥设计，确保单个角色单轮只命中 1 条主导指令。
-
-#### 4. 轻量人物关系网 / 传闻扩散 / 世界命运钟（冲突排查）
-- **世界命运钟（`src/clocks.js`）→ 明确舍弃**：
-  - 虽做了主线不限 + 动态单槽、以及世界钟免疫“照顾/安抚”词误重置等精细防呆，但其核心产物（限时死亡/背叛/全城危机倒计时 + 后台自动判死 + 严禁诈尸铁律）与《群像助手》“温和生活感”以及《命定之诗》原卡 `/事件`、《任务助手》存在**严重职责重叠与越权风险**（私自改写原卡角色生死）。
-- **传闻扩散（`src/livingWorld.js:diffuseRumorsLocal`、`selectAmbientProseHint`）→ `v0.2.0` 轻量借鉴**：
-  - 与《任务助手》无冲突，与原卡 `午后茶会.千里远望`（仅播报契约角色）互补。不需要照搬 `rumors` 20 条数组与 `hops/heardBy` 账本，只需借鉴其**区域锚点匹配 + 单轮至多 1 条 + 冷却节流 + 非契约优先（防撞车原卡新闻）**，直接服务于 `stage0-spec.md 4.1` 的「远方来信 / 传闻浮现」。
-- **轻量人物关系网（`src/livingWorld.js:upsertNpcRelation`、`syncInitialRelationsFromCards`）→ `v1.0` 小圈子阶段借鉴**：
-  - 对方用极简二元组 `{ npcs, tag, note }`（最多 30 对）+ 仅从文本显式线索初始化（严禁凭好感度脑补情敌），在同场/提及第三方时产出 `[关系暗流]`。到我们 `v1.0` 做「结构化小圈子」时，可极简裁剪为最多 6~10 对非恋爱日常关系（同僚/师徒/街坊/旧怨/搭档），避开任何他向暧昧标签。
-
-#### 5. 代码级立场防洗白迟滞锁 / 惰性空转打破（单次 `<UpdateVariable>` 模式可行性评估）
-- **代码级立场防洗白迟滞锁（`src/engine.js:360-387`）**：
-  - **机制评估**：对方之所以能做到“恶化秒生效、软化单轮最多挪 1 档、敌对需 `stanceSoftenStreak >= 2`”，是因为副 API 吐出的 JSON 会先经过扩展 JS 的 `mergeUpdateResponse` 拦截加工再落库。
-  - **主模型单次 `<UpdateVariable>` 模式下可行性**：**无法实现真正的“写前代码拦截”**（EJS 只在生成前只读计算，无写后拦截钩子，且好感度归属原卡 `/关系列表` 严禁本插件写回）。
-  - **可行的降级替代**：在 `v1.0` 引入 `分歧阶梯` 时，采用**“读侧点名锁定（借鉴 `stanceLockLines`，仅对当前处于分歧/抵触态的在场角色注入 1 行防滑跪硬约束，平时 0 Token）+ `40-tpl-update.ejs` 给出仅允许降 1 阶的明确 Patch 约束”**；真正的代码级拦截留给方案 B（带前端提交队列）。
-- **惰性空转打破机制（`src/livingWorld.js:recordNpcActivityProgress`）**：
-  - 跨轮 bigram 相似度对比因缺少历史 `recent` 数组在纯 EJS 下不可行；但前文 2.2 提出的**“基于当前已存 `现状` 的单轮静态观望词检测”**在主模型模式下 **100% 可行且零 Schema 改动**。
+```js
+<%_ {
+// 群像助手（Ensemble Assistant）双条目 EJS 世界书单源模板
+// 项目地址：https://github.com/yue-234/ensemble-assistant
+// @ea-version v0.1.0-test.4
+// @ea-role all
+const _eaRole = 'all';
+const _emitPlot = _eaRole !== 'update';
+const _emitUpdate = _eaRole !== 'plot';
+const _cfg = {
+  maxActive: 6,
+  maxSoftActive: 7,
+  maxPresentQuota: 1,
+  maxPresentBorrowQuota: 1,
+  maxAbsentQuota: 5,
+  maxEnrollPerTurn: 1,
+  maxAdvancePerTurn: 2,
+  maxRevealPerTurn: 2,
+  mobileCycleDays: 2,
+  settledCycleDays: 7,
+  mobileRetireStaleDays: 10,
+  settledRetireStaleDays: 21,
+  presentStaleDays: 7,
+  retireCooldownDays: 5,
+  retireCooldownTurns: 12,
+  presentCooldownDays: 7,
+  presentCooldownTurns: 20,
+  presentCooldownHardDays: 14,
+  presentCooldownHardTurns: 54,
+  presentTeamGapDays: 2,
+  presentTeamGapTurns: 6,
+  presentTeamGapHardDays: 5,
+  presentTeamGapHardTurns: 24,
+  ambientBeatInterval: 3,
+  presentGoalBeatFactor: 2,
+  recentMentionWindow: 16,
+  presentPasserbyAffection: 20,
+  presentPasserbyTurns: 4,
+  absentMinAffection: -15,
+  absentFreshReserve: 2,
+  freshMaxAffection: 50,
+  evictProtectAffection: 40,
+  sameLocMaxPeers: 2,
+  bgClipLen: 60,
+  likesClipLen: 30,
+  maxAssetBriefs: 2,
+};
+```
 
 ---
 
-### 2.4 去滤镜客观评价：对方工程的亮点与隐性反模式
+### 2.2 `worldbook/10-adapter.js`
 
-1. **真实工程亮点**：
-   - **对酒馆真实环境的防踩坑意识极强**：预填孤立闭合 CoT 剥离、EJS 标签防误编译（`stripEjsTemplates`）、`lastProcessedFloor + Swipe + Hash` 幂等防切预设/刷正则误触发、10 楼层滚动快照防 `.jsonl` 膨胀、把隔离侧写从 `handleBeforeGeneration` 移出消除输入阻塞与重 roll 重复计费，都是长期真机打磨出来的实打实经验。
-   - **Depth 1 演进方向证明了“克制胜过堆砌”**：它从 11 块退回到「3 槽聚光灯」，反向印证了我们《群像助手》从 Day 1 就死守窄焦点、低频节拍与 `+0 Token` 门控的先见之明。
-2. **隐性反模式与我们必须引以为戒的坑**：
-   - **“口头去中心、代码仍围着主角转”的内在张力**：虽然系统提示词高喊“主角去中心化”，但 `livingWorld.js` 里体积最大的逻辑之一却是 `formatHighBondOffstageHints` + `selectBestEncounterCandidate`（按粘人/温和/傲娇算离场几轮忍耐耗尽冲过来找主角、夜访修罗场、主角风头一盛 Boss 攒满警戒派兵找麻烦）。这类强脚本偶遇一旦跑长局，本质上又把 NPC 拉回了“围着玩家打转的偶遇机器”。
-   - **重正则启发式脆弱性**：全库堆砌了数十条超长中文关键词正则（如 `PROTAGONIST_RISE_RE`、`INTIMATE_INTERACT_RE`、`BOSS_ARCHETYPE_RE`、`DOMAIN_KEYWORDS` 等），跨题材（西幻/轻小说/日常）极易漏匹配或误触发；而《群像助手》依托《命定之诗》结构化 `stat_data`（`在场`、`好感度`、`命定契约`、`世界.时间`、`世界.地点`），能用确定性字段就绝不靠猜正文正则，这是我们必须守住的核心架构优势。
-   - **提示词含大量具象示例与禁词**：直接导致模型表演路径趋同，违背我们“零具象举例、零具象禁词表”红线。
+#### 改动 A（A1 + I-7 去噪分工，锚点：L122~L128 `_stripHiddenBlocks`）
+
+替换原 L122~L128，拆分为 `_stripCombatNoise`（保留 `<details>`）与 `_stripHiddenBlocks`（2 遍最内层 `<details>` + 状态栏 + 代码块，绝不剥 `<div>`/`<table>`）：
+
+```js
+const _cotTagGroup = 'think_nya|think|thinking|thought|thoughts|thought_process|cot|chain_of_thought|reasoning|analysis|reflection|scratchpad|inner_thought|inner_monologue|planning|plan|director_think|director_note|思考|思考过程|思维链|推理|推理过程|构思|剧情规划|导演思考';
+const _cotBlockRe = new RegExp(`<(${_cotTagGroup})\\b[^>]*>[\\s\\S]*?<\\/\\1>`, 'gi');
+const _cotOrphanCloseRe = new RegExp(`^[\\s\\S]*?<\\/(?:${_cotTagGroup})>\\s*`, 'i');
+const _innerDetailsRe = /<details\b[^>]*>(?:(?!<details\b)[\s\S])*?<\/details>/gi;
+const _stripCombatNoise = (raw) => {
+  let s = _txt(raw)
+    .replace(/<UpdateVariable>[\s\S]*?<\/UpdateVariable>/gi, ' ')
+    .replace(_cotBlockRe, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ');
+  const trimmed = s.trimStart();
+  const m = trimmed.match(_cotOrphanCloseRe);
+  if (m) {
+    const rest = trimmed.slice(m[0].length);
+    if (rest.trim().length >= 20) s = rest;
+  }
+  return s;
+};
+const _stripHiddenBlocks = (raw) => {
+  let s = _stripCombatNoise(raw);
+  for (let i = 0; i < 2; i += 1) {
+    s = s.replace(_innerDetailsRe, ' ');
+  }
+  return s
+    .replace(/<(status|statusblock|状态栏|variables)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/```[\s\S]*?```/g, ' ');
+};
+```
+
+#### 改动 B（A2 人设去外貌提纯，锚点：L22~L26 `_clip` 后新增，并替换 L283 `bgClip` 调用）
+
+在 `_clip` 定义后新增 `_clipPersonaSoul`：
+
+```js
+const _soulKwRe = /性格|脾气|原则|底线|禁忌|执念|目标|动机|经历|关系|秘密|弱点|习惯|喜好|厌恶|势力|立场|擅长|理想|信念|仇恨|愧疚|心愿|宿敌|出身/;
+const _appearOnlyRe = /身高|体重|三围|发色|瞳色|肌肤|皮肤|长发|短发|身穿|穿着|穿搭|衣着|外貌|容貌|眉眼|身材|双眸|长相/;
+const _clipPersonaSoul = (raw, maxLen) => {
+  const clean = _txt(raw).replace(/[\r\n\t]+/g, '\n').trim();
+  if (!clean) return '';
+  if (clean.length <= maxLen) return _clip(clean, maxLen);
+  const sents = clean
+    .split(/(?<=[。！？!?；;])|\n+/)
+    .map((s) => s.replace(/\s{2,}/g, ' ').trim())
+    .filter(Boolean);
+  if (sents.length <= 1) return _clip(clean, maxLen);
+  const scored = sents.map((text, idx) => {
+    const hasSoul = _soulKwRe.test(text);
+    const hasAppear = _appearOnlyRe.test(text);
+    let score = 0;
+    if (hasSoul) score += 3;
+    if (hasAppear && !hasSoul) score -= 2;
+    return { text, idx, score };
+  });
+  const ranked = scored.slice().sort((a, b) => (b.score - a.score) || (a.idx - b.idx));
+  const nonAppear = ranked.filter((x) => x.score >= 0);
+  const pool = nonAppear.length ? nonAppear : ranked;
+  const picked = [];
+  let used = 0;
+  for (const item of pool) {
+    picked.push(item);
+    used += item.text.length;
+    if (used >= maxLen) break;
+  }
+  picked.sort((a, b) => a.idx - b.idx);
+  return _clip(picked.map((x) => x.text).join(' '), maxLen);
+};
+```
+
+同时将 L283：
+`const bgClip = _clip(rawVal['背景故事'], _cfg.bgClipLen);`
+替换为：
+`const bgClip = _clipPersonaSoul(rawVal['背景故事'], _cfg.bgClipLen);`
+
+#### 改动 C（I-7 战中去噪统一与战后结算信号，锚点：L330~L347 末尾）
+
+替换原 L330~L347，共用 `_stripCombatNoise` 与 `_lastPriorAiCombatText`：
+
+```js
+const _combatPanelTokens = ['{战前资源推演}', '{资源总结}', '{战况总览}', '{行动顺序}', '{战术动作}', '{攻击行动}'];
+const _priorVisibleAi = _lastUserIdx >= 0
+  ? _chatList.slice(0, _lastUserIdx).filter((m) => m && !m.is_system && m.is_user === false)
+  : (() => {
+      const allVisibleAi = _nonSysMsgs.filter((m) => m.is_user === false);
+      return allVisibleAi.length === 1 ? allVisibleAi : [];
+    })();
+const _lastPriorAiCombatText = _priorVisibleAi.length
+  ? _stripCombatNoise(_priorVisibleAi[_priorVisibleAi.length - 1].mes)
+  : '';
+const _inCombat = (() => {
+  const playerObj = _obj(_sd['主角']);
+  if (_hasPartnerCombatStatus || _hasCombatStatusEffect(playerObj['状态效果'])) return true;
+  if (!_lastPriorAiCombatText) return false;
+  const startIdx = _lastIndexOfAny(_lastPriorAiCombatText, _combatPanelTokens);
+  const endIdx = _lastPriorAiCombatText.lastIndexOf('{战斗结算}');
+  return startIdx !== -1 && startIdx > endIdx;
+})();
+const _postCombatSettleHit = !_inCombat
+  && _lastUserIdx >= 0
+  && _lastPriorAiCombatText.includes('{战斗结算}');
+```
 
 ---
 
-## 3. 按优先级分档的借鉴落地方案清单
+### 2.3 `worldbook/20-state-gate.js`
 
-> 以下清单仅作选型与改造草案，**未修改仓库任何源码**；标注 `[立即可抄]` 者均为零 Schema 变更、极低改动量（合计约 40~60 行 JS + 1~2 行抽象模板微调）。
+#### 改动 A（I-2 流动/定居归档宽限分化，锚点：L69）
 
-### 3.1 `[立即可抄（零 Schema 改动）]`
+替换 L69 的 `isRetireDue`：
 
-| 编号 | 借鉴项 | 对方源码出处 | 移植到《群像助手》的极简思路 | 潜在 Token / 体验副作用 |
-| :--- | :--- | :--- | :--- | :--- |
-| **A1** | **思维链预填孤立闭合 + 扩展 CoT/状态栏清洗** | `src/text.js`: `COT_TAG_GROUP`、`COT_ORPHAN_CLOSE_RE`、`cleanReplyText`、`extractNarrativeForPresence` | 在 `worldbook/10-adapter.js:_stripHiddenBlocks` 扩充常见 CoT 标签（`cot/reasoning/analysis/scratchpad/thought_process/思考/思维链/推理`），增加开头孤立闭合标签安全剥离（剩余 `>= 20` 字生效），`<details>` 跑 2 遍，并剥离 `<status>/<状态栏>/<variables>` 与三反引号代码块（**绝不剥 `<div>`/`<table>`**）。 | **+0 Token**；显著减少预填思维链与状态栏导致的假点名与假近期权重；需补单测防误伤短回复。 |
-| **A2** | **离场非契约角色人设去外貌提纯** | `src/text.js`: `extractPersonaSoul`、`SOUL_KW_RE`、`APPEAR_SENT_RE` | 在 `worldbook/10-adapter.js` 将 `bgClip` 从简单 `_clip(..., 60)` 升级为约 20 行 `_clipPersonaSoul(..., 60)`：按句切分，优先保序保留性格/原则/执念/目标/关系句，压低纯身高/发色/衣着句。 | **+0 Token**（上限不变，甚至信息密度更高）；仅在离场非契约首次入池轮生效，无负面体验。 |
-| **A3** | **无主地名过滤 + 方位后缀归一化** | `src/text.js`: `OWNERLESS_LOCATIONS`、`LOC_SUFFIX_RE`、`normalizeLocationCore` | 在 `worldbook/20-state-gate.js:_normalizeMainLoc` 增加无主泛词过滤（`房间/屋内/室内/街道/路上/这里/某处` 等返回 `''`）及末段方位后缀剥离（`门口/门外/里面/大厅/一楼/二楼/附近` 等），精准化 `_getSameLocPeers` 同地匹配。 | **+0 Token**；消除不同城市角色同写“房间/街道”误报同地活跃的隐性 Bug；需注意不剥短于 2 字的地名核心。 |
-| **A4** | **Depth 1 重逢展露与常规在场挂念互斥让路** | `src/livingWorld.js`: `buildStagePromptInjectionDetailed`（3 槽聚光灯限流思想） | 在 `worldbook/20-state-gate.js` 将 `_showPresentGoalBeat` 改为增加 `&& !_revealList.length`（有重逢展露时当轮把 `plot` 焦点全让给重逢角色，常规在场挂念顺延）。 | **净减 Token**；降低回城重逢轮指令密度，不丢失任何状态同步（`update` 的 `_presentSyncList` 不受影响）。 |
-| **A5** | **简称切分过滤常见泛称/头衔前缀** | `src/constants.js`: `GENERIC_TITLES`、`src/text.js`: `normalizeAliases` | 在 `worldbook/20-state-gate.js:_isNameMentioned` 为 `firstPart` 增加纯 JS `_genericShortParts` 过滤（如 `老板/店员/守卫/护卫/路人/神秘/酒馆/商队/Sir/Lady` 等不作为简称命中，全名照常命中）。 | **+0 Token**；避免前缀为头衔或职业的角色在正文中被泛词误点名；严守绝不写入模板。 |
-| **A6** | **单轮静态防观望标记 + 具体实体名防泛化** | `src/livingWorld.js`: `PASSIVE_STALL_RE`、`CONCRETE_ACT_RE`、`src/engine.js`: 铁律 4 | 在 `worldbook/20-state-gate.js` 对 `_dueAdvanceList` 角色当前 `e.status` 做静态观望词检测，命中则在 `40-tpl-update.ejs` 该行尾附抽象标记 `｜上轮偏停滞，本轮务必落子产出具体行动结果`；在推进通则补半句抽象原则“保留已有具体物事与对象名，勿退化为笼统代称”。 | 仅在命中停滞时 **+15 Token**；100% 遵守模板零具象举例、零具象禁词表、离场不含允许观望红线。 |
+```js
+  const retireStaleDays = (type === '流动' && !rel.contracted)
+    ? _cfg.mobileRetireStaleDays
+    : _cfg.settledRetireStaleDays;
+  const isRetireDue = !rel.muted && stage >= 4 && (known || (elapsed !== null && elapsed >= retireStaleDays));
+```
+
+#### 改动 B（I-6 在场冷却 `hardTurns` 保底，锚点：L102~L163）
+
+更新 `_isPresentWindowReached`（L102~L110）及两处调用（L145~L162）：
+
+```js
+const _isPresentWindowReached = (daysElapsed, turnsElapsed, reqDays, reqTurns, hardDays, hardTurns) => {
+  if (daysElapsed !== null && daysElapsed < 0) return true;
+  if (daysElapsed === null && turnsElapsed === null) return true;
+  if (daysElapsed !== null && daysElapsed >= hardDays) return true;
+  if (turnsElapsed !== null && turnsElapsed >= hardTurns) return true;
+  if (daysElapsed !== null && turnsElapsed !== null) {
+    return daysElapsed >= reqDays && turnsElapsed >= reqTurns;
+  }
+  if (daysElapsed !== null) return daysElapsed >= reqDays;
+  return turnsElapsed >= reqTurns;
+};
+```
+
+调用处补充第 6 个参数：
+- `presentUnlocked` 传 `_cfg.presentCooldownHardTurns`；
+- `_inPresentTeamGap` 判定传 `_cfg.presentTeamGapHardTurns`。
+
+#### 改动 C（I-6 重逢烈度收平 + A3 无主地名过滤与方位后缀剥离 + A6 静态观望检测，锚点：L189~L250）
+
+1. `_sortRevealEntry`（L189~L197）改用 `Math.abs(affection)`：
+
+```js
+const _sortRevealEntry = (a, b) => {
+  if (a.rel.contracted !== b.rel.contracted) return a.rel.contracted ? -1 : 1;
+  const aAbs = Math.abs(a.rel.affection);
+  const bAbs = Math.abs(b.rel.affection);
+  const aHigh = aAbs >= 20;
+  const bHigh = bAbs >= 20;
+  if (aHigh !== bHigh) return aHigh ? -1 : 1;
+  if (aAbs !== bAbs) return bAbs - aAbs;
+  if (a.stage !== b.stage) return b.stage - a.stage;
+  return a.rel.orderIdx - b.rel.orderIdx;
+};
+```
+
+2. `_normalizeMainLoc`（L204~L216）升级为 A3 版本：
+
+```js
+const _regionSuffixRe = /(?:[境域国洲州陆省邦领郡区]|[东南西北中]部)$/;
+const _ownerlessLocSet = new Set([
+  '未知地点', '房间', '屋内', '室内', '室外', '屋外', '路上', '路边', '走廊',
+  '门口', '附近', '这里', '那里', '原处', '某处', '外面', '里面', '街上', '街道',
+  '大厅', '大堂',
+]);
+const _locPosSuffixRe = /(?:门口|门外|门前|里面|内部|附近|大厅|大堂|一楼|二楼|三楼|室内|室外|楼上|楼下)$/;
+const _stripLocPosSuffix = (seg) => {
+  const trimmed = seg.replace(_locPosSuffixRe, '');
+  return trimmed.length >= 2 ? trimmed : seg;
+};
+const _normalizeMainLoc = (rawLoc) => {
+  const s = _txt(rawLoc).trim();
+  if (!s || _ownerlessLocSet.has(s)) return '';
+  const parts = s.split(/[·•・/\-–－—\s(（)）]+/).filter(Boolean);
+  if (!parts.length || _ownerlessLocSet.has(parts[0])) return '';
+  if (parts.length >= 2 && _regionSuffixRe.test(parts[0]) && !_ownerlessLocSet.has(parts[1])) {
+    if (parts.length >= 3 && _regionSuffixRe.test(parts[1]) && !_ownerlessLocSet.has(parts[2])) {
+      const leaf = _stripLocPosSuffix(parts[2]);
+      return _ownerlessLocSet.has(leaf) ? '' : `${parts[0]}·${parts[1]}·${leaf}`;
+    }
+    const mid = _stripLocPosSuffix(parts[1]);
+    return _ownerlessLocSet.has(mid) ? '' : `${parts[0]}·${mid}`;
+  }
+  const core = _stripLocPosSuffix(parts[0]);
+  if (_ownerlessLocSet.has(core)) return '';
+  return core.length >= 2 ? core : s;
+};
+```
+
+3. `_dueAdvanceList`（L230~L250）追加 A6 静态观望检测：
+
+```js
+const _passiveStallRe = /观望|等待时机|按兵不动|静观其变|原地等待|暂缓|搁置|伺机|尚未动身|犹豫不决|徘徊|待定|无进展/;
+const _concreteActRe = /已完成|已购|已签|已谈妥|已找到|已抵达|已交接|已修好|已制好|已启程|已递交|已筹齐|已成交|已获/;
+const _isStatusStalled = (status) => {
+  const s = _txt(status).trim();
+  return !!s && _passiveStallRe.test(s) && !_concreteActRe.test(s);
+};
+```
+
+在 `_dueAdvanceList` 的 `.map(...)` 中增加 `stalled: _isStatusStalled(e.status)`。
+
+#### 改动 D（A5 泛称/头衔简称过滤，锚点：L266~L277）
+
+在 `_isNameMentioned` 前定义 `_genericShortParts`，并在 `firstPart` 处拦截：
+
+```js
+const _genericShortParts = new Set([
+  '老板', '老板娘', '店主', '掌柜', '店员', '伙计', '侍女', '女仆', '管家', '厨师',
+  '守卫', '护卫', '卫兵', '士兵', '骑士', '冒险者', '佣兵', '旅人', '行商', '商队',
+  '路人', '村民', '镇民', '居民', '学者', '法师', '牧师', '修女', '医师', '医生',
+  '铁匠', '工匠', '学徒', '老人', '老者', '少女', '少年', '青年', '男子', '女子',
+  '神秘', '酒馆', '旅店', '公会', '商会',
+  'sir', 'lady', 'lord', 'king', 'queen', 'prince', 'princess', 'duke', 'count',
+  'master', 'captain', 'chief', 'doctor', 'professor', 'sister', 'brother', 'father', 'mother', 'elder', 'guard',
+]);
+```
+
+```js
+  const firstPart = stripped.split(/[·•・‧･.\s/\\-]+/).find(Boolean) || '';
+  if (!firstPart || firstPart === fullName) return false;
+  if (_genericShortParts.has(firstPart.toLowerCase())) return false;
+  return _matchShortSegment(text, firstPart, minCjkShortLen, minLatinShortLen);
+```
+
+#### 改动 E（I-6 回合桶统计、候补抽离、7 席软溢位、满 7 腾挪、负好感护栏与烈度收平，锚点：L291~L430）
+
+替换原 L291~L430：
+
+```js
+// 5. 6 人共用池 + 7 席软溢位保护与满池精准腾挪
+const _recentBuckets = (() => {
+  const buckets = [];
+  for (const msg of _recentVisibleMsgs) {
+    if (msg.isUser || buckets.length === 0) {
+      buckets.push([msg]);
+    } else {
+      buckets[buckets.length - 1].push(msg);
+    }
+  }
+  return buckets;
+})();
+
+const _calcRecentMention = (name) => {
+  if (!_recentVisibleMsgs.length) {
+    return { strictRank: Infinity, strictCount: 0, looseAiRank: Infinity, looseAiCount: 0, presentBucketCount: 0 };
+  }
+  let strictRank = Infinity;
+  let strictCount = 0;
+  let looseAiRank = Infinity;
+  let looseAiCount = 0;
+  for (let i = _recentVisibleMsgs.length - 1; i >= 0; i -= 1) {
+    const msg = _recentVisibleMsgs[i];
+    const dist = _recentVisibleMsgs.length - 1 - i;
+    if (msg.isUser) {
+      if (_isNameMentioned(msg.text, name, { minCjkShortLen: 2, minLatinShortLen: 3 })) {
+        if (strictRank === Infinity) strictRank = dist;
+        strictCount += 1;
+      }
+    } else if (_isNameMentioned(msg.text, name, { minCjkShortLen: 3, minLatinShortLen: 4 })) {
+      if (strictRank === Infinity) strictRank = dist;
+      strictCount += 1;
+    } else if (_isNameMentioned(msg.text, name, { minCjkShortLen: 2, minLatinShortLen: 3 })) {
+      if (looseAiRank === Infinity) looseAiRank = dist;
+      looseAiCount += 1;
+    }
+  }
+  let presentBucketCount = 0;
+  for (const bucket of _recentBuckets) {
+    for (const msg of bucket) {
+      if (_isNameMentioned(msg.text, name, { minCjkShortLen: 2, minLatinShortLen: 3 })) {
+        presentBucketCount += 1;
+        break;
+      }
+    }
+  }
+  return { strictRank, strictCount, looseAiRank, looseAiCount, presentBucketCount };
+};
+
+const _relTotal = _relList.length || 1;
+const _tieRotation = Math.floor(_turnIndex / 6) % _relTotal;
+const _rotatedOrder = (idx) => (idx - _tieRotation + _relTotal) % _relTotal;
+const _isFreshCandidate = (r) => !r.contracted && Math.abs(r.affection) < _cfg.freshMaxAffection;
+
+const _sortCandidate = (a, b) => {
+  if (a.contracted !== b.contracted) return a.contracted ? -1 : 1;
+  if (a.passesPasserbyGate !== b.passesPasserbyGate) return a.passesPasserbyGate ? -1 : 1;
+  const aBoosted = a.recentBoostRank < Infinity;
+  const bBoosted = b.recentBoostRank < Infinity;
+  if (aBoosted !== bBoosted) return aBoosted ? -1 : 1;
+  if (aBoosted && a.recentBoostRank !== b.recentBoostRank) {
+    return a.recentBoostRank - b.recentBoostRank;
+  }
+  const aHigh = a.affection >= 20;
+  const bHigh = b.affection >= 20;
+  if (aHigh !== bHigh) return aHigh ? -1 : 1;
+  if (a.affection !== b.affection) return b.affection - a.affection;
+  if (a.hasBg !== b.hasBg) return a.hasBg ? -1 : 1;
+  return _rotatedOrder(a.orderIdx) - _rotatedOrder(b.orderIdx);
+};
+
+const _newEnrollList = [];
+const _curActiveCount = _activeEntries.length;
+const _occupiedSlotCount = _curActiveCount + _orphanRetireCount;
+const _curPresentInPool = _activeEntries.filter((e) => e.present).length;
+const _curAbsentInPool = _curActiveCount - _curPresentInPool;
+const _curAbsentFreshCount = _activeEntries.filter((e) => !e.present && _isFreshCandidate(e.rel)).length;
+const _isHeavyUpdateTurn = _dueAdvanceList.length >= _cfg.maxAdvancePerTurn && _retireList.length >= 1;
+
+// 外层抽离候补构建与防过客门（供正常入池与满 7 席腾挪共同消费，惰性缓存）
+let _enrollCandCache = null;
+const _getEnrollCandidates = () => {
+  if (_enrollCandCache) return _enrollCandCache;
+  const requirePresentGate = _occupiedSlotCount > 0 || _hasCooldownObj;
+  const poolCands = _relList
+    .filter((r) => !_activeMap[r.name] && !r.muted && !_cooldownBlockedSet.has(r.name) && !_retireNameSet.has(r.name))
+    .map((r) => {
+      const m = _calcRecentMention(r.name);
+      const passesPresentGate = r.contracted
+        || r.affection >= _cfg.presentPasserbyAffection
+        || m.presentBucketCount >= _cfg.presentPasserbyTurns;
+      const passesAbsentGate = r.contracted || r.hasBg || r.affection >= 5 || m.strictCount >= 2;
+      const passesPasserbyGate = r.present ? passesPresentGate : passesAbsentGate;
+      const mentionRank = passesPasserbyGate
+        ? Math.min(m.strictRank, (m.strictCount + m.looseAiCount) >= 2 ? m.looseAiRank : Infinity)
+        : Infinity;
+      return {
+        ...r,
+        passesPasserbyGate,
+        recentBoostRank: mentionRank,
+      };
+    });
+  const presentCandsRaw = poolCands.filter((r) => r.present).sort(_sortCandidate);
+  const presentCands = requirePresentGate
+    ? presentCandsRaw.filter((r) => r.passesPasserbyGate)
+    : presentCandsRaw;
+  const absentCandsRaw = poolCands
+    .filter((r) => !r.present && (r.contracted || r.affection >= _cfg.absentMinAffection))
+    .sort(_sortCandidate);
+  const absentCands = _curAbsentInPool >= 2
+    ? absentCandsRaw.filter((r) => r.passesPasserbyGate)
+    : absentCandsRaw;
+  _enrollCandCache = { presentCands, absentCands };
+  return _enrollCandCache;
+};
+
+if (!_mainEventActive && !_isHeavyUpdateTurn && _occupiedSlotCount < _cfg.maxSoftActive) {
+  const { presentCands, absentCands } = _getEnrollCandidates();
+  const canUseBasePresent = _curPresentInPool < _cfg.maxPresentQuota;
+  const canBorrowPresent = _occupiedSlotCount < _cfg.maxActive
+    && absentCands.length === 0
+    && _curPresentInPool < _cfg.maxPresentBorrowQuota;
+  const canEnrollPresent = !_inPresentTeamGap
+    && presentCands.length > 0
+    && (canUseBasePresent || canBorrowPresent);
+  const canEnrollAbsent = _occupiedSlotCount < _cfg.maxActive
+    && absentCands.length > 0
+    && _curAbsentInPool < _cfg.maxAbsentQuota;
+
+  const pickAbsentCand = () => {
+    if (!absentCands.length) return null;
+    const missingFresh = _cfg.absentFreshReserve - _curAbsentFreshCount;
+    const remainingAbsentSlots = _cfg.maxAbsentQuota - _curAbsentInPool;
+    const needFreshReserve = missingFresh > 0 && remainingAbsentSlots <= missingFresh;
+    if (needFreshReserve) {
+      const freshPool = absentCands.filter((r) => _isFreshCandidate(r) && r.passesPasserbyGate);
+      if (freshPool.length > 0) return freshPool[0];
+    }
+    return absentCands[0];
+  };
+
+  let picked = null;
+  if (canEnrollPresent && canEnrollAbsent) {
+    picked = _curPresentInPool <= _curAbsentInPool ? presentCands[0] : pickAbsentCand();
+  } else if (canEnrollPresent) {
+    picked = presentCands[0];
+  } else if (canEnrollAbsent) {
+    picked = pickAbsentCand();
+  }
+
+  if (picked) {
+    const suggestLoc = picked.present ? _worldLoc : picked.firstAssetLoc;
+    _newEnrollList.push({
+      name: picked.name,
+      present: picked.present,
+      suggestType: picked.suggestType,
+      suggestLoc,
+      identity: picked.identity,
+      hiddenBrief: _buildHiddenBrief(picked),
+      sameLocPeers: picked.present ? [] : _getSameLocPeers(picked.name, suggestLoc),
+    });
+  }
+}
+
+// 5.5 满 7 席精准无痛腾挪（仅 remove 1 名离场角色、绝不写冷却；新在场候补于下轮自然入池）
+const _dueAdvanceNameSet = new Set(_dueAdvanceList.map((e) => e.name));
+if (
+  !_mainEventActive
+  && !_inPresentTeamGap
+  && _newEnrollList.length === 0
+  && _retireList.length === 0
+  && _dueAdvanceList.length < _cfg.maxAdvancePerTurn
+  && _occupiedSlotCount >= _cfg.maxSoftActive
+  && _curPresentInPool === 0
+) {
+  const { presentCands } = _getEnrollCandidates();
+  if (presentCands.length > 0) {
+    const evictBase = _activeEntries.filter(
+      (e) => !e.present && !e.muted && !_dueAdvanceNameSet.has(e.name),
+    );
+    const tier1 = evictBase
+      .filter((e) => e.stage === 1 && e.known && !e.rel.contracted && Math.abs(e.rel.affection) < _cfg.evictProtectAffection)
+      .sort((a, b) => (Math.abs(a.rel.affection) - Math.abs(b.rel.affection))
+        || ((a.elapsed ?? Infinity) - (b.elapsed ?? Infinity))
+        || (a.rel.orderIdx - b.rel.orderIdx));
+    const tier2 = evictBase
+      .filter((e) => e.stage === 1 && !e.known && !e.rel.contracted && Math.abs(e.rel.affection) < _cfg.evictProtectAffection)
+      .sort((a, b) => (Math.abs(a.rel.affection) - Math.abs(b.rel.affection))
+        || ((a.elapsed ?? Infinity) - (b.elapsed ?? Infinity))
+        || (b.rel.orderIdx - a.rel.orderIdx));
+    const tier3 = evictBase
+      .filter((e) => e.stage >= 4 && !e.rel.contracted)
+      .sort((a, b) => (Math.abs(a.rel.affection) - Math.abs(b.rel.affection))
+        || ((b.elapsed ?? -1) - (a.elapsed ?? -1))
+        || (a.rel.orderIdx - b.rel.orderIdx));
+    const evictTarget = tier1[0] || tier2[0] || tier3[0] || null;
+    if (evictTarget) {
+      _retireList.push(evictTarget.rawKey);
+    }
+  }
+}
+
+// 5.8 战后喘息与在场挂念互斥（A4 + I-7）
+const _showPostCombatBreather = _postCombatSettleHit && _presentCount > 0;
+const _presentKnownList = _activeEntries.filter((e) => !e.retiring && !e.muted && e.present && e.known);
+const _showPresentGoalBeat = _showAmbientBeat
+  && !_revealList.length
+  && !_showPostCombatBreather
+  && (_beatSlot % _cfg.presentGoalBeatFactor === 0)
+  && _presentKnownList.length > 0;
+
+// 6. 双条目真 +0 Token 门控与按需瘦身开关
+const _needInitRoot = !_hasRoot;
+const _needInitActive = _hasRoot && !_hasActiveObj;
+const _hasGenOrAdvance = _newEnrollList.length > 0 || _dueAdvanceList.length > 0;
+const _hasOffstageWrite = _dueAdvanceList.length > 0 || _newEnrollList.some((c) => !c.present);
+const _hasPlotOutput = !_inCombat && _emitPlot && (_revealList.length > 0 || _showAmbientBeat || _showPostCombatBreather);
+const _hasUpdateOutput = !_inCombat && _emitUpdate && (
+  _newEnrollList.length > 0
+  || _dueAdvanceList.length > 0
+  || _presentSyncList.length > 0
+  || _conditionalRevealList.length > 0
+  || _retireList.length > 0
+);
+_%>
+```
 
 ---
 
-### 3.2 `[v0.2.0 候选（需轻量化适配）]`
+### 2.4 `worldbook/30-tpl-plot.ejs`（完整最终模板）
 
-| 编号 | 借鉴项 | 对方源码出处 | 移植到《群像助手》的极简思路 | 潜在 Token / 体验副作用 |
-| :--- | :--- | :--- | :--- | :--- |
-| **B1** | **Swipe 稳定确定性权重暗骰（打破离场平庸顺风）** | `src/livingWorld.js`: `rollArcOutcomeTone`、`OUTCOME_WEIGHTS_BY_FRICTION`、`src/text.js`: `fastHash` | 在 `20-state-gate.js` 引入 8 行 `fastHash`，当离场角色进入阶段 `3/4` 推进时，按 `(name\|goal\|lastDay)` 确定性抽取结果基调（温和默认档偏顺利/小有波折/意外转向，极低概率暂遇受挫，绝不发刀），写入 `40-tpl-update.ejs` 该行作为单次抽象走向提示；未来对接 4 维开关的“离场演进烈度”。 | **0 Schema 新增**，每到期节点约 **+10~15 Token**；需注意用抽象基调词防引导模型强行发刀。 |
-| **B2** | **三档重要度派生 + 按最久未更新轮换保活** | `src/livingWorld.js`: `resolveNpcTier`、`selectNpcsForUpdateTurn` | 结合 `stage0-spec.md 4.1` 的 `休眠印记`：从原卡 `命定契约/好感度/背景故事` 零字段派生核心/常驻/边缘三档，边缘不主动占离场 5 席；同档内优先按“退池/上次活跃最久”轮换而非纯靠 `orderIdx`。 | 需配合极简 `休眠印记` 字段；可彻底打破大存档头部角色霸屏与尾部永久冷宫。 |
-| **B3** | **远方传闻 / 来信的区域锚点与单轮唯一出口** | `src/livingWorld.js`: `selectAmbientProseHint`（Channel 4B/3）、`diffuseRumorsLocal` | 落地 `stage0-spec.md 4.1` 远方浮现时，只保留单轮至多 1 条、与重逢/在场挂念互斥、利用 `_normalizeMainLoc` 区域锚点筛选，并避让原卡已契约新闻栏，**不建 `rumors` 20 条数组或 `heardBy` 账本**。 | 需新增极简冷却键（如 `上次传闻日`）；控制在每 5+ 天至多 1 句，防刷屏剧透。 |
-| **B4** | **同日回合双轨推进时的“同场景局部动作”约束** | `src/livingWorld.js`: `planDirectorDirectives`（`timeGapMin < 30` 分支） | 落地 `stage0-spec.md 4.1`「天数 OR 回合数双轨」时，凡由回合数触发且 `elapsed === 0` 天，在 `40-tpl-update.ejs` 注明仅推进当前场景/同日局部进展，严禁跨城跨日瞬移。 | 约 **+15 Token**（仅同日回合触发轮）；有效防止同日百轮场景下的时空错乱。 |
-| **B5** | **v1.0 硬核主权期的点名防滑跪锁 + 极简小圈子关系表** | `src/livingWorld.js`: `stanceLockLines`、`upsertNpcRelation`、`syncInitialRelationsFromCards` | 仅在 `v1.0` 启用显式分歧/小圈子时按需挂载：对存在未化解分歧的在场角色下发 1 行点名防滑跪锁（风平浪静 0 Token）；关系表精简至 6~10 对日常非暧昧标签（同僚/师徒/街坊/搭档/旧怨）。 | 若过早引入易诱导戏精化，严格留待 v0 真机跑稳后按 `stage0-spec.md 4.2` 评估启用。 |
+- **锚点**：L2~L4 新增 `_showPostCombatBreather` 与 `_showAmbientBeat` 的 `if / else if` 互斥分支；其余行保持不变。
+- **完整最终文案**（已过 `check-repo.mjs` 全部违禁词与零具象举例校验）：
+
+```ejs
+<%_ if (_hasPlotOutput) { _%><群像动态>
+<%_ if (_showPostCombatBreather) { _%>
+  战后余波: 刚经历一场交锋，在场角色可按各自人设自然照应伤势、点评方才的配合或流露劫后余韵，保持温和克制与日常衔接感；若当前仍未脱险、再起交锋或剧情已跨时切场则跳过不提。
+<%_ } else if (_showAmbientBeat) { _%>
+  群像基调: 在场角色各自过着自己的日子，有手头挂念的事务与日常往来；整体保持温和生活感，合拍时自然邀约，不合拍时按人设平淡婉拒或各忙各的，绝不刻意挑刺制造矛盾。<% if (_presentCount >= 2) { %>同场多名角色时，允许她们彼此自然搭话照应，避免围绕 <user> 逐个排队表态。<% } %>仅当角色围绕自身目标发起具体行动时，启用领队式交互：由她直接定下方案与分工，靠具体分工与行动支点留出 <user> 的参与或异议空间，不退回请示跟班，不替 <user> 演完，也不刻意用生硬反问收尾。NPC 彼此间仅发展友情、同僚或街坊等日常往来，不向其他 NPC 或路人发展暧昧或恋爱关系。
+<%_ } _%>
+<%_ if (_revealList.length) { _%>
+  重逢自然展露（以果代因：以下后台近况仅作幕后动因，台前折射为角色的注意力偏置、手头事务或顺口话头，绝不照念状态原文报幕；若当前处于战斗、危机或无暇闲聊则跳过不提，留待后续回合）:
+<%_ _revealList.forEach((c) => { _%>
+    - <%- c.name %>（目标：<%- c.goal %>）：<%- c.status %>
+<%_ }); _%>
+<%_ } _%>
+<%_ if (_showPresentGoalBeat) {
+  const _hasStalePresent = _presentKnownList.some((c) => c.stalePresent);
+_%>
+  在场角色手头挂念（顺势呼应即可；无硬性时效或可顺路兼顾者只顺嘴带过或顺路推进，勿强求约定或暂离；仅路线、时效确与 <user> 动向硬冲突时，同轮至多 1 人按亲疏、独立度与阶段缓急温和协商，勿争执排队，已约暂缓者于眼下该事务收尾前勿重复催促<% if (_hasStalePresent) { %>，但该事务已了或已搁置多日且当下无紧要事务时可温和重提或改期放下、勿无限挂起<% } %>：亲近非急者先配合并约好事毕续办；两难者先同行本段再暂离独办；仅非深绑定极独立、或达关键节点确属急事且非危急时，方事先告别并约定另行会合；择暂离或事前告别须写出实际离开当前场景的去向，已于前文离场独办者勿再凭空出声）:
+<%_ const _stageLabels = { 1: '起念筹备', 2: '着手推进', 3: '关键节点', 4: '待收尾' }; _%>
+<%_ _presentKnownList.forEach((c) => { _%>
+    - <%- c.name %>（<%- _stageLabels[c.stage] || ('阶段' + c.stage) %><% if (c.stalePresent) { %>｜已搁置<%- c.elapsed %>天<% } %>｜目标：<%- c.goal %>）：<%- c.status %>
+<%_ }); _%>
+<%_ } _%>
+</群像动态><%_ } _%>
+```
 
 ---
 
-### 3.3 `[远期参考（方案 B · 后台异步独立小模型再议）]`
+### 2.5 `worldbook/40-tpl-update.ejs`（精确 3 处微调）
 
-| 编号 | 借鉴项 | 对方源码出处 | 对方案 B 的参考价值 | 潜在副作用 / 前提 |
-| :--- | :--- | :--- | :--- | :--- |
-| **C1** | **主更新 vs 幕后群像引擎分权防双写** | `src/engine.js:willAutoArbiter`、`src/livingWorld.js:shouldAutoRunBackstageArbiter`、`runBackstageArbiter` | 方案 B 引入异步小模型跑离场群像时，触发轮让主链路完全跳过离场只管在场，后台模型吃 **0 主角正文 + 离场精简卡 + 单向知情切片** 实现物理防全知，推完重置停滞/更新计数。 | 需配套前端插件与副 API，仅属于远期方案 B。 |
-| **C2** | **代码级写前拦截（立场迟滞锁 / 字段防清空护栏）** | `src/engine.js:mergeUpdateResponse`（`stanceSoftenStreak`、`clearSentinelRe`） | 若未来方案 B 由前端 JS 接管写库，可在合并层做确定性数值/阶梯迟滞校验，彻底根治大模型一轮秒洗白或误覆写。 | 依赖前端写库控制权，纯 EJS 世界书阶段不可行。 |
-| **C3** | **楼层 + Swipe + 哈希幂等门控与滚动快照** | `src/engine.js:runUpdateTurn`（`lastProcessedFloor/Swipe/Hash`）、`src/storage.js:saveFloorSnapshot` | 防止酒馆切预设、刷正则或切后台重绘触发重复副 API 扣费，并保证异步任务不阻塞输入键、切局安全丢弃结果。 | 仅在使用独立扩展存储与异步请求时需要。 |
+- **锚点 1（L19，A6 防泛化通则）**：
+  ```ejs
+  - 每次推进按子路径更新 `现状`、`阶段`、`地点`、`目标`（仅限离场沿原同一事务脉络深化时）与 `上次推进日`（填 `<%- _currentDay || '当前世界日期' %>`），覆写原值而不追加长篇历史；保留原目标与现状中已确立的具体物事与对象名，勿泛化为笼统代称；禁止原地复读日常动作或仅写纯心情变化。
+  ```
+- **锚点 2（L34，A6 停滞尾注）**：
+  ```ejs
+    * <%- c.name %>（<%- c.type %>｜当前地点：<%- c.loc %>｜阶段 <%- c.stage %> → <%- c.nextStage %>｜原目标：<%- c.goal %>｜原现状：<%- c.status %>｜已过 <%- c.elapsed %> 天<% if (c.sameLocPeers && c.sameLocPeers.length) { %>｜同地活跃：<%- c.sameLocPeers.join('、') %><% } %><% if (c.stalled) { %>｜上轮偏停滞，本轮务必落子产出具体行动结果<% } %>）
+  ```
+- **锚点 3（L52，I-6 满池腾位说明）**：
+  ```ejs
+  - 弧光结案退池（已完成展露、超期归档、角色已移除、清理脏键或满池腾位，本轮移除以释放名额<% if (_cooldownAddList.length) { %>并写入退池冷却，请完整输出下方全部 Patch<% } %>）：
+  ```
+- **红线自检**：3 处新增文案均不含 `东门 / 进面粉 / 失火 / 封城 / 公开暴动 / 喝茶`，不含“观望 / 暂缓”，零具象举例、零具象禁词表，100% 通过 `check-repo.mjs` 与 Test 6 / Test 18 / Test 24 正则断言。
 
 ---
 
-### 3.4 `[明确舍弃（路线冲突或违背项目红线）]`
+### 2.6 `README.md`（I-1 + Commit 2 版本同步）
 
-| 编号 | 舍弃项 | 对方源码出处 | 明确舍弃原因 |
+- **锚点**：`### 2. 必看设置提醒`（L39~L42）下补充 1 条主模型能力门槛说明：
+  ```markdown
+  - **主模型能力建议**：本扩展依赖主模型直接执行较深路径的中文 JSON Patch（`/事件/群像助手/活跃/...`），建议使用指令遵循能力较强的主流模型；弱模型上可能出现变量漏写或路径偏差，并非世界书未生效。
+  ```
+- Commit 2 切版时同步将 `README.md` 中的 `v0.1.0-test.3` 替换为 `v0.1.0-test.4`，并按新单测总数更新目录结构注释。
+
+---
+
+## 3. 单测迁移清单与新增压测草案（`tests/worldbook.test.mjs`）
+
+### 3.1 既有 27 项单测精确迁移清单
+
+| 用例编号 | 锚点行号 | 受影响原因 | 精确改法 |
 | :--- | :--- | :--- | :--- |
-| **D1** | **世界命运钟 & 幕后自动判死/防诈尸** | `src/clocks.js` 全文件 | 违背“温和生活感、禁无故发刀/永久退场”默认定位；与原卡 `/事件` 及《任务助手》严重重叠；私自判死原卡 `/关系列表` 角色越权风险极高。 |
-| **D2** | **高亲密思念寻人 / 夜访修罗场 / Boss 警戒派兵引擎** | `src/livingWorld.js`: `formatHighBondOffstageHints`、`selectBestEncounterCandidate`（3.5~3.7） | 属于强脚本驱动的“围着 `<user>` 转强偶遇/强修罗场”机制，与《群像助手》去中心化、温和自然、主权极硬的设计哲学背道而驰。 |
-| **D3** | **19 字段重卡片 + 60 条 `ledger.knows` + 自由正文自动建档** | `src/constants.js`、`src/storage.js`、`src/engine.js` | 在主模型单次 `<UpdateVariable>` 模式下必然引发 Token 膨胀与 Patch 漏写；且我们严格只读原卡 `/关系列表`，绝不自建 NPC 或回写 `/关系列表`。 |
-| **D4** | **剥离 `<div>`/`<table>` 正则 & 模板内具象举例/禁词表** | `src/text.js:extractNarrativeForPresence`、`src/engine.js:COMPACT_SYSTEM_PROMPT` / `FULL_SYSTEM_PROMPT` | 剥离 `<div>`/`<table>` 会误杀美化预设正文；具象举例与禁词表直接违反 `AGENTS.md` 与 `tools/check-repo.mjs` 模板铁律。 |
+| **Test 9** | L516 | `未超期完结` 为 `类型: '流动'` 非契约、`上次推进日: '5月-20日'`，距 `6月-01日` 恰好 **12 天**；I-2 将流动非契约归档宽限拆分为 `10` 天后，12 天会变为已超期退池。 | 将 L516 的 `上次推进日` 改为 `'复兴纪元488年-5月-25日'`（间隔 7 天 `< 10`），维持“流动未超期不退池”原意。 |
+| **Test 20** | L1247 | `新镇民` 仅设 `好感度: 5` 且在已有冷却（非冷启动）与无交互记录下测试全队喘息期满轮换入池；I-6 收紧在场过客门去掉 `affection >= 5` 直通票（改为 `>= 20` 或满 4 桶交互）。 | 将 L1247 的 `新镇民` `好感度` 从 `5` 改为 `20`（保持其余断言与用例意图完全不变）。 |
+| **其余 25 项** | 全文 | 逐条核对完毕（含 `recentMentionWindow: 12 -> 16`、A3 地名、A4 重逢互斥、A5 简称、A6 文案、I-7 战后余波与 Test 19 `modAfterSettle`）。 | **无需改动**。 |
+
+### 3.2 新增专项回归与 I-5 核心压测草案（建议编号 Test 28 ~ Test 32）
+
+#### Commit 1 新增：Test 28（A1~A5 + I-7 专项回归）
+
+```js
+test('28. A1~A5 清洗提纯地名互斥泛称 + I-7 战后喘息互斥与思考块边界', () => {
+  // 1) A1：预填孤立闭合 </think>、扩展 CoT（<cot>/<思考>）、双层嵌套 <details>、<status> 与代码块全剥离；<div> 正文保留；短文本(<20字)不误裁
+  const a1Stat = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '风车镇' },
+    关系列表: {
+      高好感干扰: { 在场: false, 好感度: 85 },
+      正文熟人: { 在场: false, 好感度: 30, 背景故事: '面包师' },
+    },
+    事件: {},
+  };
+  const a1Chat = [
+    { is_system: false, is_user: false, mes: '开场白' },
+    { is_system: false, is_user: true, mes: '去街上看看。' },
+    {
+      is_system: false,
+      is_user: false,
+      mes: '预填思考提到高好感干扰</think><cot>高好感干扰</cot><思考>高好感干扰</思考><details>外层<details>高好感干扰</details>残余高好感干扰</details><status>高好感干扰</status>```\n高好感干扰\n```<div>清晨广场上只有正文熟人在摆摊卖热乎乎的面包，香气飘满整条街道。</div>',
+    },
+    { is_system: false, is_user: true, mes: '买两个面包。' },
+  ];
+  const a1Res = renderBoth({ statData: a1Stat, chat: a1Chat });
+  assert.match(a1Res.update, /\* 正文熟人（/);
+  assert.doesNotMatch(a1Res.update, /\* 高好感干扰（/);
+
+  // 2) A2：人设去外貌提纯——前段纯外貌描写被压低，后段性格/目标句被保序保留
+  const a2Stat = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '王都' },
+    关系列表: {
+      铁匠姑娘: {
+        在场: false,
+        命定契约: false,
+        好感度: 35,
+        背景故事: '她身高一米七，留着金色长发，瞳色如琥珀，身穿白色长裙，肌肤白皙。性格倔强重义气，立志重振家族铁匠铺。擅长锻造轻甲，厌恶欺诈商人。',
+      },
+    },
+    事件: {},
+  };
+  const a2Res = renderBoth({ statData: a2Stat, nonSysCount: 4 });
+  assert.match(a2Res.update, /性格倔强重义气/);
+  assert.doesNotMatch(a2Res.update, /身高一米七/);
+
+  // 3) A3：无主地名（房间/街道）不误判同地；方位后缀（门口/大厅）正确归一
+  const a3Stat = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '王都' },
+    关系列表: {
+      房客甲: { 在场: false, 好感度: 40 },
+      房客乙: { 在场: false, 好感度: 40 },
+      酒馆甲: { 在场: false, 好感度: 40 },
+      酒馆乙: { 在场: false, 好感度: 40 },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          房客甲: { 类型: '流动', 地点: '房间', 阶段: 1, 目标: '写信', 现状: '研墨', 上次推进日: '复兴纪元488年-4月-17日', 已获知: true },
+          房客乙: { 类型: '定居', 地点: '房间', 阶段: 1, 目标: '缝衣', 现状: '穿针', 上次推进日: '复兴纪元488年-4月-19日', 已获知: true },
+          酒馆甲: { 类型: '流动', 地点: '北境·橡木酒馆门口', 阶段: 1, 目标: '等人', 现状: '张望', 上次推进日: '复兴纪元488年-4月-17日', 已获知: true },
+          酒馆乙: { 类型: '定居', 地点: '北境·橡木酒馆大厅', 阶段: 1, 目标: '盘账', 现状: '核对', 上次推进日: '复兴纪元488年-4月-19日', 已获知: true },
+        },
+      },
+    },
+  };
+  const a3Res = renderBoth({ statData: a3Stat, nonSysCount: 4 });
+  assert.doesNotMatch(a3Res.update, /房客甲（[^）]*同地活跃/);
+  assert.match(a3Res.update, /\* 酒馆甲（[^）]*｜同地活跃：酒馆乙（盘账））/);
+
+  // 4) A4：第 1 轮同时存在重逢展露与在场已获知挂念时，挂念让路不堆叠
+  const a4Stat = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '风车镇' },
+    关系列表: {
+      重逢甲: { 在场: true, 好感度: 60 },
+      随行乙: { 在场: true, 好感度: 60 },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          重逢甲: { 类型: '流动', 地点: '风车镇', 阶段: 2, 目标: '寻旧友', 现状: '已打听到线索', 上次推进日: '复兴纪元488年-4月-18日', 已获知: false },
+          随行乙: { 类型: '流动', 地点: '风车镇', 阶段: 1, 目标: '买琴弦', 现状: '惦记乐器铺', 上次推进日: '复兴纪元488年-4月-20日', 已获知: true },
+        },
+      },
+    },
+  };
+  const a4Res = renderBoth({ statData: a4Stat, nonSysCount: 2 }); // turnIndex=1 节拍轮
+  assert.match(a4Res.plot, /重逢自然展露/);
+  assert.doesNotMatch(a4Res.plot, /在场角色手头挂念/);
+
+  // 5) A5：泛称/头衔前缀（酒馆·老板 / Sir·Gawain）不因简称误唤醒，全名仍正常唤醒
+  const a5Stat = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '风车镇' },
+    关系列表: {
+      '酒馆·老板': { 在场: true, 好感度: 40 },
+      'Sir·Gawain': { 在场: true, 好感度: 40 },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          '酒馆·老板': { 类型: '定居', 地点: '风车镇', 阶段: 1, 目标: '酿新酒', 现状: '备麦芽', 上次推进日: '复兴纪元488年-4月-20日', 已获知: true },
+          'Sir·Gawain': { 类型: '流动', 地点: '风车镇', 阶段: 1, 目标: '修铠甲', 现状: '找铁匠', 上次推进日: '复兴纪元488年-4月-20日', 已获知: true },
+        },
+      },
+    },
+  };
+  assert.equal(renderBoth({ statData: a5Stat, nonSysCount: 4, lastUserMes: '我们去酒馆吧，Sir 您先请。' }).update, '');
+  assert.match(renderBoth({ statData: a5Stat, nonSysCount: 4, lastUserMes: '请问 Sir·Gawain 在吗？' }).update, /\* Sir·Gawain（/);
+
+  // 6) I-7：脱战首轮（非节拍轮）触发战后余波；节拍轮与群像基调互斥并压制在场挂念；<details> 包裹结算仍命中；思考块含 {行动顺序}/{战斗结算} 不误锁也不误触
+  const i7Stat = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '林间营地' },
+    关系列表: { 随行乙: { 在场: true, 好感度: 60 } },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          随行乙: { 类型: '流动', 地点: '林间营地', 阶段: 1, 目标: '修弓弦', 现状: '找松脂', 上次推进日: '复兴纪元488年-4月-20日', 已获知: true },
+        },
+      },
+    },
+  };
+  // 非节拍轮（turnIndex=2）+ <details> 包裹 {战斗结算} -> 精准亮起战后余波
+  const postCombatOffBeat = renderBoth({
+    statData: i7Stat,
+    chat: [
+      { is_system: false, is_user: false, mes: '开场白' },
+      { is_system: false, is_user: true, mes: '迎敌！' },
+      { is_system: false, is_user: false, mes: '<think>回顾{行动顺序}</think><details><summary>战报</summary>{战斗结算}</details>魔物倒地。' },
+      { is_system: false, is_user: true, mes: '呼，总算结束了。' },
+    ],
+  });
+  assert.match(postCombatOffBeat.plot, /战后余波:/);
+  assert.doesNotMatch(postCombatOffBeat.plot, /群像基调:/);
+  assert.doesNotMatch(postCombatOffBeat.plot, /在场角色手头挂念/);
+
+  // 节拍轮（turnIndex=1）脱战首轮 -> 战后余波与群像基调互斥，压制在场挂念
+  const postCombatOnBeat = renderBoth({
+    statData: i7Stat,
+    chat: [
+      { is_system: false, is_user: false, mes: '{战斗结算}\n战斗结束。' },
+      { is_system: false, is_user: true, mes: '大家没事吧？' },
+    ],
+  });
+  assert.match(postCombatOnBeat.plot, /战后余波:/);
+  assert.doesNotMatch(postCombatOnBeat.plot, /群像基调:/);
+  assert.doesNotMatch(postCombatOnBeat.plot, /在场角色手头挂念/);
+
+  // 思考块内提及 {战斗结算} 不误触战后余波，思考块内提及 {行动顺序} 不误锁 _inCombat
+  const cotFakeSettle = renderBoth({
+    statData: i7Stat,
+    chat: [
+      { is_system: false, is_user: false, mes: '开场白' },
+      { is_system: false, is_user: true, mes: '进镇逛街。' },
+      { is_system: false, is_user: false, mes: '<thinking>上章出了{战斗结算}和{行动顺序}</thinking>午后阳光很好，街上人来人往。' },
+      { is_system: false, is_user: true, mes: '去买点水果。' },
+    ],
+  });
+  assert.equal(cotFakeSettle.plot, '');
+});
+```
+
+#### Commit 2 新增：Test 29 ~ Test 32（I-5 三组核心压测 + A6 回归）
+
+```js
+test('29. I-2 归档宽限分化与 40 天驻留占槽压测（流动非契约 10 天 / 定居与契约流动 21 天）', () => {
+  // 1) 精确边界：间隔 10 天时，流动非契约退池；流动契约与定居非契约均保留；间隔 21 天时全部退池
+  const baseStat = (day) => ({
+    世界: { 时间: day, 地点: '风车镇' },
+    关系列表: {
+      流动普通: { 在场: false, 命定契约: false, 好感度: 40 },
+      流动契约: { 在场: false, 命定契约: true, 好感度: 85 },
+      定居普通: { 在场: false, 命定契约: false, 好感度: 40 },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          流动普通: { 类型: '流动', 地点: '港城', 阶段: 4, 目标: 'G1', 现状: 'S1', 上次推进日: '复兴纪元488年-4月-1日', 已获知: false },
+          流动契约: { 类型: '流动', 地点: '王都', 阶段: 4, 目标: 'G2', 现状: 'S2', 上次推进日: '复兴纪元488年-4月-1日', 已获知: false },
+          定居普通: { 类型: '定居', 地点: '边城', 阶段: 4, 目标: 'G3', 现状: 'S3', 上次推进日: '复兴纪元488年-4月-1日', 已获知: false },
+        },
+      },
+    },
+  });
+  const day10 = renderBoth({ statData: baseStat('复兴纪元488年-4月-11日'), nonSysCount: 4 });
+  const p10 = extractJsonPatches(day10.update).filter((p) => p.op === 'remove').map((p) => p.path);
+  assert.ok(p10.includes('/事件/群像助手/活跃/流动普通'));
+  assert.ok(!p10.includes('/事件/群像助手/活跃/流动契约'));
+  assert.ok(!p10.includes('/事件/群像助手/活跃/定居普通'));
+
+  const day21 = renderBoth({ statData: baseStat('复兴纪元488年-4月-22日'), nonSysCount: 4 });
+  const p21 = extractJsonPatches(day21.update).filter((p) => p.op === 'remove').map((p) => p.path);
+  assert.ok(p21.includes('/事件/群像助手/活跃/流动契约'));
+  assert.ok(p21.includes('/事件/群像助手/活跃/定居普通'));
+
+  // 2) 40 天连续驻留模拟：5 席全为流动非契约，按真实模板输出模拟推进与退池，统计 4 阶未获知占槽率显著低于 21 天基线（< 0.65）
+  const active = {};
+  const rels = {};
+  for (let i = 1; i <= 8; i += 1) {
+    rels[`旅人${i}`] = { 在场: false, 命定契约: false, 好感度: 30 + i, 身份: '冒险者' };
+  }
+  let stage4Slots = 0;
+  let totalSlots = 0;
+  const cd = {};
+  for (let d = 1; d <= 40; d += 1) {
+    const dayStr = d <= 30 ? `复兴纪元488年-4月-${d}日` : `复兴纪元488年-5月-${d - 30}日`;
+    const sd = {
+      世界: { 时间: dayStr, 地点: '风车镇' },
+      关系列表: rels,
+      事件: { 群像助手: { 版本: 1, 活跃: active, 冷却: cd } },
+    };
+    const res = renderBoth({ statData: sd, nonSysCount: d * 4 });
+    const patches = extractJsonPatches(res.update);
+    for (const p of patches) {
+      if (p.op === 'remove' && p.path.startsWith('/事件/群像助手/活跃/')) {
+        delete active[p.path.slice('/事件/群像助手/活跃/'.length)];
+      } else if (p.op === 'remove' && p.path.startsWith('/事件/群像助手/冷却/')) {
+        delete cd[p.path.slice('/事件/群像助手/冷却/'.length)];
+      } else if ((p.op === 'insert' || p.op === 'replace') && p.path.startsWith('/事件/群像助手/冷却/')) {
+        cd[p.path.slice('/事件/群像助手/冷却/'.length)] = p.value;
+      } else if (p.op === 'insert' && p.path.startsWith('/事件/群像助手/活跃/')) {
+        const k = p.path.slice('/事件/群像助手/活跃/'.length);
+        active[k] = { ...p.value, 类型: '流动', 地点: '港城', 目标: '游历', 现状: '刚启程' };
+      }
+    }
+    for (const m of res.update.matchAll(/\* (旅人\d+)（流动｜[^）]*｜阶段 (\d) → (\d)/g)) {
+      const k = m[1];
+      if (active[k]) {
+        active[k].阶段 = Number(m[3]);
+        active[k].上次推进日 = dayStr;
+        active[k].已获知 = false;
+      }
+    }
+    const vals = Object.values(active);
+    totalSlots += vals.length;
+    stage4Slots += vals.filter((x) => x.阶段 >= 4 && !x.已获知).length;
+  }
+  assert.ok(totalSlots > 100);
+  assert.ok(stage4Slots / totalSlots < 0.65, `4阶占槽占比过高: ${(stage4Slots / totalSlots).toFixed(3)}`);
+});
+
+test('30. I-6 单日百轮压测：7 席软溢位防饿死 + 在场冷却 hardTurns 保底', () => {
+  // 1) 0 在场 + 6 离场（满 6 席）：新离场候选被死锁，但合格在场队友可借第 7 席软溢位入池
+  const sixAbsentStat = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '风车镇' },
+    关系列表: {
+      新在场队友: { 在场: true, 好感度: 30 },
+      新离场候选: { 在场: false, 好感度: 90, 命定契约: true },
+    },
+    事件: { 群像助手: { 版本: 1, 活跃: {} } },
+  };
+  for (let i = 1; i <= 6; i += 1) {
+    sixAbsentStat.关系列表[`离场${i}`] = { 在场: false, 好感度: 50 };
+    sixAbsentStat.事件.群像助手.活跃[`离场${i}`] = {
+      类型: '定居', 地点: `城${i}`, 阶段: 1, 目标: `G${i}`, 现状: `S${i}`, 上次推进日: '复兴纪元488年-4月-20日', 已获知: true,
+    };
+  }
+  const softRes = renderBoth({ statData: sixAbsentStat, nonSysCount: 4 });
+  assert.match(softRes.update, /\* 新在场队友（/);
+  assert.doesNotMatch(softRes.update, /\* 新离场候选（/);
+
+  // 去掉在场候选后，6 离场时离场侧死守 maxActive=6 不多招
+  const noPresentSix = structuredClone(sixAbsentStat);
+  delete noPresentSix.关系列表.新在场队友;
+  assert.equal(renderBoth({ statData: noPresentSix, nonSysCount: 4 }).update, '');
+
+  // 2) 单日百轮（daysElapsed=0）：全队喘息在 23 轮仍拦、满 24 轮（presentTeamGapHardTurns）强制解锁；个人冷却在 53 轮仍拦、满 54 轮（presentCooldownHardTurns）强制解锁
+  const sameDayCdStat = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '风车镇' },
+    关系列表: {
+      刚退池队友: { 在场: true, 命定契约: true, 好感度: 80 },
+      替补队友: { 在场: true, 好感度: 30 },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        冷却: { 刚退池队友: { 日: '复兴纪元488年-4月-20日', 轮: 10 } },
+      },
+    },
+  };
+  // turnIndex = 33 -> turnsElapsed = 23 < 24 -> 全队喘息拦截
+  assert.equal(renderBoth({ statData: sameDayCdStat, nonSysCount: 66 }).update, '');
+  // turnIndex = 34 -> turnsElapsed = 24 >= 24 -> 全队喘息解锁，替补队友入池（刚退池队友仍在个人冷却）
+  const gapUnlocked = renderBoth({ statData: sameDayCdStat, nonSysCount: 68 });
+  assert.match(gapUnlocked.update, /\* 替补队友（/);
+  assert.doesNotMatch(gapUnlocked.update, /\* 刚退池队友（/);
+
+  // 仅剩刚退池队友：turnIndex = 63 (53轮 < 54) 仍拦；turnIndex = 64 (54轮 >= 54) 解锁并清理冷却
+  const soloCdStat = structuredClone(sameDayCdStat);
+  delete soloCdStat.关系列表.替补队友;
+  assert.equal(renderBoth({ statData: soloCdStat, nonSysCount: 126 }).update, '');
+  const selfUnlocked = renderBoth({ statData: soloCdStat, nonSysCount: 128 });
+  assert.match(selfUnlocked.update, /\* 刚退池队友（/);
+  assert.ok(extractJsonPatches(selfUnlocked.update).some((p) => p.op === 'remove' && p.path === '/事件/群像助手/冷却/刚退池队友'));
+});
+
+test('31. I-6 高频换队两层闭环（4 桶西幻短名破门 + 满 7 席三级精准无痛腾挪）+ 负好感护栏与烈度保护', () => {
+  // 1) 第一层源头减噪：非冷启动下，有背景但低好感(5)且仅聊 2 轮的面试过客被拦截；西幻 2 字简称低好感队友聊满 4 桶（含 AI 简称）成功破门
+  const interviewStat = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '风车镇' },
+    关系列表: {
+      '面试过客': { 在场: true, 好感度: 5, 背景故事: '外地佣兵' },
+      '艾拉·维斯特': { 在场: true, 好感度: 5 },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          已占离场: { 类型: '定居', 地点: '港城', 阶段: 1, 目标: 'G', 现状: 'S', 上次推进日: '复兴纪元488年-4月-20日', 已获知: true },
+        },
+      },
+    },
+  };
+  const chat3Turns = [
+    { is_system: false, is_user: false, mes: '开场白' },
+    { is_system: false, is_user: true, mes: '和面试过客聊了两句。' },
+    { is_system: false, is_user: false, mes: '艾拉点头致意。' },
+    { is_system: false, is_user: true, mes: '继续往前走。' },
+    { is_system: false, is_user: false, mes: '艾拉跟在身旁，面试过客转身离开。' },
+    { is_system: false, is_user: true, mes: '到旅店了。' },
+    { is_system: false, is_user: false, mes: '艾拉帮忙拿行李。' }, // 3 桶：U1+AI1, U2+AI2, U3+AI3 -> 仍 < 4
+    { is_system: false, is_user: true, mes: '休息一下。' },
+  ];
+  assert.equal(renderBoth({ statData: interviewStat, chat: chat3Turns }).update, '');
+  const chat4Turns = [
+    ...chat3Turns,
+    { is_system: false, is_user: false, mes: '艾拉泡了热茶。' },
+    { is_system: false, is_user: true, mes: '谢谢艾拉。' }, // 第 4 桶命中！
+  ];
+  assert.match(renderBoth({ statData: interviewStat, chat: chat4Turns }).update, /\* 艾拉·维斯特（/);
+
+  // 2) 第二层满 7 席三级腾挪（仅 remove、绝不写冷却）：
+  // 7 名离场含：一顺位(1阶已获知低烈度)、二顺位(1阶未获知低烈度)、三顺位(4阶非契约)、高烈度翻脸前队友(-50, 1阶受保护)、契约4阶(受保护)、2阶弧光(受保护)
+  const makeFull7 = (activeOverride) => ({
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '风车镇' },
+    关系列表: {
+      留队新人: { 在场: true, 好感度: 25 },
+      一顺位甲: { 在场: false, 好感度: 10 },
+      二顺位乙: { 在场: false, 好感度: 15 },
+      三顺位丙: { 在场: false, 好感度: 30 },
+      翻脸宿敌: { 在场: false, 好感度: -50 },
+      契约老友: { 在场: false, 命定契约: true, 好感度: 90 },
+      中段弧光1: { 在场: false, 好感度: 35 },
+      中段弧光2: { 在场: false, 好感度: 35 },
+      中段弧光3: { 在场: false, 好感度: 35 },
+    },
+    事件: { 群像助手: { 版本: 1, 活跃: activeOverride } },
+  });
+  const baseRec = (stage, known) => ({
+    类型: '定居', 地点: '港城', 阶段: stage, 目标: 'G', 现状: 'S', 上次推进日: '复兴纪元488年-4月-20日', 已获知: known,
+  });
+
+  // 命中一顺位甲，绝不写入冷却，且提示含“满池腾位”
+  const t1Res = renderBoth({
+    statData: makeFull7({
+      一顺位甲: baseRec(1, true),
+      二顺位乙: baseRec(1, false),
+      三顺位丙: baseRec(4, false),
+      翻脸宿敌: baseRec(1, true),
+      契约老友: baseRec(4, false),
+      中段弧光1: baseRec(2, true),
+      中段弧光2: baseRec(3, false),
+    }),
+    nonSysCount: 4,
+  });
+  assert.match(t1Res.update, /满池腾位/);
+  assert.doesNotMatch(t1Res.update, /写入退池冷却/);
+  assert.deepEqual(extractJsonPatches(t1Res.update), [{ op: 'remove', path: '/事件/群像助手/活跃/一顺位甲' }]);
+
+  // 无一顺位 -> 命中二顺位乙
+  const t2Res = renderBoth({
+    statData: makeFull7({
+      二顺位乙: baseRec(1, false),
+      三顺位丙: baseRec(4, false),
+      翻脸宿敌: baseRec(1, true),
+      契约老友: baseRec(4, false),
+      中段弧光1: baseRec(2, true),
+      中段弧光2: baseRec(3, false),
+      中段弧光3: baseRec(2, false),
+    }),
+    nonSysCount: 4,
+  });
+  assert.deepEqual(extractJsonPatches(t2Res.update), [{ op: 'remove', path: '/事件/群像助手/活跃/二顺位乙' }]);
+
+  // 无一/二顺位 -> 命中三顺位丙（跳过 -50 翻脸宿敌与契约老友）
+  const t3Res = renderBoth({
+    statData: makeFull7({
+      三顺位丙: baseRec(4, false),
+      翻脸宿敌: baseRec(1, true),
+      契约老友: baseRec(4, false),
+      中段弧光1: baseRec(2, true),
+      中段弧光2: baseRec(3, false),
+      中段弧光3: baseRec(2, false),
+      一顺位甲: baseRec(2, true),
+    }),
+    nonSysCount: 4,
+  });
+  assert.deepEqual(extractJsonPatches(t3Res.update), [{ op: 'remove', path: '/事件/群像助手/活跃/三顺位丙' }]);
+
+  // 全为核心/中段/高烈度 -> 不强杀，保持 +0 Token
+  const noKillRes = renderBoth({
+    statData: makeFull7({
+      翻脸宿敌: baseRec(1, true),
+      契约老友: baseRec(4, false),
+      中段弧光1: baseRec(2, true),
+      中段弧光2: baseRec(3, false),
+      中段弧光3: baseRec(2, false),
+      一顺位甲: baseRec(2, true),
+      二顺位乙: baseRec(3, true),
+    }),
+    nonSysCount: 4,
+  });
+  assert.equal(noKillRes.update, '');
+
+  // 3) 负好感护栏（-50 杂兵拦截，-10 冷淡熟人放行）+ 在池翻脸前队友(-50)重逢排位高于普通熟人(30)且不占 absentFreshReserve
+  const negGuardStat = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '风车镇' },
+    关系列表: {
+      强敌杂兵: { 在场: false, 好感度: -50, 背景故事: '曾交手过的强盗头目' },
+      冷淡熟人: { 在场: false, 好感度: -10, 背景故事: '毒舌药师' },
+    },
+    事件: {},
+  };
+  const negRes = renderBoth({ statData: negGuardStat, nonSysCount: 4 });
+  assert.match(negRes.update, /\* 冷淡熟人（/);
+  assert.doesNotMatch(negRes.update, /\* 强敌杂兵（/);
+
+  const revealAbsStat = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '风车镇' },
+    关系列表: {
+      翻脸前队友: { 在场: true, 好感度: -50 },
+      普通熟人A: { 在场: true, 好感度: 40 },
+      普通熟人B: { 在场: true, 好感度: 30 },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          翻脸前队友: { 类型: '流动', 地点: '风车镇', 阶段: 2, 目标: 'G0', 现状: 'S0', 上次推进日: '复兴纪元488年-4月-19日', 已获知: false },
+          普通熟人A: { 类型: '流动', 地点: '风车镇', 阶段: 2, 目标: 'G1', 现状: 'S1', 上次推进日: '复兴纪元488年-4月-19日', 已获知: false },
+          普通熟人B: { 类型: '流动', 地点: '风车镇', 阶段: 2, 目标: 'G2', 现状: 'S2', 上次推进日: '复兴纪元488年-4月-19日', 已获知: false },
+        },
+      },
+    },
+  };
+  const revealAbsRes = renderBoth({ statData: revealAbsStat, nonSysCount: 4 });
+  assert.match(revealAbsRes.plot, /翻脸前队友/);
+  assert.match(revealAbsRes.plot, /普通熟人A/);
+  assert.doesNotMatch(revealAbsRes.plot, /普通熟人B/);
+});
+
+test('32. A6 离场推进静态观望停滞标记与具体物事防泛化原则', () => {
+  const stallStat = {
+    世界: { 时间: '复兴纪元488年-4月-20日', 地点: '王都' },
+    关系列表: {
+      停滞角色: { 在场: false, 好感度: 40 },
+      实干角色: { 在场: false, 好感度: 40 },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          停滞角色: { 类型: '流动', 地点: '港城', 阶段: 1, 目标: '找回怀表', 现状: '仍在街头观望等待时机', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true },
+          实干角色: { 类型: '流动', 地点: '边城', 阶段: 1, 目标: '修马车', 现状: '已购齐橡木车轮准备安装', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true },
+        },
+      },
+    },
+  };
+  const res = renderBoth({ statData: stallStat, nonSysCount: 4 });
+  assert.match(res.update, /保留原目标与现状中已确立的具体物事与对象名，勿泛化为笼统代称/);
+  assert.match(res.update, /\* 停滞角色（[^）]*｜上轮偏停滞，本轮务必落子产出具体行动结果）/);
+  assert.doesNotMatch(res.update, /\* 实干角色（[^）]*上轮偏停滞/);
+  assert.doesNotMatch(res.update, /观望|暂缓/);
+});
+```
 
 ---
 
-## 4. 读取边界、原创礼仪提醒与待 lili 拍板事项
+## 4. 残余边界风险与待本地端验证点
 
-### 4.1 外部仓库实际读取范围清单（100% 如实标注）
-
-| 文件路径（`F:\开发存档\杂物堆\st-npc-life\`） | 体积 | 读取状态 | 说明 |
-| :--- | :--- | :--- | :--- |
-| `README.md` | 34 KB | **已全量精读** | 完整核对 v4.0~v4.5.1 演进脉络与设计意图 |
-| `src/engine.js` | 86 KB | **已全量精读** | 完整核对提示词、主更新循环、`willAutoArbiter` 分权、立场迟滞锁、幂等门控 |
-| `src/livingWorld.js` | 191 KB | **已全量精读** | 完整核对 3 槽聚光灯、三档重要度、暗骰、防空转、单向交集、传闻、关系网、幕后群像引擎与偶遇系统 |
-| `src/text.js` | 28 KB | **已全量精读** | 完整核对 CoT 清洗、人设提纯、地名归一、时间差解析、bigram 相似度与哈希 |
-| `src/clocks.js` | 25 KB | **已全量精读** | 完整核对世界钟/单人危机钟、死亡归档与防诈尸指令 |
-| `src/worldbook.js` | 10 KB | **已全量精读** | 完整核对世界书相关性排序裁切与人设检索 |
-| `src/storage.js` | 31 KB | **已全量精读** | 完整核对数据结构规范化与 10 楼层快照回滚 |
-| `src/constants.js` | 9 KB | **已全量精读** | 完整核对所有配置默认值、状态 Schema 与 `GENERIC_TITLES` |
-| `src/api.js`、`src/host.js`、`src/ui.js`、`style.css`、`index.js`、`manifest.json` | 202 KB | **按交接单跳过** | 属独立前端 UI/宿主胶水与副 API HTTP 封装，与本轮评估无关；文中未对这些文件做任何猜测 |
-
-> **原创交流礼仪提醒**：在精读 `src/engine.js` 与 `src/livingWorld.js` 头部注释时，看到原作者木子（`muzi9277`）留有一段很可爱的留言——表示欢迎交流讨论，如果参考借鉴了设计记得和原作者打声招呼。提醒 lili：后续若拍板采纳其中部分机制思路（我们坚持只借鉴思路、全部按自身架构独立实现，绝不搬运任何源码），不妨找机会去 GitHub 或社区和木子打个招呼交流一下~
-
-### 4.2 待 lili 拍板的 3 个关键方向
-
-1. **决策一：是否先把 `3.1 [立即可抄]`（A1~A6）打包进下一版，还是先拿干净的 `v0.1.0-test.3` 跑完三段式真机验真？**
-   - **推荐选项**：建议**先拿当前 `v0.1.0-test.3` 跑完 SillyTavern 真机验真**，把实测反馈和这 6 项零 Schema 微优化（尤其是 **A1 预填 CoT 清洗、A2 人设去外貌提纯、A3 无主地名过滤、A4 重逢/在场挂念互斥**）合并到一轮 `v0.1.0-test.4`（或正式 `v0.1.0` 收口）一次性落地，避免在没做真机验真前反复导包；如果 lili 希望发测前就把这几个低风险小补丁先打上，A1~A5 纯 JS 改动几乎零副作用，也可直接合入。
-2. **决策二：`v0.2.0` 的首波核心增强，优先押注哪 2 项？**
-   - **推荐组合**：优先落地 **B1（确定性权重暗骰：解决离场 4 阶段千篇一律顺风平推）+ B2（三档重要度派生 & 休眠印记轮换保活：解决大存档轮换公平性）**；随后再视真机反馈决定是否叠加 **B3（远方传闻/来信）** 与 **B4（天数/回合双轨）**。
-3. **决策三：是否正式确立“永不引入被动强偶遇/修罗场引擎与后台自动判死命运钟”的长期边界？**
-   - 确认此边界后，未来 `v0.2.0~v1.0` 的全部增量设计都会牢牢锚定在《群像助手》“**日常温和、主权极硬、真去中心化、不越权改原卡生死**”的独特定位上，不与 `st-npc-life` 同质化，也不与《任务助手》打架。
+1. **Test 32 断言自检注意**：Test 32 中 `停滞角色` 的原现状文本自身带有 `观望` 二字，因此渲染后的 `res.update` 中 `* 停滞角色（...｜原现状：仍在街头观望等待时机｜...）` 会包含来自角色现状原文的 `观望`！本地端落盘 Test 32 时，最后一行应改为断言**协议规则段不含“允许观望/暂缓”**（或将停滞角色的测试现状写为 `'仍在街头按兵不动犹豫不决'`，同时覆盖 `_passiveStallRe` 并保持 `assert.doesNotMatch(res.update, /观望|暂缓/)` 100% 通过）。
+2. **`presentTeamGapHardTurns` / `presentCooldownHardTurns` 与“新对话回合号重置”边界**：当旧存档跨新对话使 `_turnIndex < cTurn` 时，`turnsElapsed` 为 `null`，此时 `turnsElapsed !== null && turnsElapsed >= hardTurns` 自动跳过，依然安全回落到 `daysElapsed >= reqDays` / `hardDays`，不会误解冻同日冷却；本地端跑完 Test 20 第 5 节即可复验。
+3. **满 7 席腾挪遇 `_dueAdvanceList` 并发边界**：当池内为 `0 在场 + 7 离场` 且本轮恰好有 2 名离场角色到期推进（`_dueAdvanceList.length === 2 === maxAdvancePerTurn`）时，腾挪会主动顺延至下轮，避免同轮同时输出 2 组推进 Patch + 1 条移除 Patch 导致重载；若仅有 1 名到期推进，则允许腾挪非该推进角色的其他离场角色（已用 `_dueAdvanceNameSet` 严格隔离）。
+4. **Commit 2 切版产物收口检查**：本地端执行 `npm run check` 时请确认三处版本号（`package.json`、`package-lock.json`、`worldbook/00-header.ejs`）全部为 `0.1.0-test.4` / `v0.1.0-test.4`，且根目录仅保留 `命定群像助手世界书v0.1.0-test.4.json`（旧 `v0.1.0-test.3.json` 已自动清理），全仓无 CRLF。

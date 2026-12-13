@@ -1,13 +1,14 @@
 <%_ {
 // 群像助手（Ensemble Assistant）双条目 EJS 世界书单源模板
 // 项目地址：https://github.com/yue-234/ensemble-assistant
-// @ea-version v0.1.0-test.3
+// @ea-version v0.1.0-test.4
 // @ea-role all
 const _eaRole = 'all';
 const _emitPlot = _eaRole !== 'update';
 const _emitUpdate = _eaRole !== 'plot';
 const _cfg = {
   maxActive: 6,
+  maxSoftActive: 7,
   maxPresentQuota: 1,
   maxPresentBorrowQuota: 1,
   maxAbsentQuota: 5,
@@ -16,21 +17,28 @@ const _cfg = {
   maxRevealPerTurn: 2,
   mobileCycleDays: 2,
   settledCycleDays: 7,
-  retireStaleDays: 21,
+  mobileRetireStaleDays: 10,
+  settledRetireStaleDays: 21,
   presentStaleDays: 7,
   retireCooldownDays: 5,
   retireCooldownTurns: 12,
   presentCooldownDays: 7,
   presentCooldownTurns: 20,
   presentCooldownHardDays: 14,
+  presentCooldownHardTurns: 54,
   presentTeamGapDays: 2,
   presentTeamGapTurns: 6,
   presentTeamGapHardDays: 5,
+  presentTeamGapHardTurns: 24,
   ambientBeatInterval: 3,
   presentGoalBeatFactor: 2,
-  recentMentionWindow: 12,
+  recentMentionWindow: 16,
+  presentPasserbyAffection: 20,
+  presentPasserbyTurns: 4,
+  absentMinAffection: -15,
   absentFreshReserve: 2,
   freshMaxAffection: 50,
+  evictProtectAffection: 40,
   sameLocMaxPeers: 2,
   bgClipLen: 60,
   likesClipLen: 30,

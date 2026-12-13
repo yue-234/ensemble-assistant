@@ -69,7 +69,10 @@ for (const [rawKey, rawRec] of Object.entries(_activeRaw)) {
   const known = !_isExplicitFalse(rawRec['已获知']);
   const elapsed = (_currentDay && lastDay) ? _diffDays(lastDay, _currentDay) : null;
 
-  const isRetireDue = !rel.muted && stage >= 4 && (known || (elapsed !== null && elapsed >= _cfg.retireStaleDays));
+  const retireStaleDays = (type === '流动' && !rel.contracted)
+    ? _cfg.mobileRetireStaleDays
+    : _cfg.settledRetireStaleDays;
+  const isRetireDue = !rel.muted && stage >= 4 && (known || (elapsed !== null && elapsed >= retireStaleDays));
   const stalePresent = !rel.muted && !isRetireDue && rel.present && known && stage < 4
     && elapsed !== null && elapsed >= _cfg.presentStaleDays;
   const entry = {
@@ -104,10 +107,11 @@ const _cooldownBlockedSet = new Set();
 const _cooldownCleanList = [];
 let _inPresentTeamGap = _cooldownAddList.some((e) => e.present);
 
-const _isPresentWindowReached = (daysElapsed, turnsElapsed, reqDays, reqTurns, hardDays) => {
+const _isPresentWindowReached = (daysElapsed, turnsElapsed, reqDays, reqTurns, hardDays, hardTurns) => {
   if (daysElapsed !== null && daysElapsed < 0) return true;
   if (daysElapsed === null && turnsElapsed === null) return true;
   if (daysElapsed !== null && daysElapsed >= hardDays) return true;
+  if (turnsElapsed !== null && turnsElapsed >= hardTurns) return true;
   if (daysElapsed !== null && turnsElapsed !== null) {
     return daysElapsed >= reqDays && turnsElapsed >= reqTurns;
   }
@@ -145,6 +149,7 @@ for (const [rawKey, rawRec] of Object.entries(_cooldownRaw)) {
       _cfg.presentCooldownDays,
       _cfg.presentCooldownTurns,
       _cfg.presentCooldownHardDays,
+      _cfg.presentCooldownHardTurns,
     );
     if (presentUnlocked) {
       _cooldownCleanList.push(rawKey);
@@ -156,6 +161,7 @@ for (const [rawKey, rawRec] of Object.entries(_cooldownRaw)) {
         _cfg.presentTeamGapDays,
         _cfg.presentTeamGapTurns,
         _cfg.presentTeamGapHardDays,
+        _cfg.presentTeamGapHardTurns,
       )) {
         _inPresentTeamGap = true;
       }
@@ -176,10 +182,12 @@ for (const [rawKey, rawRec] of Object.entries(_cooldownRaw)) {
 // 1. 重逢自然展露（在场 && 未获知，立即触发，不吃楼层冷却；单轮按优先级限流至多 2 人防回城扎堆报幕）
 const _sortRevealEntry = (a, b) => {
   if (a.rel.contracted !== b.rel.contracted) return a.rel.contracted ? -1 : 1;
-  const aHigh = a.rel.affection >= 20;
-  const bHigh = b.rel.affection >= 20;
+  const aAbs = Math.abs(a.rel.affection);
+  const bAbs = Math.abs(b.rel.affection);
+  const aHigh = aAbs >= 20;
+  const bHigh = bAbs >= 20;
   if (aHigh !== bHigh) return aHigh ? -1 : 1;
-  if (a.rel.affection !== b.rel.affection) return b.rel.affection - a.rel.affection;
+  if (aAbs !== bAbs) return bAbs - aAbs;
   if (a.stage !== b.stage) return b.stage - a.stage;
   return a.rel.orderIdx - b.rel.orderIdx;
 };
@@ -232,7 +240,13 @@ const _getSameLocPeers = (selfName, loc) => {
   return peers;
 };
 
-// 2. 离场到期推进（流动满 2 天 / 定居满 7 天，单轮至多 2 节点）
+// 2. 离场到期推进（流动满 2 天 / 定居满 7 天，单轮至多 2 节点；纯 JS 静态观望检测）
+const _passiveStallRe = /观望|等待时机|按兵不动|静观其变|原地等待|暂缓|搁置|伺机|尚未动身|犹豫不决|徘徊|待定|无进展/;
+const _concreteActRe = /已完成|已购|已签|已谈妥|已找到|已抵达|已交接|已修好|已制好|已启程|已递交|已筹齐|已成交|已获/;
+const _isStatusStalled = (status) => {
+  const s = _txt(status).trim();
+  return !!s && _passiveStallRe.test(s) && !_concreteActRe.test(s);
+};
 const _dueAdvanceList = _activeEntries
   .filter((e) => {
     if (e.retiring || e.muted || e.present || e.stage >= 4) return false;
@@ -251,6 +265,7 @@ const _dueAdvanceList = _activeEntries
   .map((e) => ({
     ...e,
     sameLocPeers: _getSameLocPeers(e.name, e.loc),
+    stalled: _isStatusStalled(e.status),
   }));
 
 function _matchShortSegment(text, seg, minCjkLen, minLatinLen) {
@@ -310,9 +325,23 @@ const _presentSyncList = _activeEntries.filter((e) => {
   return _beatHit || _isNameMentioned(_lastMsgRaw, e.name);
 });
 
-// 5. 6 人共用池选人入池（1 在场 + 5 离场；双轨近期照面、在场/离场双防过客、非头部保底、滚动平手偏移与重载轮顺延）
+// 5. 6 人共用池 + 7 席软溢位保护与满池精准腾挪
+const _recentBuckets = (() => {
+  const buckets = [];
+  for (const msg of _recentVisibleMsgs) {
+    if (msg.isUser || buckets.length === 0) {
+      buckets.push([msg]);
+    } else {
+      buckets[buckets.length - 1].push(msg);
+    }
+  }
+  return buckets;
+})();
+
 const _calcRecentMention = (name) => {
-  if (!_recentVisibleMsgs.length) return { strictRank: Infinity, strictCount: 0, looseAiRank: Infinity, looseAiCount: 0 };
+  if (!_recentVisibleMsgs.length) {
+    return { strictRank: Infinity, strictCount: 0, looseAiRank: Infinity, looseAiCount: 0, presentBucketCount: 0 };
+  }
   let strictRank = Infinity;
   let strictCount = 0;
   let looseAiRank = Infinity;
@@ -333,12 +362,21 @@ const _calcRecentMention = (name) => {
       looseAiCount += 1;
     }
   }
-  return { strictRank, strictCount, looseAiRank, looseAiCount };
+  let presentBucketCount = 0;
+  for (const bucket of _recentBuckets) {
+    for (const msg of bucket) {
+      if (_isNameMentioned(msg.text, name, { minCjkShortLen: 2, minLatinShortLen: 3 })) {
+        presentBucketCount += 1;
+        break;
+      }
+    }
+  }
+  return { strictRank, strictCount, looseAiRank, looseAiCount, presentBucketCount };
 };
 const _relTotal = _relList.length || 1;
 const _tieRotation = Math.floor(_turnIndex / 6) % _relTotal;
 const _rotatedOrder = (idx) => (idx - _tieRotation + _relTotal) % _relTotal;
-const _isFreshCandidate = (r) => !r.contracted && r.affection < _cfg.freshMaxAffection;
+const _isFreshCandidate = (r) => !r.contracted && Math.abs(r.affection) < _cfg.freshMaxAffection;
 
 const _sortCandidate = (a, b) => {
   if (a.contracted !== b.contracted) return a.contracted ? -1 : 1;
@@ -360,17 +398,25 @@ const _sortCandidate = (a, b) => {
 const _newEnrollList = [];
 const _curActiveCount = _activeEntries.length;
 const _occupiedSlotCount = _curActiveCount + _orphanRetireCount;
+const _curPresentInPool = _activeEntries.filter((e) => e.present).length;
+const _curAbsentInPool = _curActiveCount - _curPresentInPool;
+const _curAbsentFreshCount = _activeEntries.filter((e) => !e.present && _isFreshCandidate(e.rel)).length;
 const _isHeavyUpdateTurn = _dueAdvanceList.length >= _cfg.maxAdvancePerTurn && _retireList.length >= 1;
-if (!_mainEventActive && !_isHeavyUpdateTurn && _occupiedSlotCount < _cfg.maxActive) {
-  const curPresentInPool = _activeEntries.filter((e) => e.present).length;
-  const curAbsentInPool = _curActiveCount - curPresentInPool;
-  const curAbsentFreshCount = _activeEntries.filter((e) => !e.present && _isFreshCandidate(e.rel)).length;
 
+// 外层抽离候补构建与防过客门（供正常入池与满 7 席腾挪共同消费，惰性缓存）
+let _enrollCandCache = null;
+const _getEnrollCandidates = () => {
+  if (_enrollCandCache) return _enrollCandCache;
+  const requirePresentGate = _occupiedSlotCount > 0 || _hasCooldownObj;
   const poolCands = _relList
     .filter((r) => !_activeMap[r.name] && !r.muted && !_cooldownBlockedSet.has(r.name) && !_retireNameSet.has(r.name))
     .map((r) => {
       const m = _calcRecentMention(r.name);
-      const passesPasserbyGate = r.contracted || r.hasBg || r.affection >= 5 || m.strictCount >= 2;
+      const passesPresentGate = r.contracted
+        || r.affection >= _cfg.presentPasserbyAffection
+        || m.presentBucketCount >= _cfg.presentPasserbyTurns;
+      const passesAbsentGate = r.contracted || r.hasBg || r.affection >= 5 || m.strictCount >= 2;
+      const passesPasserbyGate = r.present ? passesPresentGate : passesAbsentGate;
       const mentionRank = passesPasserbyGate
         ? Math.min(m.strictRank, (m.strictCount + m.looseAiCount) >= 2 ? m.looseAiRank : Infinity)
         : Infinity;
@@ -380,26 +426,37 @@ if (!_mainEventActive && !_isHeavyUpdateTurn && _occupiedSlotCount < _cfg.maxAct
         recentBoostRank: mentionRank,
       };
     });
-  const _requirePresentPasserbyGate = _occupiedSlotCount > 0 || _hasCooldownObj;
   const presentCandsRaw = poolCands.filter((r) => r.present).sort(_sortCandidate);
-  const presentCands = _requirePresentPasserbyGate
+  const presentCands = requirePresentGate
     ? presentCandsRaw.filter((r) => r.passesPasserbyGate)
     : presentCandsRaw;
-  const absentCandsRaw = poolCands.filter((r) => !r.present).sort(_sortCandidate);
-  const absentCands = curAbsentInPool >= 2
+  const absentCandsRaw = poolCands
+    .filter((r) => !r.present && (r.contracted || r.affection >= _cfg.absentMinAffection))
+    .sort(_sortCandidate);
+  const absentCands = _curAbsentInPool >= 2
     ? absentCandsRaw.filter((r) => r.passesPasserbyGate)
     : absentCandsRaw;
+  _enrollCandCache = { presentCands, absentCands };
+  return _enrollCandCache;
+};
 
+if (!_mainEventActive && !_isHeavyUpdateTurn && _occupiedSlotCount < _cfg.maxSoftActive) {
+  const { presentCands, absentCands } = _getEnrollCandidates();
+  const canUseBasePresent = _curPresentInPool < _cfg.maxPresentQuota;
+  const canBorrowPresent = _occupiedSlotCount < _cfg.maxActive
+    && absentCands.length === 0
+    && _curPresentInPool < _cfg.maxPresentBorrowQuota;
   const canEnrollPresent = !_inPresentTeamGap
     && presentCands.length > 0
-    && (curPresentInPool < _cfg.maxPresentQuota || (absentCands.length === 0 && curPresentInPool < _cfg.maxPresentBorrowQuota));
-  const canEnrollAbsent = absentCands.length > 0
-    && curAbsentInPool < _cfg.maxAbsentQuota;
+    && (canUseBasePresent || canBorrowPresent);
+  const canEnrollAbsent = _occupiedSlotCount < _cfg.maxActive
+    && absentCands.length > 0
+    && _curAbsentInPool < _cfg.maxAbsentQuota;
 
   const pickAbsentCand = () => {
     if (!absentCands.length) return null;
-    const missingFresh = _cfg.absentFreshReserve - curAbsentFreshCount;
-    const remainingAbsentSlots = _cfg.maxAbsentQuota - curAbsentInPool;
+    const missingFresh = _cfg.absentFreshReserve - _curAbsentFreshCount;
+    const remainingAbsentSlots = _cfg.maxAbsentQuota - _curAbsentInPool;
     const needFreshReserve = missingFresh > 0 && remainingAbsentSlots <= missingFresh;
     if (needFreshReserve) {
       const freshPool = absentCands.filter((r) => _isFreshCandidate(r) && r.passesPasserbyGate);
@@ -411,7 +468,7 @@ if (!_mainEventActive && !_isHeavyUpdateTurn && _occupiedSlotCount < _cfg.maxAct
   let picked = null;
   if (canEnrollPresent && canEnrollAbsent) {
     // 两侧皆可补时平衡填充；人数相同时优先让身边角色先活起来
-    picked = curPresentInPool <= curAbsentInPool ? presentCands[0] : pickAbsentCand();
+    picked = _curPresentInPool <= _curAbsentInPool ? presentCands[0] : pickAbsentCand();
   } else if (canEnrollPresent) {
     picked = presentCands[0];
   } else if (canEnrollAbsent) {
@@ -429,6 +486,44 @@ if (!_mainEventActive && !_isHeavyUpdateTurn && _occupiedSlotCount < _cfg.maxAct
       hiddenBrief: _buildHiddenBrief(picked),
       sameLocPeers: picked.present ? [] : _getSameLocPeers(picked.name, suggestLoc),
     });
+  }
+}
+
+// 5.5 满 7 席精准无痛腾挪（仅 remove 1 名离场角色、绝不写冷却；新在场候补于下轮自然入池）
+const _dueAdvanceNameSet = new Set(_dueAdvanceList.map((e) => e.name));
+if (
+  !_mainEventActive
+  && !_inPresentTeamGap
+  && _newEnrollList.length === 0
+  && _retireList.length === 0
+  && _dueAdvanceList.length < _cfg.maxAdvancePerTurn
+  && _occupiedSlotCount >= _cfg.maxSoftActive
+  && _curPresentInPool === 0
+) {
+  const { presentCands } = _getEnrollCandidates();
+  if (presentCands.length > 0) {
+    const evictBase = _activeEntries.filter(
+      (e) => !e.present && !e.muted && !_dueAdvanceNameSet.has(e.name),
+    );
+    const tier1 = evictBase
+      .filter((e) => e.stage === 1 && e.known && !e.rel.contracted && Math.abs(e.rel.affection) < _cfg.evictProtectAffection)
+      .sort((a, b) => (Math.abs(a.rel.affection) - Math.abs(b.rel.affection))
+        || ((a.elapsed ?? Infinity) - (b.elapsed ?? Infinity))
+        || (a.rel.orderIdx - b.rel.orderIdx));
+    const tier2 = evictBase
+      .filter((e) => e.stage === 1 && !e.known && !e.rel.contracted && Math.abs(e.rel.affection) < _cfg.evictProtectAffection)
+      .sort((a, b) => (Math.abs(a.rel.affection) - Math.abs(b.rel.affection))
+        || ((a.elapsed ?? Infinity) - (b.elapsed ?? Infinity))
+        || (b.rel.orderIdx - a.rel.orderIdx));
+    const tier3 = evictBase
+      .filter((e) => e.stage >= 4 && !e.rel.contracted)
+      .sort((a, b) => (Math.abs(a.rel.affection) - Math.abs(b.rel.affection))
+        || ((b.elapsed ?? -1) - (a.elapsed ?? -1))
+        || (a.rel.orderIdx - b.rel.orderIdx));
+    const evictTarget = tier1[0] || tier2[0] || tier3[0] || null;
+    if (evictTarget) {
+      _retireList.push(evictTarget.rawKey);
+    }
   }
 }
 
