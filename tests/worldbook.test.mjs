@@ -2048,6 +2048,21 @@ test('28. A1~A5 清洗提纯地名互斥泛称 + I-7 战后喘息互斥与思考
   assert.match(a1Res.update, /\* 正文熟人（/);
   assert.doesNotMatch(a1Res.update, /\* 高好感干扰（/);
 
+  // Prime 1.18+ <recorder_thinking> 含离场高好感干扰人名时被剥离，不压过正文熟人
+  const a1RecorderChat = [
+    { is_system: false, is_user: false, mes: '开场白' },
+    { is_system: false, is_user: true, mes: '去街上看看。' },
+    {
+      is_system: false,
+      is_user: false,
+      mes: '<recorder_thinking>认知边界总审：高好感干扰（不在场）与高好感干扰的近况。</recorder_thinking>清晨广场上只有正文熟人在摆摊卖热乎乎的面包，香气飘满整条街道。',
+    },
+    { is_system: false, is_user: true, mes: '买两个面包。' },
+  ];
+  const a1RecorderRes = renderBoth({ statData: a1Stat, chat: a1RecorderChat });
+  assert.match(a1RecorderRes.update, /\* 正文熟人（/);
+  assert.doesNotMatch(a1RecorderRes.update, /\* 高好感干扰（/);
+
   // 短文本(<20字)遇到孤立闭合 </think> 不误裁
   const a1ShortChat = [
     { is_system: false, is_user: false, mes: '开场白' },
@@ -2207,6 +2222,28 @@ test('28. A1~A5 清洗提纯地名互斥泛称 + I-7 战后喘息互斥与思考
     ],
   });
   assert.equal(cotFakeSettle.plot, '');
+
+  // Prime 1.18+ <recorder_thinking> 含战前/战中面板词与 {战斗结算}：既不误锁战斗静音，也不误触战后余波
+  const recorderNoFalseLock = renderBoth({
+    statData: i7Stat,
+    chat: [
+      { is_system: false, is_user: false, mes: '<recorder_thinking>Step 2 复盘{战前资源推演}与{行动顺序}</recorder_thinking>清晨营地安静如常。' },
+      { is_system: false, is_user: true, mes: '准备出发。' },
+    ],
+  });
+  assert.match(recorderNoFalseLock.plot, /群像基调:/);
+  assert.doesNotMatch(recorderNoFalseLock.plot, /战后余波:/);
+
+  const recorderNoFakeSettle = renderBoth({
+    statData: i7Stat,
+    chat: [
+      { is_system: false, is_user: false, mes: '开场白' },
+      { is_system: false, is_user: true, mes: '进镇逛街。' },
+      { is_system: false, is_user: false, mes: '<recorder_thinking>回顾上章{战斗结算}与{行动顺序}</recorder_thinking>午后阳光很好，街上人来人往。' },
+      { is_system: false, is_user: true, mes: '去买点水果。' },
+    ],
+  });
+  assert.equal(recorderNoFakeSettle.plot, '');
 });
 
 test('29. I-2 三档归档宽限分化与 40 天驻留占槽压测（流动非契约 10 天 / 定居非契约 14 天 / 契约 21 天）', () => {

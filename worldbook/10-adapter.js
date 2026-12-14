@@ -147,7 +147,7 @@ const _nonSysMsgCount = _nonSysMsgs.length;
 const _hiddenUserMsgCount = _chatList.filter((m) => m && m.is_system && m.is_user === true).length;
 // 对齐《任务助手》长周期轨道公式（非系统可见消息数 + 已隐藏玩家楼层数 × 2），开启柏宝书等滚动隐藏时免疫冻结且不被系统摘要虚增
 const _bondProgressMsgCount = _nonSysMsgCount + _hiddenUserMsgCount * 2;
-const _cotTagGroup = 'think_nya|think|thinking|thought|thoughts|thought_process|cot|chain_of_thought|reasoning|analysis|reflection|scratchpad|inner_thought|inner_monologue|planning|plan|director_think|director_note|思考|思考过程|思维链|推理|推理过程|构思|剧情规划|导演思考';
+const _cotTagGroup = 'think_nya|think|thinking|thought|thoughts|thought_process|cot|chain_of_thought|reasoning|analysis|reflection|scratchpad|inner_thought|inner_monologue|planning|plan|director_think|director_note|recorder_thinking|思考|思考过程|思维链|推理|推理过程|构思|剧情规划|导演思考';
 const _cotBlockRe = new RegExp(`<(${_cotTagGroup})(?=[\\s>])[^>]*>[\\s\\S]*?<\\/\\1>`, 'gi');
 const _cotOrphanCloseRe = new RegExp(`^[\\s\\S]*?<\\/(?:${_cotTagGroup})>\\s*`, 'i');
 const _innerDetailsRe = /<details\b[^>]*>(?:(?!<details\b)[\s\S])*?<\/details>/gi;
