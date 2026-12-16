@@ -79,7 +79,9 @@ for (const [rawKey, rawRec] of Object.entries(_activeRaw)) {
   const retireStaleDays = rel.contracted
     ? _cfg.contractedRetireStaleDays
     : (type === '流动' ? _cfg.mobileRetireStaleDays : _cfg.settledRetireStaleDays);
-  const isRetireDue = !rel.muted && stage >= 4 && (known || (elapsed !== null && elapsed >= retireStaleDays));
+  const isUpstreamRelease = rel.upstreamRelease;
+  const isNormalRetireDue = !rel.muted && stage >= 4 && (known || (elapsed !== null && elapsed >= retireStaleDays));
+  const isRetireDue = isUpstreamRelease || isNormalRetireDue;
   const stalePresent = !rel.muted && !isRetireDue && rel.present && known && stage < 4
     && elapsed !== null && elapsed >= _cfg.presentStaleDays;
   const entry = {
@@ -105,7 +107,7 @@ for (const [rawKey, rawRec] of Object.entries(_activeRaw)) {
   _activeEntries.push(entry);
   if (isRetireDue) {
     _retireList.push(rawKey);
-    _cooldownAddList.push(entry);
+    if (isNormalRetireDue) _cooldownAddList.push(entry);
   }
 }
 
@@ -136,7 +138,7 @@ for (const [rawKey, rawRec] of Object.entries(_cooldownRaw)) {
     if (!_cooldownRetiringSet.has(rawKey)) _cooldownCleanList.push(rawKey);
     continue;
   }
-  if (_activeMap[name] || (_relRawTotal > 0 && !_relMap[name])) {
+  if (_activeMap[name] || (_relRawTotal > 0 && (!_relMap[name] || _relMap[name].upstreamRelease))) {
     if (!_cooldownRetiringSet.has(name)) _cooldownCleanList.push(rawKey);
     continue;
   }
@@ -422,7 +424,7 @@ const _getEnrollCandidates = () => {
   if (_enrollCandCache) return _enrollCandCache;
   const requirePresentGate = _occupiedSlotCount > 0 || _hasCooldownObj;
   const poolCands = _relList
-    .filter((r) => !_activeMap[r.name] && !r.muted && !_cooldownBlockedSet.has(r.name) && !_retireNameSet.has(r.name))
+    .filter((r) => !_activeMap[r.name] && !r.muted && !r.postCloseQuiet && !_cooldownBlockedSet.has(r.name) && !_retireNameSet.has(r.name))
     .map((r) => {
       const m = _calcRecentMention(r.name);
       const passesPresentGate = r.contracted
@@ -545,6 +547,7 @@ const _presentKnownList = _activeEntries.filter((e) => !e.retiring && !e.muted &
 const _showPresentGoalBeat = _showAmbientBeat
   && !_revealList.length
   && !_showPostCombatBreather
+  && !_bondIs100Active
   && (_beatSlot % _cfg.presentGoalBeatFactor === 0)
   && _presentKnownList.length > 0;
 
@@ -554,8 +557,8 @@ const _needInitActive = _hasRoot && !_hasActiveObj;
 // 仅在“新入池起念”或“离场推进”时输出演进风格与覆写通则；纯在场同步/纯退池/纯已获知轮保持极简瘦身
 const _hasGenOrAdvance = _newEnrollList.length > 0 || _dueAdvanceList.length > 0;
 const _hasOffstageWrite = _dueAdvanceList.length > 0 || _newEnrollList.some((c) => !c.present);
-const _hasPlotOutput = !_inCombat && _emitPlot && (_revealList.length > 0 || _showAmbientBeat || _showPostCombatBreather);
-const _hasUpdateOutput = !_inCombat && _emitUpdate && (
+const _hasPlotOutput = !_inCombat && !_storyClimaxQuiet && _emitPlot && (_revealList.length > 0 || _showAmbientBeat || _showPostCombatBreather);
+const _hasUpdateOutput = !_inCombat && !_storyClimaxQuiet && _emitUpdate && (
   _newEnrollList.length > 0
   || _dueAdvanceList.length > 0
   || _presentSyncList.length > 0

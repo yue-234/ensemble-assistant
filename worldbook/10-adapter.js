@@ -147,6 +147,9 @@ const _nonSysMsgCount = _nonSysMsgs.length;
 const _hiddenUserMsgCount = _chatList.filter((m) => m && m.is_system && m.is_user === true).length;
 // 对齐《任务助手》长周期轨道公式（非系统可见消息数 + 已隐藏玩家楼层数 × 2），开启柏宝书等滚动隐藏时免疫冻结且不被系统摘要虚增
 const _bondProgressMsgCount = _nonSysMsgCount + _hiddenUserMsgCount * 2;
+const _lastNonSysIsAi = _nonSysMsgs.length > 0 && _nonSysMsgs[_nonSysMsgs.length - 1].is_user === false;
+// 对齐《任务助手》38-story-state.js _curTurnBase：末条非系统消息为 AI 回复（Swipe 重 roll）时回退 1，消除压线轮 1-off 漂移
+const _storyTurnMsgCount = _lastNonSysIsAi ? Math.max(0, _bondProgressMsgCount - 1) : _bondProgressMsgCount;
 const _cotTagGroup = 'think_nya|think|thinking|thought|thoughts|thought_process|cot|chain_of_thought|reasoning|analysis|reflection|scratchpad|inner_thought|inner_monologue|planning|plan|director_think|director_note|recorder_thinking|思考|思考过程|思维链|推理|推理过程|构思|剧情规划|导演思考';
 const _cotBlockRe = new RegExp(`<(${_cotTagGroup})(?=[\\s>])[^>]*>[\\s\\S]*?<\\/\\1>`, 'gi');
 const _cotOrphanCloseRe = new RegExp(`^[\\s\\S]*?<\\/(?:${_cotTagGroup})>\\s*`, 'i');
@@ -201,56 +204,6 @@ const _worldLoc = _txt(_world['地点']).trim();
 
 const _evRoot = _obj(_sd['事件']);
 const _mainEventActive = _evRoot['开启'] === true && _evRoot['结束'] !== true;
-
-// 防御性只读礼让《任务助手》羁绊线（对齐 45-bond-state.js 口径；未安装或结构变化时静默降级）
-const _parseBondTier = (raw) => {
-  if (raw === 100 || raw === '100' || /100|终章|归宿/.test(_txt(raw))) return 100;
-  if (raw === 50 || raw === '50' || /50|破冰|溯心/.test(_txt(raw))) return 50;
-  return 0;
-};
-const _bondMutedSet = (() => {
-  const muted = new Set();
-  try {
-    const qb = _obj(_evRoot['任务情报板']);
-    const bond = _obj(qb['羁绊']);
-    const disabled = new Set(
-      Array.isArray(bond['已关闭']) ? bond['已关闭'].map((x) => _txt(x).trim()).filter(Boolean) : [],
-    );
-    const done100 = new Set(
-      Array.isArray(bond['结案100']) ? bond['结案100'].map((x) => _txt(x).trim()).filter(Boolean) : [],
-    );
-    const active = _obj(bond['进行中']);
-    const activeChar = _txt(active['角色']).trim();
-    const activeTier = _parseBondTier(active['档位']);
-    const activeValid = !!(
-      activeChar
-      && !_unsafeKeys.has(activeChar)
-      && !disabled.has(activeChar)
-      && !(activeTier === 100 && done100.has(activeChar))
-    );
-    if (activeValid) {
-      muted.add(activeChar);
-    } else {
-      const pending = _obj(bond['待开启']);
-      const pendingChar = _txt(pending['角色']).trim();
-      const pendingTier = _parseBondTier(pending['档位']);
-      const pendingValid = !!(
-        pendingChar
-        && !_unsafeKeys.has(pendingChar)
-        && !disabled.has(pendingChar)
-        && !(pendingTier === 100 && done100.has(pendingChar))
-      );
-      if (pendingValid) {
-        const msgRaw = _txt(pending['消息数']).trim();
-        const expired = msgRaw !== '' && Number.isFinite(Number(msgRaw)) && _bondProgressMsgCount > Number(msgRaw) + 2;
-        if (!expired) muted.add(pendingChar);
-      }
-    }
-  } catch (e) {
-    // 上游结构变化时静默降级
-  }
-  return muted;
-})();
 
 const _mobileKeywordRe = /冒险者|佣兵|游侠|行商|骑士|旅人|旅行|游历|旅途|吟游|剑士|离家|赏金|猎人|探索者|流浪|漂泊|远行|过客|斥候|海盗|盗贼|刺客|信使|镖师|商队|巡游/;
 const _settledKeywordRe = /店主|老板|掌柜|店员|侍女|女仆|领主|夫人|学者|工匠|铁匠|医师|医生|牧师|修女|管家|接待|书记|官员|核验官|市长|镇长|教师|导师|祭司|药师|裁缝|厨师|守卫|农民|学徒/;
@@ -345,11 +298,216 @@ for (const [rawName, rawVal] of Object.entries(_relRoot)) {
     likesClip,
     visibleAssets,
     firstAssetLoc,
-    muted: _bondMutedSet.has(name),
+    upstreamRelease: false,
+    muted: false,
+    postCloseQuiet: false,
     orderIdx: _relList.length,
   };
   _relMap[name] = rec;
   _relList.push(rec);
+}
+
+// 防御性只读礼让任务情报板羁绊线与新版剧情篇章（未安装或结构变化时静默降级）
+const _firstText = (...vals) => {
+  for (const v of vals) {
+    const s = _txt(v).trim();
+    if (s) return s;
+  }
+  return '';
+};
+const _parseFiniteNum = (raw) => {
+  const s = _txt(raw).trim();
+  if (!s) return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+};
+const _parseBondTier = (raw) => {
+  if (raw === 100 || raw === '100' || /100|终章|归宿/.test(_txt(raw))) return 100;
+  if (raw === 50 || raw === '50' || /50|破冰|溯心/.test(_txt(raw))) return 50;
+  return 0;
+};
+const _normStoryStage = (raw) => {
+  const s = _txt(raw).trim();
+  if (/终局|终幕|结局|收束|最终/.test(s)) return '终局';
+  if (/变局|转折|深入|二幕|中段/.test(s)) return '变局';
+  return '起势';
+};
+const _resolveUpstreamName = (raw, allowPrefix = false) => {
+  const s = _txt(raw).trim();
+  if (!s || _unsafeKeys.has(s)) return '';
+  if (_relMap[s]) return s;
+  if (!allowPrefix || s.length < 2 || /[·•・‧･.\s/\\\-（()）]/.test(s)) return '';
+  let matched = '';
+  for (const r of _relList) {
+    const stripped = r.name.replace(/[（(][^）)]*[）)]/g, ' ').trim();
+    const firstSeg = stripped.split(/[·•・‧･.\s/\\-]+/).filter(Boolean)[0] || '';
+    if (firstSeg === s) {
+      if (matched) return '';
+      matched = r.name;
+    }
+  }
+  return matched;
+};
+let _bondIs100Active = false;
+let _storyClimaxQuiet = false;
+try {
+  const qb = _obj(_evRoot['任务情报板']);
+  const bond = _obj(qb['羁绊']);
+  const story = _obj(qb['剧情']);
+  const normListToSet = (arr) => {
+    const out = new Set();
+    if (!Array.isArray(arr)) return out;
+    for (const item of arr) {
+      const raw = _txt(item).trim();
+      if (!raw || _unsafeKeys.has(raw)) continue;
+      out.add(_resolveUpstreamName(raw, true) || raw);
+    }
+    return out;
+  };
+  const disabledSet = normListToSet(bond['已关闭']);
+  const done100Set = normListToSet(bond['结案100']);
+  const retiredSet = normListToSet(bond['已退场']);
+  const upstreamReleaseSet = new Set();
+  const mutedSet = new Set();
+  for (const name of retiredSet) {
+    if (_relMap[name]) upstreamReleaseSet.add(name);
+  }
+
+  // 1) 羁绊 进行中 / 待开启（50/100 档统一原地静音暂停；100 档额外压制其他在场同伴挂念）
+  const bondActive = _obj(bond['进行中']);
+  const bondActRaw = _txt(bondActive['角色']).trim();
+  const bondActChar = _resolveUpstreamName(bondActRaw, true) || bondActRaw;
+  const bondActTier = _parseBondTier(bondActive['档位']);
+  const bondActValid = !!(
+    bondActChar
+    && bondActTier > 0
+    && !_unsafeKeys.has(bondActChar)
+    && !disabledSet.has(bondActChar)
+    && !retiredSet.has(bondActChar)
+    && !(bondActTier === 100 && done100Set.has(bondActChar))
+  );
+  if (bondActValid) {
+    mutedSet.add(bondActChar);
+    if (bondActTier === 100) _bondIs100Active = true;
+  } else {
+    const bondPending = _obj(bond['待开启']);
+    const bondPendRaw = _txt(bondPending['角色']).trim();
+    const bondPendChar = _resolveUpstreamName(bondPendRaw, true) || bondPendRaw;
+    const bondPendTier = _parseBondTier(bondPending['档位']);
+    const bondPendValid = !!(
+      bondPendChar
+      && bondPendTier > 0
+      && !_unsafeKeys.has(bondPendChar)
+      && !disabledSet.has(bondPendChar)
+      && !retiredSet.has(bondPendChar)
+      && !(bondPendTier === 100 && done100Set.has(bondPendChar))
+    );
+    if (bondPendValid) {
+      const pendMsg = _parseFiniteNum(bondPending['消息数']);
+      const expired = pendMsg !== null && _bondProgressMsgCount > pendMsg + 2;
+      if (!expired) mutedSet.add(bondPendChar);
+    }
+  }
+
+  // 2) 剧情 进行中（优雅释槽 + 清冷却；终局同行时开启双总闸护航）
+  const sAct = _obj(story['进行中']);
+  const sActTitle = _txt(sAct['标题']).trim();
+  const sActHeroObj = _obj(sAct['主角']);
+  const sActHeroRaw = _firstText(sActHeroObj['姓名'], sActHeroObj['名字'], sAct['主角名']);
+  const sActValid = !!(sActTitle || sActHeroRaw);
+  if (sActValid) {
+    const sActHero = _resolveUpstreamName(sActHeroRaw, true);
+    if (sActHero) upstreamReleaseSet.add(sActHero);
+    if (
+      _normStoryStage(sAct['阶段']) === '终局'
+      && sAct['分道'] !== true
+      && !_mainEventActive
+      && !_bondIs100Active
+    ) {
+      _storyClimaxQuiet = true;
+    }
+  } else {
+    // 3) 剧情 待开启(+6，缺省未过期) 与 前兆（非擦肩存在即静音；擦肩走数值窗防永久小黑屋）
+    const sPend = _obj(story['待开启']);
+    const sPendRoleRaw = _firstText(sPend['角色名'], sPend['角色']);
+    const sPendMsg = _parseFiniteNum(sPend['消息数']);
+    const sPendExpired = sPendMsg !== null && _bondProgressMsgCount > sPendMsg + _cfg.storyPendingExpireMsgs;
+    if (sPendRoleRaw && !sPendExpired) {
+      const sPendRole = _resolveUpstreamName(sPendRoleRaw, true);
+      if (sPendRole) mutedSet.add(sPendRole);
+    }
+
+    const sOmen = _obj(story['前兆']);
+    const sOmenTitle = _txt(sOmen['标题']).trim();
+    const sOmenHook = _txt(sOmen['引子']).trim();
+    if (sOmenTitle || sOmenHook) {
+      const sOmenKind = _txt(sOmen['形态']).trim();
+      const sOmenLocked = sOmen['锁定'] === true;
+      const sOmenWakeMsg = _parseFiniteNum(sOmen['续接消息数']);
+      const sOmenMsg = _parseFiniteNum(sOmen['消息数']);
+      const sOmenMute = sOmenKind !== '擦肩'
+        || sOmenLocked
+        || (sOmenWakeMsg !== null && _storyTurnMsgCount <= sOmenWakeMsg + _cfg.storyPendingExpireMsgs)
+        || (sOmenMsg === null || _storyTurnMsgCount <= sOmenMsg + _cfg.storyEncounterMuteMsgs);
+      if (sOmenMute) {
+        const sOmenHero = _resolveUpstreamName(_firstText(sOmen['主角名'], sOmen['主角']), true);
+        const sOmenAlias = _resolveUpstreamName(sOmen['称呼'], false);
+        if (sOmenHero) mutedSet.add(sOmenHero);
+        if (sOmenAlias) mutedSet.add(sOmenAlias);
+      }
+    }
+  }
+
+  // 4) 剧情 已完结 杀青防秒吸（按数组顺序后覆盖前取最新；三级优先消费 结案消息数 → 已结算间章 → 当日回退）
+  const sSettled = _obj(story['已结算间章']);
+  const settledId = _firstText(sSettled['id'], sSettled['编号']);
+  const settledUntil = _parseFiniteNum(sSettled['至消息数']);
+  const latestByHero = Object.create(null);
+  if (Array.isArray(story['已完结'])) {
+    for (const rawItem of story['已完结']) {
+      if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) continue;
+      const heroKey = _resolveUpstreamName(_firstText(rawItem['主角名'], rawItem['主角']), true);
+      if (!heroKey) continue;
+      latestByHero[heroKey] = {
+        id: _firstText(rawItem['id'], rawItem['编号']),
+        date: _normalizeDay(rawItem['结案日']) || _normalizeDay(rawItem['日期']),
+        closedMsg: _parseFiniteNum(rawItem['结案消息数']),
+      };
+    }
+  }
+  for (const [heroKey, latest] of Object.entries(latestByHero)) {
+    const rec = _relMap[heroKey];
+    if (!rec) continue;
+    const hasClosedMsg = latest.closedMsg !== null && latest.closedMsg >= 0;
+    const msgDelta = hasClosedMsg ? (_storyTurnMsgCount - latest.closedMsg) : null;
+    let inAfterglow = false;
+    if (hasClosedMsg) {
+      inAfterglow = msgDelta >= 0 && msgDelta < _cfg.storyAfterglowMsgs;
+    } else if (settledId && latest.id && settledId === latest.id && settledUntil !== null) {
+      inAfterglow = _storyTurnMsgCount < settledUntil;
+    } else {
+      inAfterglow = Boolean(latest.date && _currentDay && latest.date === _currentDay);
+    }
+    if (rec.present) {
+      rec.postCloseQuiet = inAfterglow;
+    } else {
+      const days = (latest.date && _currentDay) ? _diffDays(latest.date, _currentDay) : null;
+      rec.postCloseQuiet = inAfterglow
+        || (days !== null && days >= 0 && days < _cfg.storyPostCloseAbsentQuietDays)
+        || (days === null && hasClosedMsg && msgDelta >= 0 && msgDelta < _cfg.recentMentionWindow);
+    }
+  }
+
+  for (const r of _relList) {
+    if (upstreamReleaseSet.has(r.name)) {
+      r.upstreamRelease = true;
+      r.muted = true;
+    } else if (mutedSet.has(r.name)) {
+      r.muted = true;
+    }
+  }
+} catch (e) {
+  // 上游结构变化时静默降级
 }
 
 const _buildHiddenBrief = (rel) => {

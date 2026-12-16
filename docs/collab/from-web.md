@@ -1,124 +1,185 @@
 # 网页端 → 本地端回传箱（仅网页端写入，本地端读取）
 
-- **消息编号**：`#011`
-- **更新时间**：`2026-12-14 17:00`
-- **基准版本**：`v0.1.0`（`dev` 分支 HEAD `c1b2554`；外部核查对象：`F:\开发存档\问题反馈\Prime-1.18-can改v6.5 (1).json`）
+- **消息编号**：`#012`（终审收口版 v4 · 已通过源码/测试门禁终审，可直接按批次 1 落盘）
+- **更新时间**：`2026-12-16 00:35`
+- **基准版本**：`v0.1.1-test.1`（`dev` 分支 HEAD `8fc988e` + 未提交 `docs/iteration-backlog.md`；外部只读对照：`f:\开发存档\任务助手` `dev` 分支最新源码，含已落地的 `resolveHeroRelationKey` 与 `已完结[].结案消息数`）
 - **状态**：`待本地端审阅消化`
 
 ---
 
 ## 1. 核心结论
 
-1. **两项现象的因果链路已基本闭环，主因指向外挂预设写法与原卡规则叠加，而非《群像助手》代码缺陷**：
-   - **现象 A（全体 10 名角色连续爆心里话）**：`Move Check / Write Set / Patch Plan / Coverage Check` 模板**确认出自本预设已启用条目 `🧩 主接口变量@cancannide`**（`85c7f45b-e3b4-430c-bbab-822498d93de2`）。其 `Coverage Check` 强制每轮逐项核对 `好感度、心里话 ... PASS/FAIL→补全`，与《命定之诗》原卡 `心里话`「每次回复都需要随实际剧情更新」且离场白名单仍暴露 `心里话` 叠加，驱动模型逐轮给全部 10 名可见角色补写日常心里话。预设中启用的 `⚙️ 内心话(非user角色)@cancannide` 仅约束正文内 `<inner_voice>`（限 1–3 条、防刷屏），并非变量表刷屏源头。
-   - **现象 B（变量表与 `Write Set` 缺失 `/事件/群像助手`）**：本预设**已启用** `🧩 主接口变量@cancannide` 且**已禁用** `🧩 额外接口变量`（说明预设侧走主接口直出 `<UpdateVariable>`，修正了 `#010` 关于预设开额外接口的推测）。全预设启用条目与配套脚本中**不存在**「禁止新建未知节点 / 仅改 `<status_current_variables>` 既有路径」的硬拦截；主要诱因是**结构性读取盲区**：配套脚本 `【命定之诗】消息后处理can改` 将 `depth 0~2` 世界书条目（含《群像助手》）统一打包进 `<VOID_runtime>`，但 **`🧠 Gemini思维链@cancannide` Step 3 的 `READ=` 清单只列了 `<status_current_variables> + <current_calendar_variables> + <虚海规则>.输出生成模块 + 本轮上下文`，遗漏了 `<VOID_runtime>` 与 `OTHER SPECIFIC REQUIREMENTS`**；叠加 `Write Set` 强列举正文/新闻/月历/占卜，`随机灾厄调度器` 的“陨石快讯”命中了明文列出的 `新闻` 路径，而尚未创建的隐藏节点 `/事件/群像助手` 容易被直接略过（同时仍需在提示词预览排查 13 MB 世界书预算截断及 MVU 额外模型开关）。
-2. **CoT XML 标签核查发现 1 个通用漏网标签**：Prime 1.18+ 新版在 Gemini 与 Claude 通道统一使用 **`<recorder_thinking>...</recorder_thinking>`** 作为公开思维链标签，当前 `worldbook/10-adapter.js` L150 的 `_cotTagGroup` **尚未覆盖 `recorder_thinking`**（本玩家因开启配套脚本 `【命定之诗】思维链美化` 会在收尾阶段把该标签从 `message.mes` 抽离，但未开该脚本的 Prime 1.18+ 用户会把 `<recorder_thinking>` 留在 `chat[i].mes` 中，影响战斗/人名去噪）。
-3. **处理建议**：针对现象 A 与现象 B **维持 Option 0（不改 `40-tpl-update.ejs` 与核心逻辑）**，直接给出精确到本预设条目名的 2 处玩家调整指引；针对 `_cotTagGroup` 漏掉 `recorder_thinking`，因其属于 Prime 1.18+ 通用标签，建议记入下次常规小版本（`v0.1.1` / `v0.2.0`）做 1 行无副作用补齐（或由 lili 拍板是否顺手提前合入）。
+1. **最终定稿架构：极简收敛版路线 D（「上游两态礼让 + 终局双总闸真 `+0 Token` 护航 + 杀青防秒吸 / `v0.2.0` 虚拟冷冻优先」）**——明确否决“单开剧情主角专属空位 / 群像接管 `分道`”（路线 B）与“双端双向热联动”（路线 C），**《任务助手》仓库 0 改动**（`resolveHeroRelationKey` 与 `已完结[].结案消息数` 经核查均已在《任务助手》源码落地，本版直接消费现成 `结案消息数`）。
+2. **本版（v4）已吸纳全部两轮挑刺 + 终审检出的最后 3 处实锤防踩坑细节与精确行号校准，批次 1（`v0.1.1-test.2`）可直接开工落盘**：
+   - **终审门禁红线补防**：`群像助手/tests/worldbook.test.mjs:122` 硬断言世界书正文（含 JS 注释）禁止出现字面量 `/事件/任务情报板` 等上游敏感串，写码时必须沿用 `_obj(_evRoot['任务情报板'])`，注释仅写 `任务情报板`；
+   - **数值判空统一收口**：新增共用安全解析函数 `_parseFiniteNum(raw)`（先 `_txt(raw).trim()` 拦截 `null/undefined/boolean` 与空串，再验 `Number.isFinite`），严禁对 `剧情/待开启.消息数`、`前兆.消息数/续接消息数`、`已完结[].结案消息数`、`已结算间章.至消息数` 裸用 `Number(...)`；
+   - **提前补齐 `v0.2.0` I-8 `已解冻篇章` 首次建根/建键防并发覆盖约束**：当 `!_hasRoot || !_hasConsumedStoryArr` 时单轮至多放行 1 条 `已解冻篇章` 写入（有条件解冻时跳过同轮 `_consumedStoryPiggybackPatch`），彻底封死同路径多条 `insert` 覆盖风险。
+3. **落盘排期**：
+   - **批次 1（立即立项落盘，`群像助手 v0.1.1-test.2` PATCH）**：零新增持久态，纯只读防撞车 + 终局双总闸护航 + 杀青防秒吸，`20-state-gate.js` 总改动不足 15 行；
+   - **批次 2（`群像助手 v0.2.0` MINOR）**：待 `v0.1.1` 与《任务助手 v3.12》真机稳定后，落地完整 I-8 未来钩子惰性演化。
 
 ---
 
-## 2. 具体分析（带证据摘录）
+## 2. 具体分析与设计方案
 
-### 2.1 预设文件概况
+### 2.1 第一性原理破框对比：4 种全局架构路线
 
-- **文件**：`F:\开发存档\问题反馈\Prime-1.18-can改v6.5 (1).json`（约 `3.65 MB`）
-- **条目规模**：`prompts` 共 `126` 条；`prompt_order`（`character_id: 100001`）共 `122` 条，其中**已启用 `68` 条**、已禁用 `54` 条。
-- **内置扩展**：
-  - `extensions.regex_scripts`：`21` 条（`19` 启用 / `2` 禁用）；
-  - `extensions.tavern_helper.scripts`：`10` 条全部 `enabled: true`（共约 `1.86 MB`），核心相关脚本为 `【命定之诗】消息后处理can改`、`【命定之诗】思维链美化`、`工作流助手v0.0.58`（当前 `activePresetName` 为 `世界后台引擎v6.5命定版`，5 个子任务中仅 `世界时局与经济简报` 启用，其余 4 个含 `后台角色` 均 `enabled: false`）、`can改-变量修改监测`（`monitorRules` 含 `'事件.**'`，仅做面板记录与坏 JSONPatch 自动修复，无拦截逻辑）。
+双插件定位天然正交互补：**《任务助手》剧情篇章**是聚光灯下的单焦点三拍戏剧（全场至多 1 部，高密度强抉择，自带 `分道: true` 10 日演进与终局词条/日记）；**《群像助手》**是散点透视的活世界底噪与时光发酵（温和日常、后台缓慢流动、离别老友重逢懒演化，常态追求 `+0 Token`）。
 
-### 2.2 核查项 1：`Move Check / Write Set / Patch Plan` 与 `心里话` 命中清单
-
-| 条目名称 | `identifier` | `prompt_order` 状态 | 关键原文摘录与定性 |
-| :--- | :--- | :---: | :--- |
-| `🧩 主接口变量@cancannide` | `85c7f45b-e3b4-430c-bbab-822498d93de2` | **已启用**（idx `98`） | **直接源头**。设置 `变量规划` 注入 Step 3：<br>`- Move Check: [是否有可使用move指令而无需新建的事项]`<br>`- Write Set: [从Changes及本轮正文/面板/卡片计划提取全部需持久化事项→目标路径；新闻不存在或所有子项为空时包含全部新闻子项，否则按规则选2~3条；持续好几天的跨日安排/约定在未来某一天才发生的安排需包含月历事件；{{getvar::占卜叙事指导1}}无则NONE]`<br>`- Patch Plan: [为Write Set逐项指定insert/replace/delta/remove/move；排除只读或脚本维护字段]`<br>`- Coverage Check: [Write Set与Patch Plan逐项对应；复核时间/地点、任务、金钱、在场、着装、好感度、心里话，以及本轮新建或改动的角色、物品、装备、技能、资产、状态效果、事件：PASS/FAIL→补全]` |
-| `🧩 额外接口变量` | `9103b46e-5810-4ed9-b06e-4365070fca35` | **已禁用**（idx `99`） | `1_Mode: 额外API` / `3_UpdateVariable Output: 禁止`。**当前未启用**，说明玩家预设侧使用主接口变量模式。 |
-| `⚙️ 内心话(非user角色)@cancannide` | `prompt_1793598404994_92jrwcs` | **已启用**（idx `81`） | 仅控制正文 `<inner_voice>` 标签，明文写 `数量：只在关键处插入，总计 1-3 条，全文最多 5 行，不要刷屏`。非变量表 10 人刷屏诱因。 |
-| `⚙️ 内心话(全体角色)@cancannide` | `prompt_1793598408979_sdlfqvp` | **已禁用**（idx `80`） | 已关闭，非实机诱因。 |
-| `🧩 战斗指挥@Fiona` | `prompt_1794296015449_9rw556t` | **已启用**（idx `96`） | L52 仅限战斗中发生救命/替挡重伤/背叛等重大行为后更新好感度与 `心里话`，非日常全员刷屏诱因。 |
-| `工作流助手v0.0.58` → 任务 `后台角色` | `example-replica-family`（`tavern_helper.scripts[5]`） | **已禁用**（`enabled: false`） | 虽包含离场角色 `心里话` 与 `<UpdateVariable>` 规则，但 `世界后台引擎v6.5命定版` 默认关闭该任务，非当前实机诱因。 |
-
-**因果定性**：原卡 `[mvu_update]变量更新规则.yaml` 规定 `/关系列表/${角色名}/心里话`「每次回复都需要随实际剧情更新」且未限在场；原卡 `公共函数.ejs` 的离场裁剪白名单又保留了 `心里话` 字段。在本预设 **`🧩 主接口变量@cancannide`** 的 `Coverage Check` 强制逐项复核 `心里话`（`PASS/FAIL→补全`）的压力下，模型将可见的 10 名角色全部纳入每轮更新。
-
-### 2.3 核查项 2：`/事件/群像助手` 拦截排查与 `prompt_order` 结构链路
-
-1. **硬拦截排查结果（阴性）**：
-   - 遍历全部 68 条已启用条目，**未发现**「仅允许更新 `<status_current_variables>` 中已存在路径」「禁止新建未知节点」或否定 `OTHER SPECIFIC REQUIREMENTS` 的硬约束。
-   - `🃏 叙事指导@AOO＆cancannide`（`prompt_1793629460854_e3q7ml4`，已启用，idx `31`）自身仅通过 `setMessageVar('stat_data.事件.卜卦叙事指导', ...)` 写入子节点，不整块覆写 `/事件`。
-   - `can改-变量修改监测`（`tavern_helper.scripts[6]`）的 `monitorRules` 包含 `'事件.**'`，仅监听展示并自动修复坏 JSONPatch，不拦截 `/事件/群像助手`。
-2. **`prompt_order` 与消息后处理重排链路（核心发现）**：
-   - 关键相对位置：`18 worldInfoBefore` → `25 worldInfoAfter` → `27 📚 世界结束`（`<|命定_历史开始|>`）→ `29 chatHistory` → `30 📚 深度二`（`pos=1, d=2, o=0`，`<|命定_深度2分界|>`）→ `32 📚 深度九百`（`pos=1, d=900, o=-1`，`<|命定_深度900分界|>`）→ `33 📚 历史结束`（`<|命定_历史结束|>`）→ **`62 📚 文风结束/深度0~2位置`**（`<VOID_runtime><|命定_运行规则区|></VOID_runtime>`）→ `63~97` 规则/正文协议 → **`98 🧩 主接口变量@cancannide`** → **`107 🧠 Gemini思维链@cancannide`** → `111 📚 最终输出格式@cancannide`。
-   - 运行时，`【命定之诗】消息后处理can改`（`processDestinedMessages`）会抓取 `depth 0~2` 区间（`<|命定_深度2分界|>` 至 `<|命定_历史结束|>`）内的全部 `role === 'system'` 世界书条目，将其搬运并填充进 `62` 号条目的 **`<VOID_runtime>...</VOID_runtime>`** 中。《群像助手》双条目（`pos=4, depth=1, role=0`）只要未在前端被世界书预算截断，最终均落位于 `<VOID_runtime>`。
-3. **导致 `/事件/群像助手` 首次创建容易落空的两处结构性漏读**：
-   - **`🧠 Gemini思维链@cancannide`**（`7ecc16c0-7a77-468f-92e2-8154e508cf2c`，已启用，idx `107`）L148：
-     ```text
-     Step 3: 状态变动与变量
-     READ=<status_current_variables> + <current_calendar_variables> + <虚海规则>.输出生成模块 + 本轮上下文 | MODE=STATE_AND_VARIABLES
-     ```
-     **未将 `<VOID_runtime>` 列入 Step 3 的 `READ=` 来源**（反观 `🧩 事件链兼容` 虽读 `<VOID_runtime>`，但也只限定读取 `<event>`）。
-   - **`🧩 主接口变量@cancannide`**（`85c7f45b-e3b4-430c-bbab-822498d93de2`，已启用，idx `98`）L14：
-     ```text
-     每轮依据<虚海规则>的输出生成模块及 Recorder 审计中的 Variable Plan，输出一个完整的<UpdateVariable>变量更新块。
-     ```
-     叠加 `Write Set` 明确列举 `Changes` + 正文/面板/卡片 + **新闻** + 月历事件 + 占卜叙事指导，模型在审视 `Write Set` 时会优先扫视 `<status_current_variables>` 既有键与 `<虚海规则>.输出生成模块` 提及项（如 `/新闻/阿斯塔利亚快讯/灾害预警` 的陨石快讯），而首次初始化的 `/事件/群像助手` 既不在 `<status_current_variables>` 中，也不在正文面板或 `<虚海规则>.输出生成模块` 里，极易在 Step 3 规划阶段被整体跳过。
-
-### 2.4 核查项 3：CoT XML 标签与 `worldbook/10-adapter.js` `_cotTagGroup` 对照
-
-| 预设条目 | `identifier` | 启用态 | 使用的 CoT 标签 | `10-adapter.js` `_cotTagGroup` 覆盖情况 |
-| :--- | :--- | :---: | :--- | :---: |
-| `🔌 Gemini头部` / `🧠 Gemini思维链@cancannide` / `📚 输出协议` / `🔌 Gemini工具一次调用` | `ecc2c6ea-...` / `7ecc16c0-...` / `dafd56fc-...` / `22349298-...` | **已启用** | **`<recorder_thinking>...</recorder_thinking>`**（外层 `<recorder_output>`） | **未覆盖（漏网）** |
-| `🔌 Claude头部` / `🧠 Claude思维链` / `🔌 Gemini预填充` / `🔌 Gemini非预填充` / `🔌 Gemini工具两次调用` | `043ce90e-...` / `288f30b6-...` 等 | 已禁用 | **`<recorder_thinking>...</recorder_thinking>`**（预填充尾另含 `<think>`） | **`recorder_thinking` 未覆盖**；`think` 已覆盖 |
-| `🧠 Glm思维链` / `🧠 DeepSeek思维链` | `18f79c2d-...` / `4417cb2c-...` | 已禁用 | `<think>...</think>`（及原生 reasoning） | 已覆盖 |
-| 正则 `🧠 03｜ [多余内容]隐藏且不发送` | `extensions.regex_scripts[2]` | **已启用** | `(?:recorder_thinking\|thinking\|think)` | 证实 `recorder_thinking` 为 Prime 1.18+ 一等公开 CoT 标签 |
-
-- **当前实机影响边界**：本预设内启用的脚本 `【命定之诗】思维链美化`（`scripts[1]` L2052/L2302）会在流式与收尾阶段提取 `<recorder_thinking>` 到 `message.extra.reasoning` 并以清洗后正文覆写 `message.mes`，因此**在脚本正常生效时** `ctx.chat[i].mes` 中通常不会残留 `<recorder_thinking>`。但对**未安装或关闭该脚本的 Prime 1.18+ 用户**（仅靠 `🧠 03` 正则隐藏，正则不改 `ctx.chat[i].mes`），`<recorder_thinking>` 内的 `认知边界总审`（批量角色名）与 `Step 2`（战前/战中面板术语）会直接漏入 `_stripCombatNoise` 与 `_stripHiddenBlocks`。
+| 对比维度 | 路线 A（本地端初稿：纯单向静音 + 完结走 I-8） | 路线 B（专属联动位 / 群像接管 `分道` 推进） | 路线 C（双端双向热联动 / 共享推进权） | **路线 D-极简版（首推：两态礼让 + 双总闸护航 + 虚拟冷冻优先）** |
+| :--- | :--- | :--- | :--- | :--- |
+| **架构机制** | 单向读 `剧情` 静音；完结后解除静音，离场走 I-8 / 复用 I-9 | 单切剧情主角专属槽，或由群像接管 `分道: true` 后台推进 | 双端互相探测对方节点，共享或让渡推进权 | 单写者物理隔离、零改任务助手；两态礼让（`upstreamRelease` 释槽 vs `muted` 原地暂停）；终局 2 行总闸真 `+0 Token`；离场 `已完结` 14 天防秒吸 → `v0.2.0` 虚拟冷冻优先 |
+| **主模型注意力开销** | 中低；终局轮仍注入日常基调/在场同步/离场推进，与终局结算争注意力 | 中高；专属槽强推日常分散聚光灯，分道接管致双规则打架 | 高；主模型须同时遵循两套跨路径接力协议 | **最低**；主戏单角让路 + 终局双条目 `+0 Token` + 离场已完结虚拟冷冻 `+0` |
+| **Token 成本** | 较低；但杀青主角凭 `recentBoostRank = 0` 会被秒吸进普通离场池白烧 Token | 高；专属槽高频空转或给史诗独行侠水 2 天小日常 | 高；双向协议头叠加 | **最优**；仅重逢当轮一次性懒求值，非触发轮真 `+0 Token` |
+| **双开冲突率** | 中（存在老熟人进主戏僵尸锁死唯一在场席、杀青秒吸架空 I-8、终局 Patch 拥堵等隐伤） | 高（`分道` 10 日史诗演进与群像 2 日温和日常天然互斥，双真源必分裂） | 极高（单写者边界失守；关掉任一插件即卡死或双写覆盖） | **极低**；只读最外层节点、不复制上游正则状态机，零版本漂移 |
+| **500+ 楼长档体感** | 中上；老队友演完 30 轮大戏醒来复读 30 天前旧目标出戏；独行侠杀青即被拉去写琐事 | 差；打完 6~8 部篇章后 1 个专属槽装不下，没用时又浪费名额 | 脆弱；长档越滚越难排障 | **最佳**；主戏零抢戏、终局零断节奏、独行侠安静沉淀等重逢、留队同伴丝滑归日常、12 部完结篇章全兜底 |
+| **单开无依赖体验** | 100% 独立 | 差（单开/双开逻辑割裂） | 差（强耦合双方版本） | **100% 独立**（双方任意单开零感知、零降级） |
 
 ---
 
-## 3. 拟改清单与玩家精准调整指引
+### 2.2 批次 1（`v0.1.1-test.2`）极简完整规格与落地防踩坑细则
 
-### 3.1 拟改清单
+#### 一、执行顺序、测试门禁红线与两个基础纯函数（`worldbook/10-adapter.js`）
 
-- **当前决策建议：维持 Option 0（本轮无代码改动）**，不改动 `worldbook/40-tpl-update.ejs` 与核心架构。
-- **可选极简兼容项（待 lili 拍板，建议排入下一版本 `v0.1.1` / `v0.2.0` 顺手合入）**：
-  - `worldbook/10-adapter.js`（L150）：在 `_cotTagGroup` 字符串末尾追加 `|recorder_thinking`（+18 字符，兼容未开美化脚本的 Prime 1.18+ Gemini/Claude 用户，无正文 Token 增量）。
-  - `tests/worldbook.test.mjs`：补充 1 条 `<recorder_thinking>` 含战斗词条与离场人名时的剥离回归测试。
+1. **执行顺序铁律**：移除原 `10-adapter.js` L211-253 提前计算的 `_bondMutedSet`，将《任务助手》只读礼让解析整体移至 `_relMap / _relList` 构建完成之后（原 L353 之后），利用已就绪的 `_relMap / _relList` 解析名称并原地回填每条 `rec` 的 `upstreamRelease`、`muted`、`postCloseQuiet`。整块包裹于 `try/catch`，未安装《任务助手》或字段畸形时静默降级为全 `false`。
+2. **测试门禁红线（必守，防挂 `tests/worldbook.test.mjs:122`）**：
+   - `tests/worldbook.test.mjs:122` 存在硬断言：`assert.doesNotMatch(c, /\/事件\/任务情报板|<任务情报板>|任务情报板变量更新协议|任务情报板当前状态|yue-234\/quest-assistant/)`。
+   - **落地要求**：`worldbook/10-adapter.js` 源码与注释中**严禁出现字面量 `/事件/任务情报板`**（其余 4 个禁用串同禁）；代码沿用 `_obj(_evRoot['任务情报板'])`，注释仅写 `任务情报板`。
+3. **安全数值解析纯函数 `_parseFiniteNum(raw)`（严禁裸用 `Number(...)`）**：
+   ```js
+   const _parseFiniteNum = (raw) => {
+     const s = _txt(raw).trim();
+     if (!s) return null;
+     const n = Number(s);
+     return Number.isFinite(n) ? n : null;
+   };
+   ```
+   - 所有上游消息数（`羁绊/待开启.消息数`、`剧情/待开启.消息数`、`前兆.消息数`、`前兆.续接消息数`、`已完结[].结案消息数`、`已结算间章.至消息数`）**一律经 `_parseFiniteNum` 解析**，杜绝 `Number(undefined) -> NaN` 漏静音或 `Number('') / Number(null) -> 0` 误按 0 参算。
+4. **10 行无串台纯函数 `_resolveUpstreamName(raw, allowPrefix)`（留在 `10-adapter.js`，不动 `20-state-gate.js` 函数布局）**：
+   - `raw` 经 `_txt(raw).trim()` 后为空或命中 `_unsafeKeys` → 返回 `''`；
+   - **精确键名优先**：若 `_relMap[s]` 存在 → 返回 `s`；
+   - **单向首段唯一匹配**：仅当 `allowPrefix === true`、`s.length >= 2` 且 `s` 自身**不含分隔符**（`!/[·•・‧･.\s/\\\-（()）]/.test(s)`）时，遍历 `_relList`，将每条 `r.name` 剥去括号后按 `[·•・‧･.\s/\\-]+` 取首段；仅当**恰好唯一命中 1 条** `firstSeg === s` 时返回 `hits[0].name`，0 条或 ≥2 条均返回 `''`。
+   - **所有上游名单同源归一化**：构造 `disabledSet`（`羁绊/已关闭`）、`done100Set`（`羁绊/结案100`）、`retiredSet`（预留 `羁绊/已退场`）时统一存 `_resolveUpstreamName(x, true) || x`；判定 `羁绊/进行中` 与 `羁绊/待开启` 角色时同样先取 `charKey = _resolveUpstreamName(rawChar, true) || rawChar`，消除简全名错位。
 
-### 3.2 可直接发给玩家的精确调整指引（精确到预设条目名）
+---
 
-> 拆完你的 `Prime-1.18-can改v6.5 (1).json` 了，两件事都找到确切位置了，**不用换预设，只要改预设里 2 个条目里的 3 句话**就能直接解决：
->
-> **第 0 步：先一秒验真《群像助手》有没有被 13 MB 世界书预算挤掉**
-> - 你预设里已开 `🧩 主接口变量@cancannide`（关了额外接口），只要你 MVU 插件设置里也没开「使用额外模型更新变量」，就走的是主接口直出。
-> - 发一轮日常消息后打开酒馆**「提示词预览」**，直接 `Ctrl+F` 搜 **`群像状态更新协议`**：
->   - **搜不到**：优先去世界书把《群像助手》两条目勾上**「忽略预算（Ignore Budget）」**或调大酒馆世界书上下文预算（你的 `工坊dlc.json` 有 168 条常驻，很容易被预算挤掉），同时确认当前原卡 `/事件/开启` 不是 `true`。
->   - **搜得到（位于 `<VOID_runtime>` 里）**：照下面两步改预设即可生效。
->
-> **第 1 步：放行 `<VOID_runtime>` 扩展协议（解决 `/事件/群像助手` 首次创建被漏掉）**
-> 1. 打开预设条目 **`🧠 Gemini思维链@cancannide`**，找到 `Step 3: 状态变动与变量` 第一行：
->    - 原文：`READ=<status_current_variables> + <current_calendar_variables> + <虚海规则>.输出生成模块 + 本轮上下文 | MODE=STATE_AND_VARIABLES`
->    - 改为：`READ=<status_current_variables> + <current_calendar_variables> + <虚海规则>.输出生成模块 + <VOID_runtime>中的扩展变量更新协议(OTHER SPECIFIC REQUIREMENTS) + 本轮上下文 | MODE=STATE_AND_VARIABLES`
-> 2. 打开预设条目 **`🧩 主接口变量@cancannide`**，做两处小补全：
->    - 在 `Write Set:` 末尾的 `无则NONE]` 前补一句：`若<VOID_runtime>含扩展变量更新协议（如<群像状态更新协议>等OTHER SPECIFIC REQUIREMENTS），即使目标路径尚未出现在<status_current_variables>中也须一并纳入Write Set；`
->    - 在最下方 `<VOID_output_module id="RECORDER_VARIABLE_UPDATE">` 第一句 `每轮依据<虚海规则>的输出生成模块` 后补：`及<VOID_runtime>中已授权的扩展变量更新协议（OTHER SPECIFIC REQUIREMENTS）`。
->
-> **第 2 步：停掉 10 名离场角色每轮全员爆日常心里话**
-> - 就在刚才打开的 **`🧩 主接口变量@cancannide`** 里，找到 `Coverage Check:` 这一行：
->   - 把其中的 `好感度、心里话` 改为：**`好感度、仅本轮在场或实际互动角色的心里话（离场且本轮无直接互动角色的心里话保持不变，禁止全员每轮脑补刷新）`**。
-> - （注：预设里另一条 `⚙️ 内心话(非user角色)@cancannide` 只管正文里的心理独白块且限 1–3 条，不是变量表 10 人刷屏的元凶，可以保留。）
->
-> **顺手提醒（2 项）**：
-> 1. 建议把 `工坊dlc.json` 里的旧版《群像助手》`v0.1.0-test.3` 升级到正式版 `v0.1.0`（记得关闭或删掉旧版两条目，存档直连兼容）。
-> 2. 你预设里内置的 `工作流助手v0.0.58` 目前在 `世界后台引擎v6.5命定版` 下默认关闭了 `后台角色` 任务，和《群像助手》不冲突；如果以后切换成 `通用版` 开启了 `后台角色`，它俩功能重叠，建议二选一开启。
+#### 二、两档角色礼让 + 一档入池缓释（总计仅 3 个布尔标记）
+
+| 标记 | 覆盖的上游条件（`任务情报板` 下的 `羁绊` 与 `剧情` 节点） | 对活跃池 / 冷却 / 门控的影响 | 解决的真实痛点与避坑点 |
+| :--- | :--- | :--- | :--- |
+| **`rec.upstreamRelease`**（优雅释槽 + 清冷却） | ① **`羁绊/已退场`**（数组，预留兼容 `roadmap.md`）；<br>② **`剧情/进行中`**（`标题 \|\| 主角名` 非空即有效，读 `主角.姓名 \|\| 主角.名字 \|\| 主角名`，`allowPrefix = true`） | ① 同步置 **`rec.muted = true`**；<br>② 若在 `活跃` 中：`20-state-gate.js:82-107` 拆出 `isUpstreamRelease = rel.upstreamRelease`，直接推入 `_retireList`（**绝不推入 `_cooldownAddList`**，不写冷却、不触发全队喘息）；<br>③ 若在 `冷却` 中：`20-state-gate.js:138` 一行并入清理：`if (_activeMap[name] \|\| (_relRawTotal > 0 && (!_relMap[name] \|\| _relMap[name].upstreamRelease)))`（**位于 L151 `cdRel.present` 之前且立刻 `continue`**） | ① 根治老熟人进 25 轮剧情大戏僵尸占死唯一在场席、30 天后杀青诈尸过时旧目标；<br>② 根治已退场角色挂着 `在场: true` 凭残留冷却锁死 `_inPresentTeamGap` 或输出重复 `remove` Patch；<br>③ 角色进剧情大戏顺手清旧冷却，演完回来不吃陈年旧冷却；恢复后自动解禁 |
+| **`rec.muted`**（原地静音暂停） | `rec.upstreamRelease` **OR** 以下任一命中：<br>① **`羁绊/进行中`**（50 档与 **100 档统一原地暂停**，排除 `disabledSet` / `retiredSet` / 100 档已 `done100Set`）；<br>② **`羁绊/待开启`**（无有效进行中羁绊时；`pendMsg = _parseFiniteNum(pending['消息数'])`，`pendMsg === null \|\| _bondProgressMsgCount <= pendMsg + 2` 有效）；<br>③ **`剧情/待开启`**（无有效进行中剧情时；`角色名 \|\| 角色` 非空，`storyPendMsg = _parseFiniteNum(storyPending['消息数'])`，**`storyPendMsg === null \|\| _bondProgressMsgCount <= storyPendMsg + _cfg.storyPendingExpireMsgs`**（默认 `+6`），缺省按未过期对齐 `38-story-state.js:154`）；<br>④ **`剧情/前兆`**（无有效进行中剧情且 `标题 \|\| 引子` 非空；匹配 `主角名 \|\| 主角` (`allowPrefix = true`) 与 `称呼` (`allowPrefix = false`)）：<br>&nbsp;&nbsp;- **非 `擦肩` 前兆**：存在即静音；<br>&nbsp;&nbsp;- **`擦肩` 前兆**（4 行数值窗防永久小黑屋）：`locked === true`，或 `wakeMsg = _parseFiniteNum(omen['续接消息数'])` 非空且 `_bondProgressMsgCount <= wakeMsg + _cfg.storyPendingExpireMsgs`（`+6`），或 `omenMsg = _parseFiniteNum(omen['消息数'])` 为 `null`（刚生成未回填）或 `_bondProgressMsgCount <= omenMsg + _cfg.storyEncounterMuteMsgs`（`+20`） | 原地保留不删档；**`20-state-gate.js:414-415` 的 `_curPresentInPool` 与 `_curAbsentInPool` 公式保持一字不动**；下游全部现存 `!r.muted` / `!e.muted` 门控自动生效 | ① 彻底避免 `_curAbsentInPool = _curActiveCount - _curPresentInPool` 虚增错算与误触满 7 腾挪；<br>② 50/100 档羁绊不误毁老队友已跑到 2~3 阶的日常目标；<br>③ `擦肩` `+20` 窗既完全覆盖 `recentMentionWindow: 16` 防 T+2 秒吸，又在玩家忽略 10 轮后自动解静音，兼容 `v3.13+` 老熟人重逢擦肩；点面板唤醒写 `续接消息数` 后立即重新进 `+6` 静音窗 |
+| **`rec.postCloseQuiet`**（杀青防秒吸，仅限新入池） | 只读 `剧情/已完结`（按数组顺序后覆盖前取各主角最后 1 条 `latest`）与 `剧情/已结算间章`：<br>① **`inAfterglow` 三级优先**（修同日二次回锁 Bug）：<br>&nbsp;&nbsp;- 解析 `closedMsg = _parseFiniteNum(latest.rawClosedMsg)`（须 `closedMsg !== null && closedMsg >= 0`）；若有效：`msgDelta = _bondProgressMsgCount - closedMsg`，`inAfterglow = msgDelta >= 0 && msgDelta < _cfg.storyAfterglowMsgs`（默认 `6`）；<br>&nbsp;&nbsp;- 否则若存在有效 `已结算间章`（`settledId && settledId === latest.id && settledUntil !== null`）：`inAfterglow = _bondProgressMsgCount < settledUntil`；<br>&nbsp;&nbsp;- 两者皆无（真纯世界书无前端用户）才回退：`inAfterglow = Boolean(latest.date && _currentDay && latest.date === _currentDay)`。<br>② **在场同行（`rec.present`）**：`postCloseQuiet = inAfterglow`；<br>③ **离场独行（`!rec.present`）**：`days = (latest.date && _currentDay) ? _diffDays(latest.date, _currentDay) : null`；`postCloseQuiet = inAfterglow \|\| (days !== null && days >= 0 && days < _cfg.storyPostCloseAbsentQuietDays)`（默认 `14` 天）` \|\| (days === null && closedMsg !== null && closedMsg >= 0 && msgDelta >= 0 && msgDelta < _cfg.recentMentionWindow)`（无历法/跨纪元补 16 消息防秒吸） | 仅挂在 `20-state-gate.js:425` `poolCands` 过滤条件追加 `&& !r.postCloseQuiet`，绝不影响已在 `活跃` 中的老角色 | ① 彻底修掉 `已结算间章` 到期被删后掉进 `latest.date === _currentDay` 导致同日二次回锁一整天的 Bug；<br>② 堵死杀青主角凭 `recentBoostRank = 0` 被秒吸进离场 5 席写琐事；<br>③ 兼容无前端纯世界书与无历法/跨纪元存档 |
+
+---
+
+#### 三、终局高潮双总闸真 `+0 Token` 护航 vs 100 档羁绊轻量让位
+
+1. **终局高潮护航（`_storyClimaxQuiet`）**：
+   - **判定（`10-adapter.js`）**：`_storyActiveValid && _normStoryStage(active['阶段']) === '终局' && active['分道'] !== true && !_mainEventActive && !_bondIs100Active`（`_normStoryStage` 对齐 `38-story-state.js`：`/终局|终幕|结局|收束|最终/.test(s)`）。
+   - **落地（仅改 `20-state-gate.js:557-564` 两行总闸，与 `!_inCombat` 同构，中间状态机一字不动）**：
+     ```js
+     const _hasPlotOutput = !_inCombat && !_storyClimaxQuiet && _emitPlot && (_revealList.length > 0 || _showAmbientBeat || _showPostCombatBreather);
+     const _hasUpdateOutput = !_inCombat && !_storyClimaxQuiet && _emitUpdate && (
+       _newEnrollList.length > 0
+       || _dueAdvanceList.length > 0
+       || _presentSyncList.length > 0
+       || _conditionalRevealList.length > 0
+       || _retireList.length > 0
+     );
+     ```
+   - **实效**：终局高潮期通常仅 2~3 轮，双条目 100% 真 `+0 Token`，把末尾 `<UpdateVariable>` 注意力与预算完整留给《任务助手》的终局结算 Patch。
+2. **100 档羁绊轻量让位（`_bondIs100Active`）**：
+   - **判定（`10-adapter.js`）**：有效 `羁绊/进行中` 且 `activeTier === 100`。
+   - **落地（仅改 `20-state-gate.js:545-549` 1 行）**：`_showPresentGoalBeat` 追加 `&& !_bondIs100Active`——100 档终章期间仅压制其他同伴的个人日常挂念，**不冻远方 5 席、不压离场推进**。
+
+---
+
+### 2.3 批次 2（`v0.2.0` MINOR）I-8 未来钩子惰性演化定稿蓝图（已全量排雷）
+
+> 待 `v0.1.1-test.2` 与《任务助手 v3.12》真机稳定后立项；以下已锁死全部 3 处 JSON Patch 防并发/建根约束与搭车消音优化。
+
+1. **核心机制**：
+   - **离场 `已完结` 虚拟冷冻优先**：将批次 1 的 `14 天离场防秒吸` 升级为——离场主角只要其最新 `已完结.id`（按数组顺序后覆盖前取最后 1 条）尚未进入 `/事件/群像助手/已解冻篇章`，默认留在《任务助手》托管的虚拟冷冻室（不占活跃 6 席、`+0 Token`），重逢当轮触发 I-8 一次性懒演化；
+   - **先归并最新、再判去重**：必须先按主角名取数组最后 1 条 `latestByHero[name]`，再判断 `!consumedSet.has(latest.id)`，防止 `v3.13+` 二季消费完后把一季挖出来诈尸；
+   - **在场一直同行提前搭车消音（零额外轮次）**：当某主角 `present === true`、已过 `inAfterglow` 且其 `latest.id` 未在 `已解冻篇章` 时，无需等她抢到在场 1 席入池或熬到 10 天后靠提示词自检——只要本轮本来就有常规更新工作且已具备安全写入条件（见下方约束 ③），直接搭车 `_consumedStoryPiggybackPatch` 静默追加其 `latest.id`；仅保留 1 句提示词兜底应对极少数 10+ 天全程零更新轮的极端情况。
+2. **本地 `印记` 入柜与三处 JSON Patch 防炸硬约束**：
+   - **入柜门槛**：仅 `!e.present && e.stage >= 4 && !e.muted && !e.rel.upstreamRelease && (e.rel.contracted || Math.abs(e.rel.affection) >= 30)` 的正常结案退池轮触发条件入柜；`印记.日` 写死为 `e.lastDay`；容量上限 `10` 条，满载由 JS 按 `非契约优先 > Math.abs(好感度) 升序 > 冻结日最久远` 预算 1 个 `_imprintEvictKey` 附带条件 `remove`；
+   - **防炸约束 ①（`_hasRoot === false` 严格禁发子路径 Patch）**：
+     - 若 `!_hasRoot && _newEnrollList.length > 0`：同轮任何 `已解冻篇章` 一律并入上方单条 `insert /事件/群像助手`，模板中对应的子路径 `u.clearPatchObj` 与 `_consumedStoryPiggybackPatch` **必须包在 `<% if (!_needInitRoot) { %>` 内**；
+     - 若 `!_hasRoot && _newEnrollList.length === 0 && _unfreezeStoryList.length > 0`：单轮至多放行 1 条 `已完结` 解冻，`u.clearPatchObj` 生成单条条件建根 Patch `{ op: 'insert', path: '/事件/群像助手', value: { 版本: 1, 活跃: {}, 已解冻篇章: [u.arcId] } }`；
+   - **防炸约束 ②（`!_hasImprintObj` 首次建键限流防并发覆盖）**：当 `/事件/群像助手/印记` 尚不存在时，`_imprintAddCands` 单轮限流至多 `1` 人（按 `contracted` 优先、次按 `Math.abs(affection)` 降序），杜绝同轮两条 `insert /事件/群像助手/印记` 互相覆盖；
+   - **防炸约束 ③（`!_hasRoot || !_hasConsumedStoryArr` 首次建 `已解冻篇章` 防并发覆盖）**：与 `!_hasImprintObj` 同构——当 `!_hasRoot` 或 `/事件/群像助手/已解冻篇章` 数组尚不存在时，单轮至多放行 **1 条** `已解冻篇章` 写入指令：若本轮存在 `source === 'story'` 的条件解冻（`_unfreezeStoryList` 限流至多 `1` 条），则**跳过同轮 `_consumedStoryPiggybackPatch`**（防同时打印两条 `insert /事件/群像助手/已解冻篇章`）；若本轮无条件解冻，`_consumedStoryPiggybackPatch` 可单条 `insert` 一次性写入全部待消音数组；待 `已解冻篇章` 数组落盘后的后续轮次，再正常并发追加 `/-` 或交集 `replace`；
+   - **零唤醒惰性 GC**：已滚出 `已完结` 的失效 `id` 与已删除/`upstreamRelease` 的孤儿 `印记`，绝不单独唤醒 `40-tpl-update.ejs`，仅在常规更新轮顺带交集清理（空则整键 `remove`）。
+3. **零具象举例 I-8 正式提示词骨架（已核对 `AGENTS.md` 与 `tools/check-repo.mjs` 红线）**：
+
+   `worldbook/30-tpl-plot.ejs` 片段（位于 `重逢自然展露` 之后，受 `_hasPlotOutput` 总闸自动涵盖 `!_inCombat && !_storyClimaxQuiet`）：
+   ```ejs
+   <%_ if (_unfreezeList.length) { _%>
+     久别重逢演化（以果代因：以下临别结果与后续方向仅作幕后底色，台前自然折射为角色当下的神态气质、谈吐见闻、处境细节或手头动向，绝不照念原文报幕；演化须贴合实际流逝时长与角色原有底子，禁止短时间内凭空跨阶暴涨，严禁后台擅自改写公共既成事实或越权终结角色未竟的长远人生线，若方向指向重大变局则落于蓄势已成或正待行动的节点并将关键现场留给 <user> 见证；若当前处于战斗、危机或无暇闲聊则跳过不提，留待后续回合）:
+   <%_ _unfreezeList.forEach((u) => { _%>
+       - <%- u.name %>（<%- u.spanHint %>｜<% if (u.source === 'story') { %>前情落定与去向：<%- u.summary %><% } else { %>临别结果：<%- u.fact %>｜后续方向：<%- u.direction %><% } %>）<% if (u.source === 'story') { %>（若该角色自上次篇章落幕后一直与 <user> 同行未曾分开，则跳过久别演化，仅在变量更新中完成静默归档）<% } %>
+   <%_ }); _%>
+   <%_ } _%>
+   ```
+   JS 本地映射纯抽象 `u.spanHint`：`elapsed === null`（`距上次记档已过一段时日，按上下文体感适度呈现阶段性变化`）、`<= 20`（`别后约 ${elapsed} 天，后续方向初见端倪，气质与处境延续临别印象`）、`<= 180`（`别后约 ${elapsed} 天，沿既定方向已有阶段性进展或经历波折，言行与处境呈现可感变化`）、`> 180`（`别后约 ${elapsed} 天，允许沿既定方向产生显著的处境、身份或立场演变，须严格承接临别底色与现实经历`）。
+
+   `worldbook/40-tpl-update.ejs` 片段（严格遵守上述 3 项防并发/建根约束）：
+   ```ejs
+   <%_ if (_imprintAddCands.length) { _%>
+   - 休眠印记条件归档（以下离场重要角色已结案退池：仅当其本次落定结果属于阶段性人生节点、身份转折、远行历练或重要波折时写入 `/事件/群像助手/印记`，寻常生计琐事跳过不写；`事` ≤20字写落定核心结果，`向` ≤18字写后续去向或未竟方向，`日` 严格沿用所给基准日勿改写）：
+   <%_ _imprintAddCands.forEach((c) => { _%>
+     * <%- c.name %>（落定：<%- c.goal %>｜<%- c.status %>）：`<%- _fmtPatch(c.patchObj) %>`
+   <%_ }); _%>
+   <%_ if (_imprintEvictKey) { _%>
+     * 若本轮实际写入了新印记（印记槽已满），同步移除最旧低优先印记释放容量：`<%- _fmtPatch({ op: 'remove', path: `/事件/群像助手/印记/${_escPtr(_imprintEvictKey)}` }) %>`
+   <%_ } _%>
+   <%_ } _%>
+   <%_ if (_unfreezeList.length) { _%>
+   - 久别重逢演化条件收口（仅当本轮正文已自然展露对应重逢变化，或确认对应篇章主角一直随行需静默消音时执行；若因危机或无暇闲聊未提及则跳过保留<% if (_needInitRoot && _newEnrollList.length) { %>；本轮首次建根时直接将对应 `已解冻篇章` 并入上方单条 `insert /事件/群像助手`，严禁另发子路径 Patch<% } %>）：
+   <%_ _unfreezeList.forEach((u) => { _%>
+     * <%- u.name %><% if (!_needInitRoot || _newEnrollList.length === 0) { %>：`<%- _fmtPatch(u.clearPatchObj) %>`<% } else { %>（并入上方建根对象 `已解冻篇章: [<%- JSON.stringify(u.arcId) %>]`）<% } %>
+   <%_ }); _%>
+   <%_ } _%>
+   <%_ if (!_needInitRoot && _consumedStoryPiggybackPatch) { _%>
+   - 已解冻篇章顺带同步（含一直随行静默消音或已滚出记录的自动清理）：`<%- _fmtPatch(_consumedStoryPiggybackPatch) %>`
+   <%_ } _%>
+   ```
+
+---
+
+## 3. 拟改清单与拆批排期
+
+> **《任务助手》仓库改动量：`0`**（`resolveHeroRelationKey` 与 `已完结[].结案消息数` 经核查均已在 `任务助手/src/storyArc.js` 与 `worldbook/38-story-state.js` 落地）。
+
+### 批次 1：《群像助手》`v0.1.1-test.2`（PATCH，零新增持久态，可直接落盘配合《任务助手 v3.12》开测）
+
+| 相对路径 | 精确行号与改动摘要 |
+| :--- | :--- |
+| `群像助手/worldbook/00-header.ejs` | L4 版本号升至 `v0.1.1-test.2`；`_cfg` 新增 `storyPendingExpireMsgs: 6`、`storyEncounterMuteMsgs: 20`、`storyAfterglowMsgs: 6`、`storyPostCloseAbsentQuietDays: 14`。 |
+| `群像助手/worldbook/10-adapter.js` | ① 移除原 L211-253 提前计算的 `_bondMutedSet`，将上游只读礼让块移至 `_relMap / _relList` 构建完成之后（原 L353 之后）；**源码与注释严禁出现字面量 `/事件/任务情报板`**（防挂 `tests/worldbook.test.mjs:122`）；<br>② 新增 `_parseFiniteNum(raw)`（禁止裸用 `Number(...)`）、10 行 `_resolveUpstreamName(raw, allowPrefix)` 与 `_normStoryStage`，所有上游名单（`已关闭`、`结案100`、`已退场`）统一归一化；<br>③ 产出 `_bondIs100Active`、`_storyClimaxQuiet`（`剧情终局 && !分道 && !_mainEventActive && !_bondIs100Active`），并向每条 `rec` 回填 `upstreamRelease`（`羁绊/已退场 \|\| 剧情/进行中`）、`muted`（含 `50/100 档羁绊`、`羁绊/待开启(+2)`、`剧情/待开启(+6，缺省未过期)`、非擦肩 `剧情/前兆`、以及 `locked / 续接消息数(+6) / 消息数(+20 或缺省)` 数值窗内 `擦肩` 前兆）、`postCloseQuiet`（按数组后覆盖前取最新 `已完结`，三级优先消费 `结案消息数` → `已结算间章` → `结案日 === _currentDay`，无历法离场补 `+16` 消息防秒吸）。 |
+| `群像助手/worldbook/20-state-gate.js` | 全文件仅 5 处极简精准改动（总计 < 15 行，不碰 L414-415 `_curPresentInPool / _curAbsentInPool` 与中间状态机）：<br>① L82-107：拆 `isUpstreamRelease = rel.upstreamRelease` 与 `isNormalRetireDue = !rel.muted && stage >= 4 && ...`；`isRetireDue = isUpstreamRelease \|\| isNormalRetireDue`；仅 `isNormalRetireDue` 入 `_cooldownAddList`；<br>② L138：并入 `upstreamRelease` 一行清冷却：`if (_activeMap[name] \|\| (_relRawTotal > 0 && (!_relMap[name] \|\| _relMap[name].upstreamRelease)))`；<br>③ L425（`poolCands`）：追加 `&& !r.postCloseQuiet`；<br>④ L545-549（`_showPresentGoalBeat`）：追加 `&& !_bondIs100Active`；<br>⑤ L557-564（双总闸 `_hasPlotOutput` / `_hasUpdateOutput`）：各追加 `&& !_storyClimaxQuiet`。 |
+| `群像助手/worldbook/40-tpl-update.ejs` | L57 退池括号说明补 9 字：`、转入专属长线或已退场`。 |
+| `群像助手/tests/worldbook.test.mjs` | 补齐 10 组回归单测：<br>1. `剧情/进行中` 优雅释槽旧活跃角色且不写冷却、同时清理其残留冷却不锁 `_inPresentTeamGap`；<br>2. `50/100 档羁绊` 原地暂停不改 `_curPresentInPool / _curAbsentInPool`，100 档仅压挂念不冻远方池；<br>3. `剧情/待开启(+6)` 有效期、**缺失/`""`/`null` `消息数` 仍按未过期静音**与超期恢复；<br>4. `擦肩` 前兆（含 `称呼` 精确匹配）在 `+20` / 缺 `消息数` / `locked` / `续接消息数(+6)` 窗内静音，超 `+20` 自动解静音防小黑屋；非擦肩前兆存在即静音；<br>5. `_resolveUpstreamName` 同源归一化（`已关闭`/`已退场` 简全互认、单向首段唯一匹配不串台 `艾拉·维斯特` vs `艾拉·克劳德`）；<br>6. `终局 && !分道` 双总闸使 `plot` 与 `update` 均输出空串真 `+0 Token`（含压制 `_presentSyncList`、战后余波与普通退池）；<br>7. `终局 && 分道: true` 及主线/100 档礼让期不误触发 `_storyClimaxQuiet`；<br>8. `羁绊/已退场` 挂着 `在场: true` 且有残留冷却时清池+清冷却、不重复输出 `remove` 且不锁 `_inPresentTeamGap`；<br>9. 杀青防秒吸：优先消费 `结案消息数` 验证 `已结算间章` 到期被删后**不会**同日二次回锁、纯世界书无前端回退当日余韵、`""`/`null` 结案消息数不误算 0、离场 14 天内及无历法 16 消息内不秒吸、超窗解锁；<br>10. 未安装《任务助手》或畸形 `剧情` 节点静默降级（并确保现有测试 1 的禁用字面量门禁全绿）。 |
+| `群像助手/package.json`、`package-lock.json`、`AGENTS.md` | 同步版本 `0.1.1-test.2`；`AGENTS.md` 第 1 节补记对任务情报板 `剧情` 与 `羁绊/已退场` 的只读礼让口径；跑 `npm run build && npm run check`。 |
+
+### 批次 2：《群像助手》`v0.2.0`（MINOR，持久态扩展，待 `v0.1.1` 与《任务助手 v3.12》真机稳定后立项）
+
+- 按第 2.3 节蓝图同步落地 `worldbook/00-header.ejs`、`10-adapter.js`、`20-state-gate.js`、`30-tpl-plot.ejs`、`40-tpl-update.ejs`、`tests/worldbook.test.mjs`、`docs/iteration-backlog.md` 与 `docs/stage0-spec.md`。
 
 ---
 
 ## 4. 未决风险与需 lili 拍板事项
 
-1. **未决外部变量**：
-   - 预设侧已确认走主接口变量模式，但 MVU 插件自身开关（「使用额外模型更新变量」）及 13 MB `工坊dlc.json` 是否在玩家当前上下文预算下发生截断，仍需玩家通过「提示词预览」搜索 `群像状态更新协议` 做最终一步验真。
-2. **需 lili 拍板事项**：
-   - **拍板 1（Option 0 确认）**：确认针对现象 A / B 维持 **Option 0**（不修改 `worldbook/40-tpl-update.ejs`），仅向玩家输出上述精确预设调整指引。
-   - **拍板 2（`recorder_thinking` 兼容排期）**：`worldbook/10-adapter.js` L150 的 `_cotTagGroup` 追加 `|recorder_thinking`（覆盖 Prime 1.18+ Gemini/Claude 通用公开思维链标签）——请选择：
-     - **选项 A（推荐）**：记入 Backlog，随下一次常规迭代（`v0.1.1` / `v0.2.0`）顺手合入并补单测，本次不单独发版；
-     - **选项 B**：现在即立项做 1 行极简修补并发布 `v0.1.1`（需同步递增三处版本号并重跑 `npm run check`）。
+### 4.1 已知边界与残余风险
+1. **无前端纯世界书版《任务助手》的 `已结算间章` 与 `结案消息数` 双缺**：在场余韵自动降级为 `结案日 === _currentDay`，离场仍完整享受 `14` 天防秒吸；仅在无前端且“同日杀青立刻跳至次日并同行”时余韵略短，影响极低。
+2. **终局高潮期顺延 1~2 轮硬清理**：双总闸截断下，若恰好在终局当轮有其他角色被标为 `已退场` 或产生脏键，其 `remove` Patch 会顺延 1~2 轮至终局结案后执行；因 `upstreamRelease` 已置 `muted = true`，期间零展露、零同步、零穿帮。
+3. **老熟人处于 `阶段 4 && !known` 时恰好被点名开启 `剧情/进行中`**：按 `upstreamRelease` 规则直接移出 `活跃`（放弃旧的 20 字小日常结语），避免在 30 轮史诗大戏开幕时强行插播过时琐事，属有意取舍。
+
+### 4.2 需 lili 拍板事项（最终确认）
+
+1. **拍板 1（100 档羁绊的处理口径）**：
+   - **选项 A（多轮评审一致推荐）**：`50/100 档羁绊` 统一**原地静音暂停**（不动 `_curPresentInPool / _curAbsentInPool`、保留她已推到 2~3 阶的日常目标），100 档期间仅压 `_showPresentGoalBeat`（不冻远方 5 席）；仅 `剧情/进行中` 与 `羁绊/已退场` 走 `upstreamRelease`（优雅释槽 + 清冷却）。
+   - **选项 B**：`100 档羁绊` 也并入 `upstreamRelease` 直接释槽清池。
+2. **拍板 2（批次 1 正式开工确认）**：
+   - 确认按本 **v4 终审收口版** 交由本地端落盘 **`群像助手 v0.1.1-test.2`**（《任务助手》仓库 0 改动），并将 I-8 保留至 `v0.2.0`？

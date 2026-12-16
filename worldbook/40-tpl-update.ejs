@@ -47,7 +47,7 @@ _%>
 <%_ }); _%>
 <%_ } _%>
 <%_ if (_retireList.length) { _%>
-- 弧光结案退池（已完成展露、超期归档、角色已移除、清理脏键或满池腾位，本轮移除以释放名额<% if (_cooldownAddList.length) { %>并写入退池冷却，请完整输出下方全部 Patch<% } %>）：
+- 弧光结案退池（已完成展露、超期归档、角色已移除、清理脏键、满池腾位、转入专属长线或已退场，本轮移除以释放名额<% if (_cooldownAddList.length) { %>并写入退池冷却，请完整输出下方全部 Patch<% } %>）：
 <%_ _retireList.forEach((rawKey) => { _%>
   * <%- rawKey %>：`<%- _fmtPatch({ op: 'remove', path: `/事件/群像助手/活跃/${_escPtr(rawKey)}` }) %>`
 <%_ }); _%>
