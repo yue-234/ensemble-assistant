@@ -176,10 +176,11 @@ const _imprintAddCands = _imprintRawCands
   })
   .slice(0, _imprintAddLimit)
   .map((c) => {
+    const freezeDay = (c.elapsed !== null && c.elapsed < 0) ? '' : (c.lastDay || '');
     const valObj = {
       事: '<≤20字阶段4落定核心结果>',
       向: '<≤18字后续去向或未竟方向>',
-      日: c.lastDay || '',
+      日: freezeDay,
     };
     const patchObj = !_hasImprintObj
       ? { op: _imprintPropExists ? 'replace' : 'insert', path: '/事件/群像助手/印记', value: { [c.name]: valObj } }
@@ -192,7 +193,7 @@ const _imprintAddCands = _imprintRawCands
       name: c.name,
       goal: c.goal,
       status: c.status,
-      freezeDay: c.lastDay || '',
+      freezeDay,
       patchObj,
     };
   });

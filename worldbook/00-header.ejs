@@ -1,7 +1,7 @@
 <%_ {
 // 群像助手（Ensemble Assistant）双条目 EJS 世界书单源模板
 // 项目地址：https://github.com/yue-234/ensemble-assistant
-// @ea-version v0.2.0-test.1
+// @ea-version v0.2.0-test.2
 // @ea-role all
 const _eaRole = 'all';
 const _emitPlot = _eaRole !== 'update';
@@ -17,9 +17,15 @@ const _cfg = {
   maxRevealPerTurn: 2,
   mobileCycleDays: 2,
   settledCycleDays: 4,
+  mobileCycleTurns: 12,
+  settledCycleTurns: 20,
   mobileRetireStaleDays: 10,
   settledRetireStaleDays: 14,
   contractedRetireStaleDays: 21,
+  mobileRetireStaleTurns: 36,
+  settledRetireStaleTurns: 50,
+  contractedRetireStaleTurns: 75,
+  legacyNullRetirePerTurn: 1,
   presentStaleDays: 7,
   retireCooldownDays: 5,
   retireCooldownTurns: 12,

@@ -50,6 +50,7 @@ const _retireNameSet = new Set();
 const _cooldownAddList = [];
 const _imprintRawCands = [];
 let _orphanRetireCount = 0;
+let _legacyNullRetireCount = 0;
 
 for (const [rawKey, rawRec] of Object.entries(_activeRaw)) {
   if (_unsafeKeys.has(rawKey)) continue;
@@ -83,10 +84,17 @@ for (const [rawKey, rawRec] of Object.entries(_activeRaw)) {
   const lastDay = _normalizeDay(rawRec['上次推进日']);
   const known = !_isExplicitFalse(rawRec['已获知']);
   const elapsed = (_currentDay && lastDay) ? _diffDays(lastDay, _currentDay) : null;
+  const lastTurnText = _txt(rawRec['上次推进轮']).trim();
+  const parsedLastTurn = /^\d+$/.test(lastTurnText) ? Number(lastTurnText) : null;
+  const hasValidLastTurn = parsedLastTurn !== null && Number.isSafeInteger(parsedLastTurn);
+  const lastTurn = hasValidLastTurn ? parsedLastTurn : null;
+  const turnsElapsed = (hasValidLastTurn && _turnIndex >= lastTurn) ? (_turnIndex - lastTurn) : null;
+  const isClockUnusable = elapsed === null || elapsed < 0;
 
   const cycleDays = type === '流动' ? _cfg.mobileCycleDays : _cfg.settledCycleDays;
-  // 余数满 75% 周期即进 1 步（纯整数写法避免浮点误差：定居 7 天直推 +2，流动 3 天仍守 +1）
-  const advanceSteps = (elapsed !== null && elapsed >= cycleDays)
+  const cycleTurns = type === '流动' ? _cfg.mobileCycleTurns : _cfg.settledCycleTurns;
+  // 余数满 75% 周期即进 1 步（纯整数写法避免浮点误差：定居 7 天直推 +2，流动 3 天仍守 +1；回合提前/无历法/倒退锁死 +1）
+  const advanceSteps = (!isClockUnusable && elapsed >= cycleDays)
     ? Math.max(1, Math.floor((elapsed * 4 + cycleDays) / (cycleDays * 4)))
     : 1;
   const nextStage = Math.min(4, stage + advanceSteps);
@@ -94,11 +102,24 @@ for (const [rawKey, rawRec] of Object.entries(_activeRaw)) {
   const retireStaleDays = rel.contracted
     ? _cfg.contractedRetireStaleDays
     : (type === '流动' ? _cfg.mobileRetireStaleDays : _cfg.settledRetireStaleDays);
+  const retireStaleTurns = rel.contracted
+    ? _cfg.contractedRetireStaleTurns
+    : (type === '流动' ? _cfg.mobileRetireStaleTurns : _cfg.settledRetireStaleTurns);
   const isUpstreamRelease = rel.upstreamRelease;
-  const isNormalRetireDue = !rel.muted && stage >= 4 && (known || (elapsed !== null && elapsed >= retireStaleDays));
+  const isDayRetireDue = !isClockUnusable && elapsed >= retireStaleDays;
+  const isTurnCountRetireDue = isClockUnusable && !rel.present && turnsElapsed !== null && turnsElapsed >= retireStaleTurns;
+  const canLegacyNullRetire = !rel.muted
+    && stage >= 4
+    && !known
+    && isClockUnusable
+    && !rel.present
+    && turnsElapsed === null
+    && _legacyNullRetireCount < _cfg.legacyNullRetirePerTurn;
+  if (canLegacyNullRetire) _legacyNullRetireCount += 1;
+  const isNormalRetireDue = !rel.muted && stage >= 4 && (known || isDayRetireDue || isTurnCountRetireDue || canLegacyNullRetire);
   const isRetireDue = isUpstreamRelease || isNormalRetireDue;
   const stalePresent = !rel.muted && !isRetireDue && rel.present && known && stage < 4
-    && elapsed !== null && elapsed >= _cfg.presentStaleDays;
+    && !isClockUnusable && elapsed >= _cfg.presentStaleDays;
   const entry = {
     rawKey,
     name,
@@ -107,12 +128,16 @@ for (const [rawKey, rawRec] of Object.entries(_activeRaw)) {
     muted: rel.muted,
     type,
     cycleDays,
+    cycleTurns,
     loc: loc || (rel.present ? _worldLoc : '未知地点'),
     stage,
     nextStage,
     goal,
     status,
     lastDay,
+    lastTurn,
+    turnsElapsed,
+    isClockUnusable,
     known,
     elapsed,
     retiring: isRetireDue,

@@ -11,7 +11,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **I-1** | `README.md` 补充主模型能力门槛提示 | `v0.1.0-test.4`（可单独先落，不改 `worldbook/*` 时不升号） | 否 | 高（立即可做） | 已落地（`v0.1.0-test.4`） |
 | **I-2** | 流动 / 定居离场归档宽限分化（`retireStaleDays` 拆分，保契约长宽限） | `v0.1.0-test.4` | 否 | 高（治驻留僵化） | 已落地（`v0.1.0-test.4`） |
-| **I-3** | 离场回合双轨与单日封顶（含日期为 `null` 兜底） | `v0.2.0` MINOR（`stage0-spec 4.1`） | 是（新增 `上次推进轮`） | 高 | 待排期 |
+| **I-3** | 离场回合双轨与单日封顶（含日期为 `null` 兜底） | `v0.2.0` MINOR（`stage0-spec 4.1`） | 是（新增 `上次推进轮`） | 高 | 已落地待测（`v0.2.0-test.2`） |
 | **I-4** | 低好感保底席与远方传闻门控衔接 | `v0.2.0` MINOR（`stage0-spec 4.1`） | 是（新增 `上次传闻日`） | 中 | 待排期 |
 | **I-5** | 可观测性与驻留 / 换队场景压测补齐 | 短期压测入 `v0.1.0-test.4`；面板入 `v1.x`（`stage0-spec 4.3`） | 压测否 / 面板待定 | 中高 | 短期压测已落地（`v0.1.0-test.4`）/ 面板待排期 |
 | **I-6** | 在场席防饿死、冷却回合保底与高频换队两层闭环 | `v0.1.0-test.4` | 否 | 高（治单日/换队死锁） | 已落地（`v0.1.0`） |
@@ -60,7 +60,11 @@
   3. **老存档双 `null` 升级自愈策略（已定案，按阶数分流）**：EJS 无状态，不可在后台静默补写字段。从 `v0.1.x` 升级且处于非标准历法（`elapsed === null && turnsElapsed === null`）的老条目按两类分流（正常历法存档因 `elapsed !== null` 不命中此分支）：
      - `stage < 4`：首次扫描按 `maxAdvancePerTurn` 单轮限流放行一次，借正常推进 Patch 顺带补齐 `上次推进轮` 完成自愈（零额外 Token 成本）；
      - `stage === 4 && !known`：不进 `_dueAdvanceList` 无法借推进补齐，改为单轮限流（如至多 1 人）直接退池收尾，防升级后永久占槽卡死。
-- **涉及文件**：`worldbook/00-header.ejs`、`worldbook/20-state-gate.js`、`worldbook/40-tpl-update.ejs`、`tests/worldbook.test.mjs`、`docs/stage0-spec.md`。
+- **已落地实现与加固要点（`v0.2.0-test.2`，方案 A）**：
+  - 统一新增第 8 标准键 `上次推进轮`（复用全量玩家消息数 `_turnIndex`，`/^\d+$/` 严格非负整数解析，兼容开场白 `0` 轮与拦截脏值）；
+  - 默认阈值：离场推进 `流动 12 轮 / 定居 20 轮`；无历法/倒退 4 阶归档 `流动非契约 36 轮 / 定居非契约 50 轮 / 契约 75 轮`；老存档双 `null` 4 阶退池限流 `1 人/轮`（仅统计真实触发退池条目，加 `!rel.present` 护栏保在场重逢）；
+  - 坚持 `isClockUnusable || lastDay !== _currentDay` 单日封顶，回合提前/无历法/倒退一律锁死 `+1` 格，历法回退入 I-8 `印记` 自动清零脏未来日期。
+- **涉及文件**：`worldbook/00-header.ejs`、`worldbook/20-state-core.js`、`worldbook/22-imprint-unfreeze.js`、`worldbook/25-pool-and-gate.js`、`worldbook/40-tpl-update.ejs`、`tests/05-turn-dual-track-i3.test.mjs`。
 
 ### I-4：低好感保底席与远方传闻门控衔接
 

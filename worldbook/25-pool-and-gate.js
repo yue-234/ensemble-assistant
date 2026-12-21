@@ -67,23 +67,52 @@ const _getSameLocPeers = (selfName, loc) => {
   return peers;
 };
 
-// 2. 离场到期推进（流动满 2 天 / 定居满 4 天，单轮至多 2 节点；纯 JS 静态观望检测）
+// 2. 离场到期推进（天数 OR 跨日高密度回合双轨 + 无历法/倒退纯回合与双 null 自愈，单轮至多 2 节点；纯 JS 静态观望检测）
 const _passiveStallRe = /观望|等待时机|按兵不动|静观其变|原地等待|暂缓|搁置|伺机|尚未动身|犹豫不决|徘徊|待定|无进展/;
 const _concreteActRe = /已完成|已购|已签|已谈妥|已找到|已抵达|已交接|已修好|已制好|已启程|已递交|已筹齐|已成交|已获/;
 const _isStatusStalled = (status) => {
   const s = _txt(status).trim();
   return !!s && _passiveStallRe.test(s) && !_concreteActRe.test(s);
 };
+const _resolveAdvanceMode = (e) => {
+  if (!e.isClockUnusable && e.elapsed >= e.cycleDays) return 'day';
+  if (!e.isClockUnusable && e.elapsed > 0 && e.lastDay !== _currentDay && e.turnsElapsed !== null && e.turnsElapsed >= e.cycleTurns) {
+    return 'turn_early';
+  }
+  if (e.isClockUnusable && e.turnsElapsed !== null && e.turnsElapsed >= e.cycleTurns) return 'turn_only';
+  if (e.isClockUnusable && e.turnsElapsed === null) return 'legacy_null';
+  return '';
+};
+const _formatAdvanceSpan = (e, mode) => {
+  if (mode === 'day') return `已过 ${e.elapsed} 天`;
+  if (mode === 'turn_early') return `已过 ${e.elapsed} 天｜高密度回合提前触发（距上次推进 ${e.turnsElapsed} 轮），须按实际已过天数推进适度进展，勿超出实际时长尺度`;
+  if (mode === 'turn_only') return `无可用日期｜距上次推进 ${e.turnsElapsed} 轮，按局部尺度推进一格`;
+  return '旧档缺日期与轮次，按局部尺度推进一格并补齐轮次';
+};
 const _dueAdvanceList = _activeEntries
-  .filter((e) => {
-    if (e.retiring || e.muted || e.present || e.stage >= 4) return false;
-    if (e.elapsed === null) return false;
-    return e.elapsed >= e.cycleDays;
+  .map((e) => {
+    if (e.retiring || e.muted || e.present || e.stage >= 4) return null;
+    const advanceMode = _resolveAdvanceMode(e);
+    if (!advanceMode) return null;
+    const dayRatio = (!e.isClockUnusable && e.elapsed > 0) ? (e.elapsed / e.cycleDays) : 0;
+    const turnRatio = e.turnsElapsed !== null ? (e.turnsElapsed / e.cycleTurns) : 0;
+    return {
+      ...e,
+      advanceMode,
+      sortRatio: Math.max(dayRatio, turnRatio),
+      spanText: _formatAdvanceSpan(e, advanceMode),
+    };
   })
+  .filter(Boolean)
   .sort((a, b) => {
-    const ratioDiff = (b.elapsed / b.cycleDays) - (a.elapsed / a.cycleDays);
-    if (ratioDiff !== 0) return ratioDiff;
-    return b.elapsed - a.elapsed;
+    if (b.sortRatio !== a.sortRatio) return b.sortRatio - a.sortRatio;
+    const aEl = a.isClockUnusable ? -1 : a.elapsed;
+    const bEl = b.isClockUnusable ? -1 : b.elapsed;
+    if (bEl !== aEl) return bEl - aEl;
+    const aTurns = a.turnsElapsed === null ? -1 : a.turnsElapsed;
+    const bTurns = b.turnsElapsed === null ? -1 : b.turnsElapsed;
+    if (bTurns !== aTurns) return bTurns - aTurns;
+    return a.rel.orderIdx - b.rel.orderIdx;
   })
   .slice(0, _cfg.maxAdvancePerTurn)
   .map((e) => ({
