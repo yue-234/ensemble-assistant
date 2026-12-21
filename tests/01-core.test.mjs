@@ -1,0 +1,1123 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  PLOT_ORDER,
+  UPDATE_ORDER,
+  VERSION,
+  WB_JSON,
+  makeChat,
+  renderBoth,
+  extractJsonPatches,
+} from './helpers.mjs';
+
+test('1. 双条目世界书结构与槽位红线正确', () => {
+  const e0 = WB_JSON.entries['0'];
+  const e1 = WB_JSON.entries['1'];
+  assert.equal(e0.position, 4);
+  assert.equal(e0.role, 0);
+  assert.equal(e0.depth, 1);
+  assert.equal(e0.constant, true);
+  assert.equal(e0.preventRecursion, true);
+  assert.equal(e0.order, PLOT_ORDER);
+  assert.match(VERSION, /^v\d+\.\d+\.\d+(?:-test\.\d+)?$/);
+  assert.equal(e0.comment, `[mvu_plot]群像助手-剧情引导${VERSION}`);
+
+  assert.equal(e1.position, 4);
+  assert.equal(e1.role, 0);
+  assert.equal(e1.depth, 1);
+  assert.equal(e1.constant, true);
+  assert.equal(e1.preventRecursion, true);
+  assert.equal(e1.order, UPDATE_ORDER);
+  assert.equal(e1.comment, `[mvu_plot]群像助手-变量更新${VERSION}`);
+
+  // 命名空间隔离强断言：绝不命中《任务助手》isQuestAssistantEntry() 任一扫描特征（兼容旧/新全版本防误报重复条目）
+  assert.match(e0.content, /\/\/ @ea-version v\d+\.\d+\.\d+(?:-test\.\d+)?\b/);
+  assert.match(e1.content, /\/\/ @ea-version v\d+\.\d+\.\d+(?:-test\.\d+)?\b/);
+  assert.ok(e0.content.includes(`// @ea-version ${VERSION}`));
+  assert.ok(e1.content.includes(`// @ea-version ${VERSION}`));
+  assert.match(e0.content, /\/\/ @ea-role plot\b/);
+  assert.match(e0.content, /const _eaRole = 'plot';/);
+  assert.match(e1.content, /\/\/ @ea-role update\b/);
+  assert.match(e1.content, /const _eaRole = 'update';/);
+  for (const entry of [e0, e1]) {
+    const c = String(entry.content);
+    const title = String(entry.comment);
+    assert.doesNotMatch(c, /\/\/\s*@version\b/i);
+    assert.doesNotMatch(c, /\/\/\s*@role\s+(?:plot|update|all)\b/i);
+    assert.doesNotMatch(c, /const\s+_wbRole\s*=\s*['"](?:plot|update|all)['"]/);
+    assert.doesNotMatch(c, /\/事件\/任务情报板|<任务情报板>|任务情报板变量更新协议|任务情报板当前状态|yue-234\/quest-assistant/);
+    assert.doesNotMatch(title, /任务助手|任务情报板/);
+  }
+});
+
+test('2. 空关系列表与无触发回合严格输出空串（真 +0 Token）', () => {
+  const empty = renderBoth({
+    statData: { 世界: { 时间: '复兴纪元488年-4月-16日-星期四-10:00', 地点: '白鸦镇' }, 关系列表: {}, 事件: {} },
+    nonSysCount: 2,
+  });
+  assert.equal(empty.plot, '');
+  assert.equal(empty.update, '');
+
+  const quiet = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-4月-16日-星期四-10:00', 地点: '白鸦镇' },
+      关系列表: {
+        甲: { 在场: false, 好感度: 50 },
+        乙: { 在场: false, 好感度: 40 },
+        丙: { 在场: false, 好感度: 30 },
+        丁: { 在场: false, 好感度: 20 },
+      },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {
+            甲: { 类型: '定居', 地点: '白鸦镇', 阶段: 1, 目标: '修屋顶', 现状: '买瓦', 上次推进日: '复兴纪元488年-4月-15日', 已获知: true },
+            乙: { 类型: '流动', 地点: '黑沼镇', 阶段: 2, 目标: '护送商队', 现状: '整备', 上次推进日: '复兴纪元488年-4月-15日', 已获知: true },
+            丙: { 类型: '定居', 地点: '王都', 阶段: 1, 目标: '整理旧书', 现状: '分类', 上次推进日: '复兴纪元488年-4月-14日', 已获知: true },
+            丁: { 类型: '定居', 地点: '港城', 阶段: 3, 目标: '扩建摊位', 现状: '谈租约', 上次推进日: '复兴纪元488年-4月-13日', 已获知: true },
+          },
+        },
+      },
+    },
+    nonSysCount: 4,
+  });
+  assert.equal(quiet.plot, '');
+  assert.equal(quiet.update, '');
+});
+
+test('3. 开局首次初始化无冲突路径指令、含完整 7 字段契约与 OTHER SPECIFIC REQUIREMENTS 授权', () => {
+  const { plot, update, all } = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-4月-16日-星期四-14:00', 地点: '银松镇' },
+      关系列表: {
+        普通在场: { 在场: true, 命定契约: false, 好感度: 30, 身份: '酒馆侍女' },
+        契约在场: { 在场: true, 命定契约: true, 好感度: 15, 身份: '游侠' },
+        高好感离场: { 在场: false, 命定契约: true, 好感度: 80, 身份: '铁匠' },
+        隐藏角色: { 在场: true, _隐藏: true, 命定契约: true, 好感度: 100 },
+      },
+      事件: {},
+    },
+    nonSysCount: 2,
+  });
+
+  assert.match(plot, /^<群像动态>[\s\S]*<\/群像动态>$/);
+  assert.match(plot, /同场多名角色时/);
+  assert.match(plot, /领队式交互/);
+  assert.match(plot, /也不刻意用生硬反问收尾/);
+
+  assert.match(update, /^<群像状态更新协议>[\s\S]*<\/群像状态更新协议>$/);
+  assert.match(update, /OTHER SPECIFIC REQUIREMENTS/);
+  assert.match(update, /首次初始化：直接用 1 条 `insert` 创建 `\/事件\/群像助手`/);
+  assert.match(update, /直接并入上方单条 `insert \/事件\/群像助手` 的 `活跃` 内，不另写子路径 Patch/);
+  assert.doesNotMatch(update, /对 `\/事件\/群像助手\/活跃\/<角色名>` 执行 `insert`/);
+  assert.match(update, /对象键固定为 `类型`（仅填 `"定居"` 或 `"流动"`：[^）]+）、`地点`、`阶段`（固定 `1`）、`目标`、`现状`、`上次推进日`（固定 `"复兴纪元488年-4月-16日"`）、`已获知`/);
+  assert.match(update, /\* 契约在场（参考 `类型`：流动（以实际落脚态为准）｜参考 `地点`：银松镇｜身份：游侠｜固定 `已获知`: `true`）/);
+  assert.doesNotMatch(update, /普通在场/);
+  assert.doesNotMatch(update, /高好感离场/);
+  assert.doesNotMatch(update, /隐藏角色/);
+  // @ea-role all 双块输出间有换行分隔，不粘连
+  assert.match(all, /<\/群像动态>\n<群像状态更新协议>/);
+});
+
+test('4. 6 人共用池配额（1 在场 + 5 离场）、平衡填充、排序链路与取消在场借位', () => {
+  // 0 在场 + 1 离场且两侧皆可补 -> 数量更少或相等时优先补在场让身边先活起来
+  const preferPresent = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-4月-16日', 地点: '银松镇' },
+      关系列表: {
+        在场1: { 在场: true, 好感度: 40 },
+        离场1: { 在场: false, 好感度: 50 },
+        离场2: { 在场: false, 好感度: 45 },
+      },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {
+            离场1: { 类型: '定居', 地点: '银松镇', 阶段: 1, 目标: 'B', 现状: 'b', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true },
+          },
+        },
+      },
+    },
+    nonSysCount: 4,
+  });
+  assert.match(preferPresent.update, /\* 在场1（/);
+  assert.doesNotMatch(preferPresent.update, /\* 离场2/);
+
+  // 1 在场 + 0 离场 -> 优先补离场以保持平衡；同时测排序：affection=20 优先于 19，同好感 hasBg 优先
+  const balanceRes = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-4月-16日', 地点: '银松镇' },
+      关系列表: {
+        在场1: { 在场: true, 好感度: 60 },
+        在场2: { 在场: true, 命定契约: true, 好感度: 95 },
+        离场低好感: { 在场: false, 好感度: '19', 背景故事: '有背景' },
+        离场无背景: { 在场: false, 好感度: '20' },
+        离场有背景: { 在场: false, 好感度: '20', 背景故事: '守林人出身' },
+      },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {
+            在场1: { 类型: '定居', 地点: '银松镇', 阶段: 1, 目标: 'A', 现状: 'a', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true },
+          },
+        },
+      },
+    },
+    nonSysCount: 4,
+  });
+  assert.match(balanceRes.update, /\* 离场有背景（/);
+  assert.doesNotMatch(balanceRes.update, /\* 离场无背景/);
+  assert.doesNotMatch(balanceRes.update, /\* 在场2/);
+
+  // 1 在场 + 0 离场，全场无离场候选 -> 严守 1 在场配额，取消借位，严格留白 +0 Token
+  const noBorrowCap = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-4月-16日', 地点: '银松镇' },
+      关系列表: {
+        在场1: { 在场: true, 好感度: 60 },
+        在场2: { 在场: true, 好感度: 55 },
+        在场3: { 在场: true, 好感度: 40, 身份: '学者' },
+      },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {
+            在场1: { 类型: '定居', 地点: '银松镇', 阶段: 1, 目标: 'A', 现状: 'a', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true },
+          },
+        },
+      },
+    },
+    nonSysCount: 4,
+  });
+  assert.equal(noBorrowCap.update, '');
+
+  // 0 在场 + 5 离场且无在场候选，离场已达 5 席上限时不反占在场保留位
+  const noAbsentBorrow = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-4月-16日', 地点: '银松镇' },
+      关系列表: {
+        离场1: { 在场: false, 好感度: 50 },
+        离场2: { 在场: false, 好感度: 45 },
+        离场3: { 在场: false, 好感度: 40 },
+        离场4: { 在场: false, 好感度: 35 },
+        离场5: { 在场: false, 好感度: 30 },
+        离场6: { 在场: false, 好感度: 25 },
+      },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {
+            离场1: { 类型: '定居', 地点: '银松镇', 阶段: 1, 目标: 'B', 现状: 'b', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true },
+            离场2: { 类型: '定居', 地点: '银松镇', 阶段: 1, 目标: 'C', 现状: 'c', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true },
+            离场3: { 类型: '定居', 地点: '银松镇', 阶段: 1, 目标: 'D', 现状: 'd', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true },
+            离场4: { 类型: '定居', 地点: '银松镇', 阶段: 1, 目标: 'E', 现状: 'e', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true },
+            离场5: { 类型: '定居', 地点: '银松镇', 阶段: 1, 目标: 'F', 现状: 'f', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true },
+          },
+        },
+      },
+    },
+    nonSysCount: 4,
+  });
+  assert.equal(noAbsentBorrow.update, '');
+});
+
+test('5. 离场非契约透传喜爱/短背景/优先带位置资产，绝不泄露 _隐藏 资产', () => {
+  const longBg = '一二三四五六七八九十'.repeat(8);
+  const { update } = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-4月-16日', 地点: '王都' },
+      关系列表: {
+        离场老板娘: {
+          在场: false,
+          命定契约: false,
+          好感度: 45,
+          身份: '铁匠铺店主',
+          喜爱: '红酒、锻造古谱',
+          背景故事: longBg,
+          资产: {
+            秘密金库: { 位置: '地下密室', _隐藏: true },
+            旧马车: { 位置: '' },
+            备胎零件箱: { 位置: '' },
+            炉火工坊: { 位置: '黑沼镇东街', _隐藏: false },
+          },
+        },
+      },
+      事件: {},
+    },
+    nonSysCount: 4,
+  });
+
+  // 即使带位置的资产排在第 4 位，仍能正确提取为参考地点并优先展示在摘要前 2 项中
+  assert.match(update, /参考 `地点`：黑沼镇东街/);
+  assert.match(update, /喜爱：红酒、锻造古谱/);
+  assert.match(update, /背景摘录：.{60}…/);
+  assert.match(update, /名下资产：炉火工坊（黑沼镇东街）、旧马车/);
+  assert.doesNotMatch(update, /秘密金库/);
+  assert.doesNotMatch(update, /地下密室/);
+  assert.doesNotMatch(update, /备胎零件箱/);
+  assert.match(update, /固定 `已获知`: `false`/);
+
+  // 已缔结契约的离场角色不重复透传摘要
+  const contractedRes = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-4月-16日', 地点: '王都' },
+      关系列表: {
+        契约离场: {
+          在场: false,
+          命定契约: true,
+          好感度: 90,
+          身份: '骑士',
+          喜爱: '黑茶',
+          背景故事: '曾守卫北境要塞多年',
+          资产: { 庄园: { 位置: '北境' } },
+        },
+      },
+      事件: {},
+    },
+    nonSysCount: 4,
+  });
+  assert.doesNotMatch(contractedRes.update, /喜爱：/);
+  assert.doesNotMatch(contractedRes.update, /背景摘录：/);
+  assert.doesNotMatch(contractedRes.update, /名下资产：/);
+});
+
+test('6. 离场分周期推进（流动 2 天 / 定居 4 天）与 75% 进位多阶步进，单轮硬顶 2 节点，跨纪元与时间倒退安全忽略', () => {
+  const { update } = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-4月-20日', 地点: '王都' },
+      关系列表: {
+        流动到期A: { 在场: false },
+        流动未满: { 在场: false },
+        定居到期B: { 在场: false },
+        流动超久C: { 在场: false },
+        跨纪元D: { 在场: false },
+        倒退E: { 在场: false },
+      },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {
+            流动到期A: { 类型: '流动', 地点: '港城', 阶段: 1, 目标: '找船', 现状: '打听', 上次推进日: '复兴纪元488年-4月-18日', 已获知: true },
+            流动未满: { 类型: '流动', 地点: '港城', 阶段: 1, 目标: '买药', 现状: '比价', 上次推进日: '复兴纪元488年-4月-19日', 已获知: true },
+            定居到期B: { 类型: '定居', 地点: '黑沼镇', 阶段: 2, 目标: '修坊', 现状: '备料', 上次推进日: '复兴纪元488年-4月-10日', 已获知: true },
+            流动超久C: { 类型: '流动', 地点: '边城', 阶段: 2, 目标: '寻人', 现状: '追踪', 上次推进日: '复兴纪元488年-4月-14日', 已获知: true },
+            跨纪元D: { 类型: '流动', 地点: '古遗迹', 阶段: 1, 目标: '考古', 现状: '待定', 上次推进日: '旧神纪元488年-4月-01日', 已获知: true },
+            倒退E: { 类型: '流动', 地点: '边城', 阶段: 1, 目标: '休整', 现状: '待定', 上次推进日: '复兴纪元488年-4月-25日', 已获知: true },
+          },
+        },
+      },
+    },
+    nonSysCount: 4,
+  });
+
+  assert.match(update, /本轮离场到期推进/);
+  assert.match(update, /仅对已有标准键按子路径用 `replace`、标准键缺失时用 `insert`/);
+  assert.match(update, /\* 流动超久C（流动｜地点：边城｜阶段 2 → 4｜目标：寻人｜现状：追踪｜已过 6 天｜同地活跃：倒退E（休整））/);
+  assert.match(update, /\* 定居到期B（定居｜地点：黑沼镇｜阶段 2 → 4｜.*｜已过 10 天）/);
+  assert.match(update, /已有活跃角色：流动到期A、流动未满、定居到期B、流动超久C、跨纪元D、倒退E/);
+  assert.doesNotMatch(update, /\* 流动到期A/);
+  assert.doesNotMatch(update, /\* 流动未满/);
+  assert.doesNotMatch(update, /\* 跨纪元D/);
+  assert.doesNotMatch(update, /\* 倒退E/);
+  assert.doesNotMatch(update, /观望|暂缓/);
+});
+
+test('7. 在场角色冻结后台走表 + 降频防常驻 + 末条用户消息提及唤醒极简瘦身同步', () => {
+  const statData = {
+    世界: { 时间: '复兴纪元488年-5月-20日', 地点: '王都' },
+    关系列表: {
+      随行骑士: { 在场: true, 好感度: 70 },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          随行骑士: { 类型: '流动', 地点: '王都', 阶段: 2, 目标: '重铸配剑', 现状: '寻找秘银', 上次推进日: '复兴纪元488年-4月-01日', 已获知: true },
+        },
+      },
+    },
+  };
+
+  // 非节拍轮且用户未点名 -> 冻结走表且严格空串 +0 Token
+  const silentTurn = renderBoth({ statData, nonSysCount: 4, lastUserMes: '我先去集市买几瓶药水。' });
+  assert.equal(silentTurn.plot, '');
+  assert.equal(silentTurn.update, '');
+
+  // 非节拍轮但用户点名 -> 精准唤醒极简瘦身同步，强调按子路径 replace 不整块覆写
+  const mentionedTurn = renderBoth({ statData, nonSysCount: 4, lastUserMes: '随行骑士，我们去铁匠铺看看秘银吧。' });
+  assert.equal(mentionedTurn.plot, '');
+  assert.doesNotMatch(mentionedTurn.update, /本轮离场到期推进/);
+  assert.doesNotMatch(mentionedTurn.update, /演进风格/);
+  assert.doesNotMatch(mentionedTurn.update, /公共事实一致性/);
+  assert.match(mentionedTurn.update, /按 `\/事件\/群像助手\/活跃\/<角色名>\/<字段>` 子路径用 `replace` 更新 `阶段`\/`现状`（覆写原值 ≤30字，省去角色名主语，单句短语写核心结果与动向，不追加历史）\/`地点`/);
+  assert.match(mentionedTurn.update, /严禁整块覆写角色对象，严禁半途改写已定的 `目标`/);
+  assert.match(mentionedTurn.update, /仅重逢提及后台近况不视为新进展/);
+
+  // 节拍轮（turn 1）即使未点名也正常放行极简同步
+  const beatTurn = renderBoth({ statData, nonSysCount: 2, lastUserMes: '今天天气不错。' });
+  assert.match(beatTurn.plot, /群像基调:/);
+  assert.match(beatTurn.update, /在场目标按需同步/);
+  assert.doesNotMatch(beatTurn.update, /演进风格/);
+});
+
+test('8. 重逢自然展露 + 特殊字符（" \\ / ~）角色名 JSON.parse 强校验 + 字符串 "false" 兼容', () => {
+  const specialName = '莉娜"红狐"\\A/B~1';
+  const { plot, update } = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-4月-20日', 地点: '王都' },
+      关系列表: {
+        [specialName]: { 在场: true, 好感度: 60 },
+      },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {
+            [specialName]: { 类型: '定居', 地点: '王都', 阶段: 3, 目标: '盘下拐角店面', 现状: '已签草约正筹备招牌', 上次推进日: '复兴纪元488年-4月-18日', 已获知: 'false' },
+          },
+        },
+      },
+    },
+    nonSysCount: 4,
+  });
+
+  assert.match(plot, /重逢自然展露（以果代因/);
+  assert.ok(plot.includes(`${specialName}（目标：盘下拐角店面）：已签草约正筹备招牌`));
+  assert.doesNotMatch(plot, /阶段3\/4/);
+  assert.doesNotMatch(plot, /群像基调:/);
+  assert.doesNotMatch(plot, /在场角色手头挂念/);
+
+  // 提取输出的 Patch 字符串并实际 JSON.parse 验证 100% 合法 JSON 与精准 RFC 6902 路径
+  const patches = extractJsonPatches(update);
+  assert.equal(patches.length, 1);
+  assert.deepEqual(patches[0], {
+    op: 'replace',
+    path: '/事件/群像助手/活跃/莉娜"红狐"\\A~1B~01/已获知',
+    value: true,
+  });
+  assert.doesNotMatch(update, /演进风格/);
+});
+
+test('9. 结案退池、阶段 >4 夹紧与脏键自愈（空格 key / 非对象值 / 孤儿），且原卡空关系列表时不误删', () => {
+  const { update } = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-6月-01日', 地点: '王都' },
+      关系列表: {
+        超阶角色: { 在场: false },
+        超期未见完结: { 在场: false },
+        未超期完结: { 在场: false },
+        被隐藏角色: { 在场: false, _隐藏: true },
+        排队新人: { 在场: true, 好感度: 90 },
+      },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {
+            超阶角色: { 类型: '定居', 地点: '王都', 阶段: 5, 目标: 'T1', 现状: 'S1', 上次推进日: '复兴纪元488年-5月-30日', 已获知: true },
+            超期未见完结: { 类型: '流动', 地点: '北境', 阶段: 4, 目标: 'T2', 现状: 'S2', 上次推进日: '复兴纪元488年-4月-20日', 已获知: false },
+            未超期完结: { 类型: '流动', 地点: '南港', 阶段: 4, 目标: 'T3', 现状: 'S3', 上次推进日: '复兴纪元488年-5月-25日', 已获知: false },
+            被隐藏角色: { 类型: '定居', 地点: '王都', 阶段: 2, 目标: 'T4', 现状: 'S4', 上次推进日: '复兴纪元488年-5月-01日', 已获知: true },
+            '脏空格键 ': { 类型: '定居', 地点: '王都', 阶段: 1, 目标: 'X', 现状: 'x', 上次推进日: '复兴纪元488年-5月-01日', 已获知: true },
+            '': { 类型: '定居', 地点: '王都', 阶段: 1, 目标: 'Empty', 现状: 'empty', 上次推进日: '复兴纪元488年-5月-01日', 已获知: true },
+            损坏值键: 'corrupted-string',
+          },
+        },
+      },
+    },
+    nonSysCount: 4,
+  });
+
+  const patches = extractJsonPatches(update);
+  const paths = patches.map((p) => `${p.op}:${p.path}`);
+  assert.ok(paths.includes('remove:/事件/群像助手/活跃/超阶角色'));
+  assert.ok(paths.includes('remove:/事件/群像助手/活跃/超期未见完结'));
+  assert.ok(paths.includes('remove:/事件/群像助手/活跃/被隐藏角色'));
+  assert.ok(paths.includes('remove:/事件/群像助手/活跃/脏空格键 '));
+  assert.ok(paths.includes('remove:/事件/群像助手/活跃/'));
+  assert.ok(paths.includes('remove:/事件/群像助手/活跃/损坏值键'));
+  assert.ok(!paths.includes('remove:/事件/群像助手/活跃/未超期完结'));
+  // 首次结案退池合并创建 /事件/群像助手/冷却，且只写入正常结案角色（不写入被隐藏/脏键）
+  const cooldownInitPatch = patches.find((p) => p.op === 'insert' && p.path === '/事件/群像助手/冷却');
+  assert.ok(cooldownInitPatch);
+  assert.deepEqual(cooldownInitPatch.value, {
+    超阶角色: { 日: '复兴纪元488年-6月-1日', 轮: 2 },
+    超期未见完结: { 日: '复兴纪元488年-6月-1日', 轮: 2 },
+  });
+  assert.doesNotMatch(update, /本轮新入池起念/);
+  assert.doesNotMatch(update, /演进风格/);
+  assert.doesNotMatch(update, /公共事实一致性/);
+
+  // 活跃池存在同名损坏非对象键且尚有空位时，本轮仅清理损坏键，绝不与同名角色入池产生 insert + remove 同路径冲突
+  const sameNameCorrupt = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-6月-01日', 地点: '王都' },
+      关系列表: {
+        损坏同名人: { 在场: true, 好感度: 95 },
+      },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {
+            损坏同名人: 'corrupted-string',
+          },
+        },
+      },
+    },
+    nonSysCount: 4,
+  });
+  const sameNamePatches = extractJsonPatches(sameNameCorrupt.update);
+  assert.deepEqual(sameNamePatches, [{ op: 'remove', path: '/事件/群像助手/活跃/损坏同名人' }]);
+  assert.doesNotMatch(sameNameCorrupt.update, /本轮新入池起念/);
+
+  // 当关系列表为空（异常态）时，不误删原本合法的活跃池角色
+  const emptyRelGuard = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-6月-01日', 地点: '王都' },
+      关系列表: {},
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {
+            旧角色: { 类型: '定居', 地点: '王都', 阶段: 2, 目标: 'T', 现状: 'S', 上次推进日: '复兴纪元488年-5月-30日', 已获知: true },
+          },
+        },
+      },
+    },
+    nonSysCount: 4,
+  });
+  assert.equal(emptyRelGuard.update, '');
+});
+
+test('10. 原卡主线进行中暂缓新入池，但保留在场节拍生活感', () => {
+  const { plot, update } = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-4月-16日', 地点: '王都' },
+      关系列表: {
+        随行伙伴: { 在场: true, 好感度: 80 },
+      },
+      事件: {
+        开启: true,
+        结束: false,
+      },
+    },
+    nonSysCount: 2,
+  });
+
+  assert.match(plot, /群像基调:/);
+  assert.equal(update, '');
+});
+
+test('11. 防御性只读礼让《任务助手》：进行中压制待开启、已关闭/结案100不误静音、待开启超期恢复', () => {
+  // 场景 A：仅存在待开启，测 <= +2 静音与 > +2 过期恢复
+  const pendingOnlyStat = {
+    世界: { 时间: '复兴纪元488年-4月-16日', 地点: '王都' },
+    关系列表: { 待开启角色: { 在场: true, 好感度: 60 } },
+    事件: {
+      任务情报板: {
+        羁绊: { 待开启: { 角色: '待开启角色', 档位: 50, 消息数: '10' } },
+      },
+    },
+  };
+  const mutedRes = renderBoth({ statData: pendingOnlyStat, nonSysCount: 12, sysCount: 5 });
+  assert.equal(mutedRes.plot, '');
+  assert.equal(mutedRes.update, '');
+
+  const expiredRes = renderBoth({ statData: pendingOnlyStat, nonSysCount: 13, sysCount: 5 });
+  assert.match(expiredRes.update, /\* 待开启角色/);
+
+  // 场景 B：进行中有效时压制残留待开启；已关闭与结案100不再误静音
+  const complexBondStat = {
+    世界: { 时间: '复兴纪元488年-4月-16日', 地点: '王都' },
+    关系列表: {
+      进行中角色: { 在场: true, 好感度: 80 },
+      残留待开启角色: { 在场: true, 好感度: 60 },
+      已关闭角色: { 在场: true, 好感度: 90 },
+    },
+    事件: {
+      任务情报板: {
+        羁绊: {
+          已关闭: ['已关闭角色'],
+          进行中: { 角色: '进行中角色', 档位: 50 },
+          待开启: { 角色: '残留待开启角色', 档位: 50, 消息数: '10' },
+        },
+      },
+    },
+  };
+  const suppressedRes = renderBoth({ statData: complexBondStat, nonSysCount: 10 });
+  // 已关闭角色不被静音且好感最高优先入池；若已关闭在池，残留待开启角色也未被误静音
+  assert.match(suppressedRes.update, /\* 已关闭角色/);
+  assert.doesNotMatch(suppressedRes.update, /进行中角色/);
+
+  // 场景 C：100 档已在结案100列表中的残留不静音；结构损坏静默降级
+  const done100Stat = {
+    世界: { 时间: '复兴纪元488年-4月-16日', 地点: '王都' },
+    关系列表: { 终章完结角色: { 在场: true, 好感度: 100 } },
+    事件: {
+      任务情报板: {
+        羁绊: {
+          结案100: ['终章完结角色'],
+          进行中: { 角色: '终章完结角色', 档位: 100 },
+        },
+      },
+    },
+  };
+  assert.match(renderBoth({ statData: done100Stat, nonSysCount: 2 }).update, /\* 终章完结角色/);
+
+  const malformedRes = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-4月-16日', 地点: '王都' },
+      关系列表: { 正常角色: { 在场: true, 好感度: 40 } },
+      事件: { 任务情报板: 'invalid-structure' },
+    },
+    nonSysCount: 2,
+  });
+  assert.match(malformedRes.update, /\* 正常角色/);
+});
+
+test('12. 纯楼层节拍规律 + Swipe 重 roll 100% 一致性（含开场白与无开场白，末条锁用户消息）', () => {
+  const statData = {
+    世界: { 时间: '复兴纪元488年-4月-16日', 地点: '王都' },
+    关系列表: {
+      同伴A: { 在场: true, 好感度: 50 },
+      同伴B: { 在场: true, 好感度: 40 },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          同伴A: { 类型: '定居', 地点: '王都', 阶段: 1, 目标: 'G1', 现状: 'S1', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true },
+          同伴B: { 类型: '定居', 地点: '王都', 阶段: 1, 目标: 'G2', 现状: 'S2', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true },
+        },
+      },
+    },
+  };
+
+  // 第 1~7 轮（含开场白）：精确在第 1、4、7 轮命中节拍
+  const hits = [2, 4, 6, 8, 10, 12, 14].map((n) => renderBoth({ statData, nonSysCount: n }).plot !== '');
+  assert.deepEqual(hits, [true, false, false, true, false, false, true]);
+
+  // 关键回归（H1）：第 1 轮首 roll（nonSysCount=2，末条 U1）vs Swipe 重 roll（nonSysCount=3，末条为旧 AI1）
+  const firstRollT1 = renderBoth({
+    statData,
+    nonSysCount: 2,
+    lastUserMes: '同伴A，早上好。',
+  });
+  const swipeRollT1 = renderBoth({
+    statData,
+    nonSysCount: 3,
+    lastUserMes: '同伴A，早上好。',
+    lastAiMes: '（即将被覆盖的旧AI回复里提到了同伴B）',
+  });
+  assert.equal(swipeRollT1.plot, firstRollT1.plot);
+  assert.equal(swipeRollT1.update, firstRollT1.update);
+
+  // 非节拍第 2 轮首 roll（nonSysCount=4）vs Swipe 重 roll（nonSysCount=5）：旧 AI 回复里含同伴B 绝不误唤醒同伴B
+  const firstRollT2 = renderBoth({
+    statData,
+    nonSysCount: 4,
+    lastUserMes: '同伴A，看看这个。',
+  });
+  const swipeRollT2 = renderBoth({
+    statData,
+    nonSysCount: 5,
+    lastUserMes: '同伴A，看看这个。',
+    lastAiMes: '旧回复顺口提到了同伴B。',
+  });
+  assert.equal(firstRollT2.plot, '');
+  assert.equal(swipeRollT2.plot, '');
+  assert.equal(swipeRollT2.update, firstRollT2.update);
+  assert.match(swipeRollT2.update, /\* 同伴A/);
+  assert.doesNotMatch(swipeRollT2.update, /\* 同伴B/);
+
+  // 无开场白场景：第 1 轮首 roll（[U1], len=1）与 Swipe（[U1, AI1], len=2）同样 100% 一致
+  const noGreetFirst = renderBoth({ statData, nonSysCount: 1, hasGreeting: false, lastUserMes: '你好' });
+  const noGreetSwipe = renderBoth({ statData, nonSysCount: 2, hasGreeting: false, lastUserMes: '你好', lastAiMes: '旧回复' });
+  assert.equal(noGreetFirst.plot !== '', true);
+  assert.equal(noGreetSwipe.plot, noGreetFirst.plot);
+  assert.equal(noGreetSwipe.update, noGreetFirst.update);
+});
+
+test('13. 根对象存在但缺失「活跃」容器时，单条合并补建且无冲突子路径指令', () => {
+  const { update } = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-4月-16日', 地点: '王都' },
+      关系列表: { 伙伴甲: { 在场: true, 好感度: 50 } },
+      事件: { 群像助手: { 版本: 1 } },
+    },
+    nonSysCount: 4,
+  });
+  assert.match(update, /补建活跃容器：用 1 条 `insert` 创建 `\/事件\/群像助手\/活跃`/);
+  assert.match(update, /直接并入上方单条 `insert \/事件\/群像助手\/活跃` 内，不另写子路径 Patch/);
+  assert.match(update, /\* 伙伴甲/);
+});
+
+test('14. 字符串化 stat_data 与缺失 SillyTavern 上下文时稳健降级不报错', () => {
+  const jsonStr = JSON.stringify({
+    世界: { 时间: '复兴纪元488年-4月-16日', 地点: '港城' },
+    关系列表: { 旅人乙: { 在场: false, 职业: '旅人' } },
+    事件: {},
+  });
+  const ok = renderBoth({ statData: jsonStr, noST: true });
+  assert.equal(ok.plot, '');
+  assert.match(ok.update, /\* 旅人乙（参考 `类型`：流动（以实际落脚态为准）/);
+
+  const broken = renderBoth({ statData: '{bad-json', noST: true });
+  assert.equal(broken.plot, '');
+  assert.equal(broken.update, '');
+});
+
+test('15. 第 2 轮已建根与活跃容器时，声明已有成员、严禁整块覆写、输出单人子路径 Patch 模板并保留在场原类型/已获知', () => {
+  const { plot, update } = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-4月-9日-星期二-09:52', 地点: '风车镇-东街' },
+      关系列表: {
+        '米莉安·温德姆': { 在场: true, 命定契约: false, 好感度: 40, 身份: '伯爵千金' },
+        '德莱恩·托尔': { 在场: false, 命定契约: false, 好感度: 30, 身份: '酒商行会核验官', 资产: { 核验小间: { 位置: '风车镇-酒商行会' } } },
+      },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {
+            '米莉安·温德姆': {
+              类型: '定居',
+              地点: '风车镇-主街',
+              阶段: 1,
+              目标: '记下大风车风声乐谱并攒够旅费',
+              现状: '正在对照早市物价',
+              上次推进日: '复兴纪元488年-4月-9日',
+              已获知: true,
+            },
+          },
+        },
+      },
+    },
+    nonSysCount: 4,
+    lastUserMes: '我们带米莉安·温德姆去东街点心铺逛早市。',
+  });
+
+  assert.equal(plot, '');
+  assert.match(update, /当前状态：`\/事件\/群像助手` 与 `\/事件\/群像助手\/活跃` 已存在（已有活跃角色：米莉安·温德姆）；严禁再对 `\/事件\/群像助手` 或 `\/事件\/群像助手\/活跃` 执行整块 `insert` 或 `replace`/);
+  assert.match(update, /按下方各角色对应的子路径 `insert` 模板单独写入，严禁改为整块写入 `\/事件\/群像助手`/);
+  assert.match(update, /\* 米莉安·温德姆（定居｜阶段 1\/4｜已获知：true｜目标：/);
+  assert.match(update, /严禁整块覆写角色对象，严禁半途改写已定的 `目标` 或连带改动未提及的 `类型`、`已获知` 等原字段/);
+
+  assert.match(update, /阶段 `1→4` 依次对应起念筹备、着手推进、关键进展或波折、目标彻底落定，同日日常小进展仅更新 `现状`、不因琐事连续跳阶/);
+
+  const patches = extractJsonPatches(update);
+  assert.equal(patches.length, 1);
+  assert.equal(patches[0].op, 'insert');
+  assert.equal(patches[0].path, '/事件/群像助手/活跃/德莱恩·托尔');
+  assert.deepEqual(Object.keys(patches[0].value), ['类型', '地点', '阶段', '目标', '现状', '上次推进日', '已获知']);
+  assert.equal(patches[0].value['类型'], '<定居或流动>');
+  assert.equal(patches[0].value['阶段'], 1);
+  assert.equal(patches[0].value['上次推进日'], '复兴纪元488年-4月-9日');
+  assert.equal(patches[0].value['已获知'], false);
+});
+
+test('16. 贵族千金/未明确角色不硬塞定居默认值，模板提供实体锚点准则与双选占位', () => {
+  const { update } = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-4月-16日', 地点: '风车镇' },
+      关系列表: {
+        在场旅人: { 在场: true, 好感度: 50, 身份: '伯爵千金' },
+        待定新客: { 在场: false, 好感度: 30, 身份: '贵族' },
+      },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {
+            在场旅人: { 类型: '流动', 地点: '风车镇', 阶段: 1, 目标: 'G', 现状: 'S', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true },
+          },
+        },
+      },
+    },
+    nonSysCount: 4,
+  });
+
+  assert.match(update, /在当地拥有固定居所、店铺、工坊或任职机构者填 `"定居"`；外地来客、暂住旅店、随队同行或当前居无定所者均填 `"流动"`/);
+  assert.match(update, /\* 待定新客（`类型`：由你按上述准则二选一自判 `"定居"`\/`"流动"`/);
+  assert.doesNotMatch(update, /参考 `类型`：定居/);
+
+  const patches = extractJsonPatches(update);
+  assert.equal(patches.length, 1);
+  assert.equal(patches[0].value['类型'], '<定居或流动>');
+});
+
+test('17. 记忆插件隐藏旧楼层时按全部玩家消息计节拍与 Swipe 一致，且羁绊待开启对齐《任务助手》统一长周期口径', () => {
+  const baseStat = {
+    世界: { 时间: '复兴纪元488年-4月-12日', 地点: '风车镇' },
+    关系列表: {
+      '米莉安·温德姆': { 在场: true, 好感度: 55 },
+      '朱利安·凡斯': { 在场: false, 好感度: 40 },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          '米莉安·温德姆': { 类型: '流动', 地点: '风车镇', 阶段: 2, 目标: '攒够路费', 现状: '协助核算货单', 上次推进日: '复兴纪元488年-4月-11日', 已获知: true },
+          '朱利安·凡斯': { 类型: '流动', 地点: '铜铃旅店', 阶段: 1, 目标: '联系城主卫队', 现状: '正递拜帖托人打听', 上次推进日: '复兴纪元488年-4月-11日', 已获知: true },
+        },
+      },
+      任务情报板: {
+        羁绊: {
+          待开启: {
+            角色: '米莉安·温德姆',
+            档位: 50,
+            消息数: 6,
+          },
+        },
+      },
+    },
+  };
+
+  // 第 4 轮（前 3 轮玩家消息被柏宝书标为 is_system: true）：
+  // nonSysMsgCount = 2（ai-3, u-4），hiddenUserMsgCount = 3（u-1, u-2, u-3），长周期计数 = 2 + 3 * 2 = 8 <= 6 + 2，待开启仍有效静音
+  const hiddenRollChat = [
+    { is_system: true, is_user: false, mes: 'ai-0' },
+    { is_system: true, is_user: true, mes: 'u-1' },
+    { is_system: true, is_user: false, mes: 'ai-1' },
+    { is_system: true, is_user: true, mes: 'u-2' },
+    { is_system: true, is_user: false, mes: 'ai-2' },
+    { is_system: true, is_user: true, mes: 'u-3' },
+    { is_system: false, is_user: false, mes: 'ai-3' },
+    { is_system: false, is_user: true, mes: 'u-4 推进新一天' },
+  ];
+
+  const mutedByProgress = renderBoth({ statData: baseStat, chat: hiddenRollChat });
+  assert.equal(mutedByProgress.plot, '');
+  assert.equal(mutedByProgress.update, '');
+
+  // 插入多张柏宝书 is_user: false 系统摘要卡片，不虚增计数，待开启依然有效静音
+  const withSummaryCards = [
+    { is_system: true, is_user: false, mes: '[摘要卡片1]' },
+    { is_system: true, is_user: false, mes: '[摘要卡片2]' },
+    { is_system: true, is_user: false, mes: '[摘要卡片3]' },
+    ...hiddenRollChat,
+  ];
+  const mutedWithSummaries = renderBoth({ statData: baseStat, chat: withSummaryCards });
+  assert.equal(mutedWithSummaries.plot, '');
+  assert.equal(mutedWithSummaries.update, '');
+
+  // 成对隐藏守恒验证：若 u-3 与 ai-2 尚未隐藏，nonSysMsgCount = 4、hiddenUserMsgCount = 2 -> 4 + 2 * 2 = 8 <= 6 + 2，口径守恒且仍静音
+  const lessHiddenChat = [
+    { is_system: true, is_user: false, mes: 'ai-0' },
+    { is_system: true, is_user: true, mes: 'u-1' },
+    { is_system: true, is_user: false, mes: 'ai-1' },
+    { is_system: true, is_user: true, mes: 'u-2' },
+    { is_system: false, is_user: false, mes: 'ai-2' },
+    { is_system: false, is_user: true, mes: 'u-3' },
+    { is_system: false, is_user: false, mes: 'ai-3' },
+    { is_system: false, is_user: true, mes: 'u-4 新一天' },
+  ];
+  const mutedLessHidden = renderBoth({ statData: baseStat, chat: lessHiddenChat });
+  assert.equal(mutedLessHidden.plot, '');
+  assert.equal(mutedLessHidden.update, '');
+
+  // 继续多出 1 条 AI 消息使长周期计数 = 3 + 3 * 2 = 9 > 6 + 2（等价 lessHiddenChat 的 5 + 2 * 2 = 9），待开启失效且 turnIndex=4 命中节拍！
+  const chatExpired = [
+    ...hiddenRollChat,
+    { is_system: false, is_user: false, mes: 'ai-4' },
+  ];
+  const rollExpired = renderBoth({ statData: baseStat, chat: chatExpired });
+  assert.match(rollExpired.plot, /群像基调:/);
+  assert.match(rollExpired.update, /在场目标按需同步/);
+
+  // 确认无待开启时：
+  // 1) 隐藏旧楼层下非节拍轮（turnIndex=3）严格输出空串；
+  const cleanStat = structuredClone(baseStat);
+  delete cleanStat.事件.任务情报板;
+  const nonBeatHidden = renderBoth({ statData: cleanStat, chat: hiddenRollChat.slice(0, -2) }); // U1/U2 隐藏，U3 未隐藏 -> turnIndex=3
+  assert.equal(nonBeatHidden.plot, '');
+  assert.equal(nonBeatHidden.update, '');
+
+  // 2) 首 roll 与末尾带旧 AI 回复的 Swipe 重 roll 在隐藏大量旧楼层下输出 100% 一致；
+  const firstRoll = renderBoth({ statData: cleanStat, chat: hiddenRollChat });
+  const swipeRoll = renderBoth({
+    statData: cleanStat,
+    chat: [...hiddenRollChat, { is_system: false, is_user: false, mes: 'old-ai-4' }],
+  });
+  assert.match(firstRoll.plot, /群像基调:/);
+  assert.equal(firstRoll.plot, swipeRoll.plot);
+  assert.equal(firstRoll.update, swipeRoll.update);
+
+  // 3) 即使最新用户消息 u-4/u-5 本身也被记忆插件标为 is_system:true，且末尾跟着未隐藏的 ai-5 提及米莉安，仍能锁定玩家消息回合与文本
+  const allHiddenUserBeat = renderBoth({
+    statData: cleanStat,
+    chat: [
+      ...hiddenRollChat.slice(0, -1),
+      { is_system: true, is_user: true, mes: 'u-4 推进新一天' },
+      { is_system: false, is_user: false, mes: 'ai-4 普通回复' },
+    ],
+  }); // turnIndex=4 命中节拍
+  assert.match(allHiddenUserBeat.plot, /群像基调:/);
+
+  const allHiddenUserSilent = renderBoth({
+    statData: cleanStat,
+    chat: [
+      ...hiddenRollChat.slice(0, -1),
+      { is_system: true, is_user: true, mes: 'u-4' },
+      { is_system: true, is_user: false, mes: 'ai-4' },
+      { is_system: true, is_user: true, mes: 'u-5 路边买水' },
+      { is_system: false, is_user: false, mes: 'ai-5 提到了米莉安·温德姆' },
+    ],
+  }); // turnIndex=5 非节拍轮，且 _lastMsgRaw 锁定 u-5，不被 ai-5 里的“米莉安·温德姆”污染
+  assert.equal(allHiddenUserSilent.plot, '');
+  assert.equal(allHiddenUserSilent.update, '');
+});
+
+test('18. 姓名首段简称点名唤醒在场同步（含同姓/短词/非末条隔离），且第 3 刀提示词覆盖长跨度起念、离场转轨与在场地点更新', () => {
+  const statData = {
+    世界: { 时间: '复兴纪元488年-4月-14日', 地点: '风车镇-东门大车行' },
+    关系列表: {
+      '米莉安·温德姆': { 在场: true, 好感度: 55 },
+      '朱利安·凡斯': { 在场: false, 好感度: 35 },
+      '李·甲': { 在场: true, 好感度: 30 },
+      新镇民: { 在场: false, 好感度: 25, 身份: '工匠' },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          '米莉安·温德姆': { 类型: '流动', 地点: '风车镇-西郊', 阶段: 1, 目标: '攒够路费南下', 现状: '在车行盘货', 上次推进日: '复兴纪元488年-4月-13日', 已获知: true },
+          '朱利安·凡斯': { 类型: '流动', 地点: '铜铃旅店', 阶段: 1, 目标: '找回丢失的钱包', 现状: '翻查房间被褥', 上次推进日: '复兴纪元488年-4月-11日', 已获知: true },
+          '李·甲': { 类型: '定居', 地点: '风车镇', 阶段: 1, 目标: '备齐草药', 现状: '晾晒草叶', 上次推进日: '复兴纪元488年-4月-14日', 已获知: true },
+        },
+      },
+    },
+  };
+
+  // 非节拍轮（turnIndex=2）：玩家只叫“米莉安”（不带“·温德姆”），顺便带入单字“李”不误唤醒李·甲；离场朱利安满 3 天触发离场推进；新镇民待入池
+  const { plot, update } = renderBoth({
+    statData,
+    nonSysCount: 4,
+    lastUserMes: '米莉安，行李装完车我们就顺路去李家药铺问个价。',
+  });
+
+  assert.equal(plot, '');
+  // 简称“米莉安”精确唤醒米莉安·温德姆且展示当前地点，单字“李”不误唤醒李·甲；离场朱利安与新镇民正常渲染
+  assert.match(update, /在场目标按需同步/);
+  assert.match(update, /\* 米莉安·温德姆（流动｜阶段 1\/4｜已获知：true｜目标：攒够路费南下｜现状：在车行盘货｜地点：风车镇-西郊）/);
+  assert.doesNotMatch(update, /\* 李·甲（/);
+  assert.match(update, /\* 朱利安·凡斯（流动｜地点：铜铃旅店｜阶段 1 → 至少 2/);
+  assert.match(update, /\* 新镇民（/);
+  // 在场同步包含瘦身结构、随队改地点不误刷 `上次推进日` 及首次暂缓/暂离/告别必刷规则，锁定原 `目标` 不半途改写、已完结/转向直置 4 及战斗交锋软退让（且不带“输出吃紧”偷懒借口）
+  assert.match(update, /按需对变化字段按 `\/事件\/群像助手\/活跃\/<角色名>\/<字段>` 子路径用 `replace` 更新 `阶段`\/`现状`（覆写原值 ≤30字，省去角色名主语，单句短语写核心结果与动向，不追加历史）\/`地点`（仅当标准键缺失时用 `insert`），仅在目标出现实质进展、首次约定暂缓或即将暂离、或本轮正式告别离队时同步刷新 `上次推进日/);
+  assert.match(update, /严禁半途改写已定的 `目标`/);
+  assert.match(update, /地点实质转移时同步更新 `地点`，仅因随队移动同步 `地点` 且目标尚无新进展或仍处暂缓待办时保留原 `上次推进日` 勿刷新/);
+  assert.match(update, /若本轮正进入或处于战斗交锋，优先完整执行战斗与结算，可跳过本同步/);
+  assert.doesNotMatch(update, /输出吃紧/);
+  assert.match(update, /阶段只升不降/);
+  assert.match(update, /个人目标尚在推进中时不置 `4`/);
+  assert.match(update, /一轮入池始终只围绕原 `目标` 推进，严禁半途借原槽换写新目标/);
+  assert.match(update, /若角色与 `<user>` 明确约定先配合眼下事务、事毕再续办未竟的独立个人 `目标`，则保持原 `阶段` 不置 `4`，仅在 `现状` 注明已约定暂缓待办/);
+  assert.match(update, /原过渡目标本身已告一段落并转入别的新事或小队正式委托（勿以小队委托尚未结束视作已收口的过渡目标未完结）/);
+  assert.match(update, /不受同日限制直接置 `阶段: 4` 以便下轮退池/);
+  assert.match(update, /绝不从高阶段倒退回 `1~3` 原地续写或把小队即时日程\/委托流程写成个人目标/);
+  assert.doesNotMatch(update, /仅在阶段 `1~3` 原心愿同线微调时才允许改写 `目标`/);
+  // 离场到期包含推进尺度、时间门路常识与“同脉络顺延微调、禁止跨行当跳槽”约束
+  assert.match(update, /仅当已过天数明显超出该事务合理耗时、或核心依赖的公共事态已在正文了结时，方可多进 1 格或直置 `4` 结案，否则按所标阶段稳步推进；原属短期即应见分晓的事务不可跨越数日仍停在最初动作，应按其身份门路转入后续交涉、借助渠道处置、结果落定，或沿原目标同一事务脉络转入深化与波折转折，禁止跳往毫不相干的新事务，已脱离原主线时直置 `4` 结案/);
+  assert.match(update, /更新 `阶段`\/`目标`（仅限同一脉络顺延微调，≤20字）\/`现状`（跨日阶段结果，≤30字）\/`地点`\/`上次推进日` 与 `已获知: false`/);
+  // 入池起念避免零碎杂事且不以小队共行日程或突发案情代充
+  assert.match(update, /适合跨数日（流动）或一两周（定居）分阶段展开的个人事务或生计规划，避免取当场或数小时内即可了结的零碎杂事/);
+  assert.match(update, /仅写角色自身的手艺、生计、职守、人际或心愿等独立规划，不以小队眼下共行的委托、即时日程，或当地正在发酵的突发案情与公共悬赏代充/);
+
+  // 姓名匹配防误触与边界矩阵（非节拍轮 turnIndex=2）
+  const edgeStat = {
+    世界: { 时间: '复兴纪元488年-4月-14日', 地点: '风车镇' },
+    关系列表: {
+      '艾琳·温德姆': { 在场: true, 好感度: 50 },
+      '莉娜/女仆': { 在场: true, 好感度: 50 },
+      'Al·Vance': { 在场: true, 好感度: 50 },
+      'Leo·Vance': { 在场: true, 好感度: 50 },
+      '安娜.克': { 在场: true, 好感度: 50 },
+      '贝拉-玛丽': { 在场: true, 好感度: 50 },
+      '诺拉（随行）': { 在场: true, 好感度: 50 },
+      铁匠老王: { 在场: true, 好感度: 50 },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          '艾琳·温德姆': { 类型: '定居', 地点: '温德姆庄园', 阶段: 1, 目标: 'G1', 现状: 'S1', 上次推进日: '复兴纪元488年-4月-14日', 已获知: true },
+          '莉娜/女仆': { 类型: '定居', 地点: '温德姆庄园', 阶段: 1, 目标: 'G2', 现状: 'S2', 上次推进日: '复兴纪元488年-4月-14日', 已获知: true },
+          'Al·Vance': { 类型: '流动', 地点: '旅店', 阶段: 1, 目标: 'G3', 现状: 'S3', 上次推进日: '复兴纪元488年-4月-14日', 已获知: true },
+          'Leo·Vance': { 类型: '流动', 地点: '旅店', 阶段: 1, 目标: 'G4', 现状: 'S4', 上次推进日: '复兴纪元488年-4月-14日', 已获知: true },
+          '安娜.克': { 类型: '定居', 地点: '集市', 阶段: 1, 目标: 'G5', 现状: 'S5', 上次推进日: '复兴纪元488年-4月-14日', 已获知: true },
+          '贝拉-玛丽': { 类型: '定居', 地点: '集市', 阶段: 1, 目标: 'G6', 现状: 'S6', 上次推进日: '复兴纪元488年-4月-14日', 已获知: true },
+          '诺拉（随行）': { 类型: '流动', 地点: '旅店', 阶段: 1, 目标: 'G7', 现状: 'S7', 上次推进日: '复兴纪元488年-4月-14日', 已获知: true },
+          铁匠老王: { 类型: '定居', 地点: '铁匠铺', 阶段: 1, 目标: 'G8', 现状: 'S8', 上次推进日: '复兴纪元488年-4月-14日', 已获知: true },
+        },
+      },
+    },
+  };
+
+  const edgeRes = renderBoth({
+    statData: edgeStat,
+    nonSysCount: 4,
+    lastUserMes: 'All ready! We ask Leo to check 温德姆庄园, then ask 女仆 and tell 安娜、贝拉、诺拉 and 铁匠老王.',
+  });
+  assert.match(edgeRes.update, /\* Leo·Vance（/);
+  assert.match(edgeRes.update, /\* 安娜\.克（/);
+  assert.match(edgeRes.update, /\* 贝拉-玛丽（/);
+  assert.match(edgeRes.update, /\* 诺拉（随行）（/);
+  assert.match(edgeRes.update, /\* 铁匠老王（/);
+  // 同姓/地名“温德姆庄园”、后缀“女仆”、2字母拉丁段“Al”命中“All”均不得误唤醒
+  assert.doesNotMatch(edgeRes.update, /\* 艾琳·温德姆（/);
+  assert.doesNotMatch(edgeRes.update, /\* 莉娜\/女仆（/);
+  assert.doesNotMatch(edgeRes.update, /\* Al·Vance（/);
+
+  // 非末尾用户消息提及（U1 提安娜，U2 未提任何角色）不触发同步
+  const prevTurnOnly = renderBoth({
+    statData: edgeStat,
+    chat: [
+      { is_system: false, is_user: false, mes: 'ai-0' },
+      { is_system: false, is_user: true, mes: '安娜和铁匠老王在门口' },
+      { is_system: false, is_user: false, mes: 'ai-1' },
+      { is_system: false, is_user: true, mes: '我一个人进屋休息了。' },
+    ],
+  });
+  assert.equal(prevTurnOnly.plot, '');
+  assert.equal(prevTurnOnly.update, '');
+});
+
+test('19. 战斗态双条目真 +0 Token 静音门控（兼容原版与 MOD v1.7.7 面板、Swipe 一致、防系统摘要与常规状态误判）', () => {
+  const activeBase = {
+    世界: { 时间: '复兴纪元488年-4月-12日', 地点: '风车镇-北坡' },
+    主角: { 状态效果: {} },
+    关系列表: {
+      '米莉安·温德姆': { 在场: true, 好感度: 60, 状态效果: {} },
+      '朱利安·凡斯': { 在场: false, 好感度: 35, 状态效果: { 残留状态: { 剩余时间: '直至战斗结束' } } },
+      '幽灵角色': { 在场: true, _隐藏: true, 好感度: 50, 状态效果: { 隐身战斗: { 剩余时间: '直至战斗结束' } } },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          '米莉安·温德姆': { 类型: '流动', 地点: '风车镇-北坡', 阶段: 2, 目标: '打听物价', 现状: '正在清点', 上次推进日: '复兴纪元488年-4月-12日', 已获知: false },
+          '朱利安·凡斯': { 类型: '流动', 地点: '风车镇', 阶段: 1, 目标: '寻找失物', 现状: '四处查探', 上次推进日: '复兴纪元488年-4月-10日', 已获知: true },
+        },
+      },
+    },
+  };
+
+  // 1) 状态误判与异常降级防护：离场/隐藏的“直至战斗结束”、日常 X回合（食物中毒/昏迷/受伤/生病）、长驻状态、“0回合”及数组/null 异常结构绝不误判为战斗中
+  const nonCombatStatus = structuredClone(activeBase);
+  nonCombatStatus.主角.状态效果 = {
+    世界祝福: { 剩余时间: '永久', 来源: '环境-初始-直至战斗结束前常驻' },
+    轻伤包扎: { 剩余时间: '30分钟', 效果: '直到本场战斗结束前微弱回血' },
+    契约印记: { 剩余时间: '直至解除' },
+    食物中毒: { 剩余时间: '3回合' },
+    昏迷: { 剩余时间: '5回合' },
+    手部受伤: { 剩余时间: '4回合' },
+    生病: { 剩余时间: '剩余 2 回合' },
+    已清零残留: { 剩余时间: '0回合' },
+    异常结构: { 剩余时间: { nested: '直至战斗结束' } },
+  };
+  nonCombatStatus.关系列表['米莉安·温德姆'].状态效果 = ['错误数组'];
+  const normalRes = renderBoth({ statData: nonCombatStatus, nonSysCount: 2, lastUserMes: '我们进屋聊聊吧。' });
+  assert.match(normalRes.plot, /群像基调:/);
+  assert.match(normalRes.update, /本轮离场到期推进/);
+
+  // 2) 条件 A：仅主角或在场未隐藏角色挂有战斗独占计时（直至战斗结束 / 直到本场战斗结束 / 战斗结束）-> 双条目严格 +0 Token
+  for (const dur of ['直至战斗结束', '直到本场战斗结束', '战斗结束']) {
+    const playerCombatStat = structuredClone(activeBase);
+    playerCombatStat.主角.状态效果 = { 战时效果: { 剩余时间: dur } };
+    const combatRes = renderBoth({ statData: playerCombatStat, nonSysCount: 2, lastUserMes: '我继续挥剑劈砍！' });
+    assert.equal(combatRes.plot, '');
+    assert.equal(combatRes.update, '');
+  }
+
+  const partnerCombatStat = structuredClone(activeBase);
+  partnerCombatStat.关系列表['米莉安·温德姆'].状态效果 = { 音符护盾: { 剩余时间: '直至战斗结束' } };
+  const partnerCombatRes = renderBoth({ statData: partnerCombatStat, nonSysCount: 2, lastUserMes: '米莉安帮忙掩护！' });
+  assert.equal(partnerCombatRes.plot, '');
+  assert.equal(partnerCombatRes.update, '');
+
+  // 3) 条件 B（MOD 版）：{资源总结}/{战术动作}/{战前资源推演} 静音，同条或随后出现 {战斗结算} 立即解锁，无结算但下一轮已是纯日常时不跨条误锁
+  for (const modTag of ['{战前资源推演}', '{资源总结}', '{战术动作}']) {
+    const modChat = [
+      { is_system: false, is_user: false, mes: `<action_info>\n${modTag}\n| 状态 |\n</action_info>` },
+      { is_system: false, is_user: true, mes: '拔剑冲上去！' },
+    ];
+    const modRes = renderBoth({ statData: activeBase, chat: modChat });
+    assert.equal(modRes.plot, '');
+    assert.equal(modRes.update, '');
+  }
+
+  // Swipe 重 roll（即使末尾旧 AI 含 {战斗结算}），依然只按末条玩家消息前可见 AI 判定，100% 一致
+  const modPreBattleChat = [
+    { is_system: false, is_user: false, mes: '<action_info>\n{战前资源推演}\n</action_info>' },
+    { is_system: false, is_user: true, mes: '拔剑迎战！' },
+  ];
+  const modTurn1 = renderBoth({ statData: activeBase, chat: modPreBattleChat });
+  const modSwipeDuring = renderBoth({
+    statData: activeBase,
+    chat: [...modPreBattleChat, { is_system: false, is_user: false, mes: '{战斗结算}' }],
+  });
+  assert.equal(modSwipeDuring.plot, '');
+  assert.equal(modSwipeDuring.plot, modTurn1.plot);
+  assert.equal(modSwipeDuring.update, modTurn1.update);
+
+  // 同条先 {战况总览}/{行动顺序} 后 {战斗结算} 且中间夹杂 is_system: true 摘要时准确解锁；若先 {战斗结算} 后另起 {战况总览} 则锁定
+  const modSettledChat = [
+    { is_system: true, is_user: false, mes: '[摘要] 上回触发了 {战前资源推演} 与 {攻击行动} 但尚未写结算' },
+    { is_system: false, is_user: false, mes: '<action_info>\n{战况总览}\n{行动顺序}\n{攻击行动}\n{战斗结算}\n</action_info>' },
+    { is_system: true, is_user: false, mes: '[摘要] 另一段包含 {战况总览} 的系统回顾' },
+    { is_system: false, is_user: true, mes: '走，我们回农会交任务。' },
+  ];
+  const modAfterSettle = renderBoth({ statData: activeBase, chat: modSettledChat });
+  assert.match(modAfterSettle.plot, /重逢自然展露/);
+  assert.match(modAfterSettle.update, /本轮离场到期推进/);
+
+  const reOpenedCombat = renderBoth({
+    statData: activeBase,
+    chat: [
+      { is_system: false, is_user: false, mes: '<action_info>\n{战斗结算}\n...突然伏兵杀出...\n{行动顺序}\n</action_info>' },
+      { is_system: false, is_user: true, mes: '小心伏兵！' },
+    ],
+  });
+  assert.equal(reOpenedCombat.plot, '');
+  assert.equal(reOpenedCombat.update, '');
+
+  // MOD 与原版共同防多吞：前第 2 条含 {攻击行动}/{战况总览} 且无 {战斗结算}，但紧邻上 1 条 AI 已恢复纯日常时不误锁日常轮
+  const modOrOrigPostDaily = renderBoth({
+    statData: activeBase,
+    chat: [
+      { is_system: false, is_user: false, mes: '<action_info>\n{攻击行动}\n| 目标击退 |\n</action_info>' },
+      { is_system: false, is_user: true, mes: '收刀劝住敌方罢手，一起下山。' },
+      { is_system: false, is_user: false, mes: '敌方收手撤走，众人沿山道平安回到镇北农会前。' },
+      { is_system: false, is_user: true, mes: '米莉安，咱们去门口领赏吧。' },
+    ],
+  });
+  assert.match(modOrOrigPostDaily.plot, /重逢自然展露/);
+  assert.match(modOrOrigPostDaily.update, /在场目标按需同步/);
+
+  // 4) 原版 {行动顺序} 紧邻上 1 条 AI 时锁定，且 lastUserIdx === -1（空对话/单条开场白/无user多AI）边界安全不互悖
+  const origTurn = renderBoth({
+    statData: activeBase,
+    chat: [
+      { is_system: false, is_user: false, mes: '<action_info>\n{行动顺序}\n| 序列: A -> B |\n</action_info>' },
+      { is_system: false, is_user: true, mes: '继续攻击！' },
+    ],
+  });
+  assert.equal(origTurn.plot, '');
+  assert.equal(origTurn.update, '');
+
+  const noUserEmpty = renderBoth({ statData: activeBase, chat: [] });
+  assert.match(noUserEmpty.plot, /重逢自然展露/);
+
+  const noUserSingleCombatIntro = renderBoth({
+    statData: activeBase,
+    chat: [{ is_system: false, is_user: false, mes: '<action_info>\n{战况总览}\n</action_info>' }],
+  });
+  assert.equal(noUserSingleCombatIntro.plot, '');
+  assert.equal(noUserSingleCombatIntro.update, '');
+
+  const noUserMultiAiContinue = renderBoth({
+    statData: activeBase,
+    chat: [
+      { is_system: false, is_user: false, mes: '<action_info>\n{战况总览}\n</action_info>' },
+      { is_system: false, is_user: false, mes: '<action_info>\n{战况总览}\n| 回合2 |\n</action_info>' },
+    ],
+  });
+  assert.match(noUserMultiAiContinue.plot, /重逢自然展露/);
+});

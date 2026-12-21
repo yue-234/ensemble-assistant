@@ -1,0 +1,210 @@
+// === 20-state-gate.js：v0 核心 6 人共用池状态机与双条目门控 ===
+const _hasRoot = !!(
+  _sd['事件']
+  && typeof _sd['事件'] === 'object'
+  && !Array.isArray(_sd['事件'])
+  && Object.prototype.hasOwnProperty.call(_sd['事件'], '群像助手')
+  && _sd['事件']['群像助手']
+  && typeof _sd['事件']['群像助手'] === 'object'
+  && !Array.isArray(_sd['事件']['群像助手'])
+);
+const _root = _hasRoot ? _sd['事件']['群像助手'] : {};
+const _hasActiveObj = !!(
+  _hasRoot
+  && Object.prototype.hasOwnProperty.call(_root, '活跃')
+  && _root['活跃']
+  && typeof _root['活跃'] === 'object'
+  && !Array.isArray(_root['活跃'])
+);
+const _activeRaw = _hasActiveObj ? _root['活跃'] : {};
+const _cooldownPropExists = _hasRoot && Object.prototype.hasOwnProperty.call(_root, '冷却');
+const _hasCooldownObj = !!(
+  _cooldownPropExists
+  && _root['冷却']
+  && typeof _root['冷却'] === 'object'
+  && !Array.isArray(_root['冷却'])
+);
+const _cooldownRaw = _hasCooldownObj ? _root['冷却'] : {};
+const _imprintPropExists = _hasRoot && Object.prototype.hasOwnProperty.call(_root, '印记');
+const _hasImprintObj = !!(
+  _imprintPropExists
+  && _root['印记']
+  && typeof _root['印记'] === 'object'
+  && !Array.isArray(_root['印记'])
+);
+const _imprintRaw = _hasImprintObj ? _root['印记'] : {};
+const _consumedStoryPropExists = _hasRoot && Object.prototype.hasOwnProperty.call(_root, '已解冻篇章');
+const _hasConsumedStoryArr = !!(
+  _consumedStoryPropExists
+  && Array.isArray(_root['已解冻篇章'])
+);
+const _consumedStoryRaw = _hasConsumedStoryArr ? _root['已解冻篇章'] : [];
+
+// 全量玩家消息回合计数（兼容记忆插件隐藏旧楼层，且保证首 roll 与 Swipe 重 roll 100% 一致）
+const _turnIndex = _userMsgs.length > 0 ? _userMsgs.length : Math.floor(_nonSysMsgCount / 2);
+
+const _activeMap = Object.create(null);
+const _activeEntries = [];
+const _retireList = [];
+const _retireNameSet = new Set();
+const _cooldownAddList = [];
+const _imprintRawCands = [];
+let _orphanRetireCount = 0;
+
+for (const [rawKey, rawRec] of Object.entries(_activeRaw)) {
+  if (_unsafeKeys.has(rawKey)) continue;
+  const name = _txt(rawKey).trim();
+  const isDirtyKey = !name || rawKey !== name;
+  const isInvalidRec = !rawRec || typeof rawRec !== 'object' || Array.isArray(rawRec);
+  if (isDirtyKey || isInvalidRec) {
+    _retireList.push(rawKey);
+    if (!isDirtyKey && name) _retireNameSet.add(name);
+    _orphanRetireCount += 1;
+    continue;
+  }
+
+  const rel = _relMap[name] || null;
+  if (!rel) {
+    // 当原卡关系列表正常存在、而该活跃角色已被删除或标为 _隐藏 时，自动移出释出名额
+    if (_relRawTotal > 0) {
+      _retireList.push(rawKey);
+      _orphanRetireCount += 1;
+    }
+    continue;
+  }
+
+  const rawType = _txt(rawRec['类型']).trim();
+  const type = rawType === '流动' ? '流动' : '定居';
+  const loc = _txt(rawRec['地点']).trim();
+  const stageNum = Math.trunc(_num(rawRec['阶段']));
+  const stage = stageNum > 4 ? 4 : (stageNum < 1 ? 1 : stageNum);
+  const goal = _txt(rawRec['目标']).trim();
+  const status = _txt(rawRec['现状']).trim();
+  const lastDay = _normalizeDay(rawRec['上次推进日']);
+  const known = !_isExplicitFalse(rawRec['已获知']);
+  const elapsed = (_currentDay && lastDay) ? _diffDays(lastDay, _currentDay) : null;
+
+  const cycleDays = type === '流动' ? _cfg.mobileCycleDays : _cfg.settledCycleDays;
+  // 余数满 75% 周期即进 1 步（纯整数写法避免浮点误差：定居 7 天直推 +2，流动 3 天仍守 +1）
+  const advanceSteps = (elapsed !== null && elapsed >= cycleDays)
+    ? Math.max(1, Math.floor((elapsed * 4 + cycleDays) / (cycleDays * 4)))
+    : 1;
+  const nextStage = Math.min(4, stage + advanceSteps);
+
+  const retireStaleDays = rel.contracted
+    ? _cfg.contractedRetireStaleDays
+    : (type === '流动' ? _cfg.mobileRetireStaleDays : _cfg.settledRetireStaleDays);
+  const isUpstreamRelease = rel.upstreamRelease;
+  const isNormalRetireDue = !rel.muted && stage >= 4 && (known || (elapsed !== null && elapsed >= retireStaleDays));
+  const isRetireDue = isUpstreamRelease || isNormalRetireDue;
+  const stalePresent = !rel.muted && !isRetireDue && rel.present && known && stage < 4
+    && elapsed !== null && elapsed >= _cfg.presentStaleDays;
+  const entry = {
+    rawKey,
+    name,
+    rel,
+    present: rel.present,
+    muted: rel.muted,
+    type,
+    cycleDays,
+    loc: loc || (rel.present ? _worldLoc : '未知地点'),
+    stage,
+    nextStage,
+    goal,
+    status,
+    lastDay,
+    known,
+    elapsed,
+    retiring: isRetireDue,
+    stalePresent,
+  };
+  _activeMap[name] = entry;
+  _activeEntries.push(entry);
+  if (isRetireDue) {
+    _retireList.push(rawKey);
+    if (isNormalRetireDue) {
+      _cooldownAddList.push(entry);
+      if (!rel.present && !known && (rel.contracted || Math.abs(rel.affection) >= _cfg.imprintMinAffection)) {
+        _imprintRawCands.push(entry);
+      }
+    }
+  }
+}
+
+// 0.5 退池冷却判定与惰性清理（离场维持天数或回合双轨；在场按天数且回合双达标+安全阀并计全队喘息期）
+const _cooldownRetiringSet = new Set(_cooldownAddList.map((e) => e.name));
+const _cooldownBlockedSet = new Set();
+const _cooldownCleanList = [];
+let _inPresentTeamGap = _cooldownAddList.some((e) => e.present);
+
+const _isPresentWindowReached = (daysElapsed, turnsElapsed, reqDays, reqTurns, hardDays, hardTurns) => {
+  if (daysElapsed !== null && daysElapsed < 0) return true;
+  if (daysElapsed === null && turnsElapsed === null) return true;
+  if (daysElapsed !== null && daysElapsed >= hardDays) return true;
+  if (turnsElapsed !== null && turnsElapsed >= hardTurns) return true;
+  if (daysElapsed !== null && turnsElapsed !== null) {
+    return daysElapsed >= reqDays && turnsElapsed >= reqTurns;
+  }
+  if (daysElapsed !== null) return daysElapsed >= reqDays;
+  return turnsElapsed >= reqTurns;
+};
+
+for (const [rawKey, rawRec] of Object.entries(_cooldownRaw)) {
+  if (_unsafeKeys.has(rawKey)) continue;
+  const name = _txt(rawKey).trim();
+  const isDirtyKey = !name || rawKey !== name;
+  const isInvalidRec = !rawRec || typeof rawRec !== 'object' || Array.isArray(rawRec);
+  if (isDirtyKey || isInvalidRec) {
+    if (!_cooldownRetiringSet.has(rawKey)) _cooldownCleanList.push(rawKey);
+    continue;
+  }
+  if (_activeMap[name] || (_relRawTotal > 0 && (!_relMap[name] || _relMap[name].upstreamRelease))) {
+    if (!_cooldownRetiringSet.has(name)) _cooldownCleanList.push(rawKey);
+    continue;
+  }
+
+  const cDay = _normalizeDay(rawRec['日'] !== undefined ? rawRec['日'] : rawRec['退池日']);
+  const cTurnRaw = rawRec['轮'] !== undefined ? rawRec['轮'] : rawRec['退池轮'];
+  const cTurnText = _txt(cTurnRaw).trim();
+  const cTurn = Math.trunc(_num(cTurnRaw));
+  const hasValidTurn = cTurnText !== '' && Number.isFinite(cTurn) && cTurn > 0;
+  const daysElapsed = (_currentDay && cDay) ? _diffDays(cDay, _currentDay) : null;
+  const turnsElapsed = (_turnIndex > 0 && hasValidTurn && _turnIndex >= cTurn) ? (_turnIndex - cTurn) : null;
+
+  const cdRel = _relMap[name];
+  if (cdRel && cdRel.present) {
+    const presentUnlocked = _isPresentWindowReached(
+      daysElapsed,
+      turnsElapsed,
+      _cfg.presentCooldownDays,
+      _cfg.presentCooldownTurns,
+      _cfg.presentCooldownHardDays,
+      _cfg.presentCooldownHardTurns,
+    );
+    if (presentUnlocked) {
+      _cooldownCleanList.push(rawKey);
+    } else {
+      _cooldownBlockedSet.add(name);
+      if (!_isPresentWindowReached(
+        daysElapsed,
+        turnsElapsed,
+        _cfg.presentTeamGapDays,
+        _cfg.presentTeamGapTurns,
+        _cfg.presentTeamGapHardDays,
+        _cfg.presentTeamGapHardTurns,
+      )) {
+        _inPresentTeamGap = true;
+      }
+    }
+    continue;
+  }
+
+  const expiredByDays = daysElapsed !== null && (daysElapsed >= _cfg.retireCooldownDays || daysElapsed < 0);
+  const expiredByTurns = turnsElapsed !== null && turnsElapsed >= _cfg.retireCooldownTurns;
+  const unmeasurable = daysElapsed === null && turnsElapsed === null;
+  if (expiredByDays || expiredByTurns || unmeasurable) {
+    _cooldownCleanList.push(rawKey);
+  } else {
+    _cooldownBlockedSet.add(name);
+  }
+}

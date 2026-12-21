@@ -65,7 +65,7 @@ npm run check   # 依次执行构建世界书、LF/同步/铁律自检与全场�
 - [worldbook/](worldbook/)：按数字顺序拼装的双条目单源 EJS 源码（含读卡适配器、状态门控与双模板）。
 - [build.mjs](build.mjs)：将 `worldbook/*` 导出为标准 SillyTavern 双条目世界书 JSON。
 - [tools/check-repo.mjs](tools/check-repo.mjs)：LF 换行、产物同步、槽位红线与模板铁律自检。
-- [tests/worldbook.test.mjs](tests/worldbook.test.mjs)：基于真实 `ejs` 渲染的全场景单测（当前 43 项全部通过）。
+- [tests/](tests/)：基于真实 `ejs` 渲染的分模块全场景单测套件（当前 55 项全部通过）。
 - [CHANGELOG.md](CHANGELOG.md)：版本更新日志。
 - [docs/stage0-spec.md](docs/stage0-spec.md)：v0 最小核心规格与后续演进路线池。
 - [AGENTS.md](AGENTS.md)：项目开发红线与协作约定。
