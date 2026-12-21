@@ -23,8 +23,7 @@ const _clipPersonaSoul = (raw, maxLen) => {
   const clean = _txt(raw).replace(/[\r\n\t]+/g, '\n').trim();
   if (!clean) return '';
   if (clean.length <= maxLen) return _clip(clean, maxLen);
-  const sents = clean
-    .split(/(?<=[。！？!?；;])|\n+/)
+  const sents = (clean.match(/[^。！？!?；;\n]+[。！？!?；;]*|[。！？!?；;]+/g) || [])
     .map((s) => s.replace(/\s{2,}/g, ' ').trim())
     .filter(Boolean);
   if (sents.length <= 1) return _clip(clean, maxLen);

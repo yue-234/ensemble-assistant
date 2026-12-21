@@ -97,8 +97,8 @@ if (!fs.existsSync(outPath)) {
       ['剧情引导', e0, PLOT_ORDER],
       ['变量更新', e1, UPDATE_ORDER],
     ]) {
-      if (entry.position !== 4 || entry.role !== 0 || entry.depth !== 1 || entry.constant !== true) {
-        errors.push(`${label} 条目槽位配置不符合 position=4/role=0/depth=1/constant=true`);
+      if (entry.position !== 4 || entry.role !== 0 || entry.depth !== 1 || entry.constant !== true || entry.ignoreBudget !== true) {
+        errors.push(`${label} 条目槽位配置不符合 position=4/role=0/depth=1/constant=true/ignoreBudget=true`);
       }
       if (entry.order !== expectOrder) {
         errors.push(`${label} 条目 order 应为 ${expectOrder}，实际为 ${entry.order}`);

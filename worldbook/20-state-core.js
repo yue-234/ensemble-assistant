@@ -9,9 +9,9 @@ const _hasRoot = !!(
   && !Array.isArray(_sd['事件']['群像助手'])
 );
 const _root = _hasRoot ? _sd['事件']['群像助手'] : {};
+const _activePropExists = _hasRoot && Object.prototype.hasOwnProperty.call(_root, '活跃');
 const _hasActiveObj = !!(
-  _hasRoot
-  && Object.prototype.hasOwnProperty.call(_root, '活跃')
+  _activePropExists
   && _root['活跃']
   && typeof _root['活跃'] === 'object'
   && !Array.isArray(_root['活跃'])

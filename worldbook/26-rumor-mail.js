@@ -1,0 +1,165 @@
+// === 26-rumor-mail.js：远方来信 / 传闻浮现与 I-4 低好感保底席衔接（单目标 + 双轨冷却 + 据点白名单双锁 + 双总闸收口） ===
+const _lastRumorPropExists = _hasRoot && Object.prototype.hasOwnProperty.call(_root, '上次传闻');
+const _hasLastRumorObj = !!(
+  _lastRumorPropExists
+  && _root['上次传闻']
+  && typeof _root['上次传闻'] === 'object'
+  && !Array.isArray(_root['上次传闻'])
+);
+const _lastRumorRaw = _hasLastRumorObj ? _root['上次传闻'] : {};
+const _lastRumorDay = _hasLastRumorObj ? _normalizeDay(_lastRumorRaw['日']) : '';
+const _lastRumorTurnText = _hasLastRumorObj ? _txt(_lastRumorRaw['轮']).trim() : '';
+const _parsedLastRumorTurn = /^\d+$/.test(_lastRumorTurnText) ? Number(_lastRumorTurnText) : null;
+const _hasValidRumorTurn = _parsedLastRumorTurn !== null && Number.isSafeInteger(_parsedLastRumorTurn);
+const _rumorDaysElapsed = (_currentDay && _lastRumorDay) ? _diffDays(_lastRumorDay, _currentDay) : null;
+const _rumorTurnsElapsed = (_hasValidRumorTurn && _turnIndex >= _parsedLastRumorTurn)
+  ? (_turnIndex - _parsedLastRumorTurn)
+  : null;
+const _rumorClockUnusable = _rumorDaysElapsed === null || _rumorDaysElapsed < 0;
+const _rumorCooldownBlocked = (() => {
+  if (!_hasLastRumorObj) return false;
+  if (_rumorClockUnusable) {
+    return _rumorTurnsElapsed !== null && _rumorTurnsElapsed < _cfg.rumorCooldownNoDateTurns;
+  }
+  if (_rumorTurnsElapsed === null) {
+    return _rumorDaysElapsed < _cfg.rumorCooldownDays;
+  }
+  return _rumorDaysElapsed < _cfg.rumorCooldownDays || _rumorTurnsElapsed < _cfg.rumorCooldownTurns;
+})();
+
+// 信息隔绝双锁：须命中有人烟的据点白名单，且绝不命中私密/地牢/遗迹硬黑名单、末段中心词不落在野外
+const _rumorHardIsolatedRe = /(?:卧室|主卧|次卧|客房|套房|房间|浴室|书房|寝室|私室|闺房|地牢|地下城|地城|密室|牢房|监狱|暗牢|监牢|囚室|墓穴|陵寝|地宫|古墓|深渊|禁地|洞窟|洞穴|山洞|矿洞|矿坑|密道|暗道|下水道|地下水渠|地下室|地窖|绝壁|秘境|虚空|异界|神国|梦境|梦界|心象|位面之外|世界之外|遗迹|废墟|荒村|废村|无人区|深海|公海|孤岛|巢穴|魔窟|祭坛|迷宫|(?:意识|精神|私人|专属|随身|折叠|梦境|次元|异|亚)空间)/;
+const _rumorHubLocRe = /(?:城|镇|村|港|堡|关|渡|京|都|营地|驿站|前哨站|哨站|哨所|据点|酒馆|旅馆|旅店|客栈|大厅|大堂|集市|市场|广场|公会|行会|商会|学院|修道院|教堂|神殿|码头|街|坊|店|铺|庄园|府邸|宅邸|府|宫|院)/g;
+const _rumorWildLocRe = /(?:荒野|荒原|荒漠|沙漠|大漠|戈壁|森林|深林|密林|丛林|树海|林海|雪原|冰原|冰脊|沼泽|沼地|峡谷|山谷|山脉|深山|群山|海域|裂隙|荒郊|郊外|山道|林间|林中|旷野)/g;
+const _lastRegexMatchEnd = (re, text) => {
+  re.lastIndex = 0;
+  let lastEnd = -1;
+  let m = re.exec(text);
+  while (m) {
+    lastEnd = m.index + m[0].length;
+    m = re.exec(text);
+  }
+  return lastEnd;
+};
+const _worldLocParts = _worldLoc ? _worldLoc.split(/[·•・/\-–－—\s(（)）]+/).filter(Boolean) : [];
+const _hasReachableRumorHub = (() => {
+  for (let i = _worldLocParts.length - 1; i >= 0; i -= 1) {
+    const seg = _worldLocParts[i];
+    const hubEnd = _lastRegexMatchEnd(_rumorHubLocRe, seg);
+    const wildEnd = _lastRegexMatchEnd(_rumorWildLocRe, seg);
+    if (hubEnd < 0 && wildEnd < 0) continue;
+    return hubEnd > wildEnd;
+  }
+  return false;
+})();
+const _isRumorIsolatedLoc = !_worldLoc
+  || _ownerlessLocSet.has(_worldLoc)
+  || _rumorHardIsolatedRe.test(_worldLoc)
+  || !_hasReachableRumorHub;
+
+// 地域统一口径：双层大区取前两段，单层大区剔除 国/洲/陆 防止整个大陆被误判为近距路人风声
+const _macroAreaSuffixRe = /(?:[境域州省邦领郡区]|[东南西北中]部)$/;
+const _extractMacroRegion = (rawLoc) => {
+  const s = _txt(rawLoc).trim();
+  if (!s || _ownerlessLocSet.has(s)) return '';
+  const parts = s.split(/[·•・/\-–－—\s(（)）]+/).filter(Boolean);
+  if (!parts.length || _ownerlessLocSet.has(parts[0])) return '';
+  if (
+    parts.length >= 2
+    && _regionSuffixRe.test(parts[0])
+    && !_ownerlessLocSet.has(parts[1])
+    && _macroAreaSuffixRe.test(parts[1])
+  ) {
+    return `${parts[0]}·${parts[1]}`;
+  }
+  return _macroAreaSuffixRe.test(parts[0]) ? parts[0] : '';
+};
+const _isSameArea = (locA, locB) => {
+  const mainA = _normalizeMainLoc(locA);
+  const mainB = _normalizeMainLoc(locB);
+  if (!mainA || !mainB) return false;
+  if (mainA === mainB) return true;
+  const regA = _extractMacroRegion(locA);
+  const regB = _extractMacroRegion(locB);
+  return Boolean(regA && regB && regA === regB);
+};
+
+// 前台焦点严格互斥：仅在安全据点闲暇轮亮起，不与重逢/I-8/战后/挂念/主线/100档/战斗/终局/重载更新轮抢戏
+const _canTriggerRumor = !_inCombat
+  && !_storyClimaxQuiet
+  && !_mainEventActive
+  && !_bondIs100Active
+  && !_isRumorIsolatedLoc
+  && !_rumorCooldownBlocked
+  && _revealList.length === 0
+  && _unfreezeList.length === 0
+  && !_showPostCombatBreather
+  && !_showPresentGoalBeat
+  && !_isHeavyUpdateTurn;
+
+const _rumorTarget = (() => {
+  if (!_canTriggerRumor) return null;
+  const cands = [];
+  for (const e of _activeEntries) {
+    if (e.retiring || e.muted || e.present || e.known || _dueAdvanceNameSet.has(e.name)) continue;
+    const isHighFriend = e.rel.contracted || e.rel.affection >= _cfg.rumorPublicAffection;
+    const isRival = !e.rel.contracted && e.rel.affection <= -_cfg.rumorPublicAffection;
+    let tier = '';
+    if (isHighFriend && e.stage >= 3) {
+      tier = 'public';
+    } else if (isRival && e.stage >= 4) {
+      tier = 'trace';
+    } else if (!isHighFriend && !isRival && e.stage >= 4 && _isSameArea(e.loc, _worldLoc)) {
+      tier = 'trace';
+    }
+    if (!tier) continue;
+    cands.push({ ...e, tier });
+  }
+  if (!cands.length) return null;
+  cands.sort((a, b) => {
+    if (b.stage !== a.stage) return b.stage - a.stage;
+    if (a.tier !== b.tier) return a.tier === 'public' ? -1 : 1;
+    if (a.rel.contracted !== b.rel.contracted) return a.rel.contracted ? -1 : 1;
+    const absDiff = Math.abs(b.rel.affection) - Math.abs(a.rel.affection);
+    if (absDiff !== 0) return absDiff;
+    const aEl = a.isClockUnusable ? -1 : a.elapsed;
+    const bEl = b.isClockUnusable ? -1 : b.elapsed;
+    if (bEl !== aEl) return bEl - aEl;
+    const aTurns = a.turnsElapsed === null ? -1 : a.turnsElapsed;
+    const bTurns = b.turnsElapsed === null ? -1 : b.turnsElapsed;
+    if (bTurns !== aTurns) return bTurns - aTurns;
+    return a.rel.orderIdx - b.rel.orderIdx;
+  });
+  return cands[0];
+})();
+
+const _rumorKnownPatch = _rumorTarget
+  ? { op: 'replace', path: `/事件/群像助手/活跃/${_escPtr(_rumorTarget.rawKey)}/已获知`, value: true }
+  : null;
+const _rumorCooldownPatch = _rumorTarget
+  ? {
+    op: _lastRumorPropExists ? 'replace' : 'insert',
+    path: '/事件/群像助手/上次传闻',
+    value: { 日: _currentDay || '', 轮: _turnIndex },
+  }
+  : null;
+
+// 双条目最终真 +0 Token 总闸收口
+const _hasPlotOutput = !_inCombat && !_storyClimaxQuiet && _emitPlot && (
+  _revealList.length > 0
+  || _unfreezeList.length > 0
+  || _showAmbientBeat
+  || _showPostCombatBreather
+  || Boolean(_rumorTarget)
+);
+const _hasUpdateOutput = !_inCombat && !_storyClimaxQuiet && _emitUpdate && (
+  _newEnrollList.length > 0
+  || _dueAdvanceList.length > 0
+  || _presentSyncList.length > 0
+  || _conditionalRevealList.length > 0
+  || _retireList.length > 0
+  || _imprintAddCands.length > 0
+  || _unfreezeList.length > 0
+  || Boolean(_rumorTarget)
+);
+_%>

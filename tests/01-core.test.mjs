@@ -18,6 +18,7 @@ test('1. 双条目世界书结构与槽位红线正确', () => {
   assert.equal(e0.depth, 1);
   assert.equal(e0.constant, true);
   assert.equal(e0.preventRecursion, true);
+  assert.equal(e0.ignoreBudget, true);
   assert.equal(e0.order, PLOT_ORDER);
   assert.match(VERSION, /^v\d+\.\d+\.\d+(?:-test\.\d+)?$/);
   assert.equal(e0.comment, `[mvu_plot]群像助手-剧情引导${VERSION}`);
@@ -27,6 +28,7 @@ test('1. 双条目世界书结构与槽位红线正确', () => {
   assert.equal(e1.depth, 1);
   assert.equal(e1.constant, true);
   assert.equal(e1.preventRecursion, true);
+  assert.equal(e1.ignoreBudget, true);
   assert.equal(e1.order, UPDATE_ORDER);
   assert.equal(e1.comment, `[mvu_plot]群像助手-变量更新${VERSION}`);
 
@@ -46,6 +48,7 @@ test('1. 双条目世界书结构与槽位红线正确', () => {
     assert.doesNotMatch(c, /\/\/\s*@role\s+(?:plot|update|all)\b/i);
     assert.doesNotMatch(c, /const\s+_wbRole\s*=\s*['"](?:plot|update|all)['"]/);
     assert.doesNotMatch(c, /\/事件\/任务情报板|<任务情报板>|任务情报板变量更新协议|任务情报板当前状态|yue-234\/quest-assistant/);
+    assert.doesNotMatch(c, /\(\?<[=!]/);
     assert.doesNotMatch(title, /任务助手|任务情报板/);
   }
 });
@@ -115,6 +118,22 @@ test('3. 开局首次初始化无冲突路径指令、含完整 7 字段契约�
   assert.doesNotMatch(update, /普通在场/);
   assert.doesNotMatch(update, /高好感离场/);
   assert.doesNotMatch(update, /隐藏角色/);
+  // 首次建根直接提供完整内联 JSON Patch 模板（含版本与 8 键活跃对象，无子路径冲突 Patch）
+  const initPatches = extractJsonPatches(update);
+  assert.equal(initPatches.length, 1);
+  assert.equal(initPatches[0].op, 'insert');
+  assert.equal(initPatches[0].path, '/事件/群像助手');
+  assert.equal(initPatches[0].value['版本'], 1);
+  assert.deepEqual(Object.keys(initPatches[0].value['活跃']), ['契约在场']);
+  assert.deepEqual(
+    Object.keys(initPatches[0].value['活跃']['契约在场']),
+    ['类型', '地点', '阶段', '目标', '现状', '上次推进日', '上次推进轮', '已获知'],
+  );
+  assert.equal(initPatches[0].value['活跃']['契约在场']['地点'], '银松镇');
+  assert.equal(initPatches[0].value['活跃']['契约在场']['阶段'], 1);
+  assert.equal(initPatches[0].value['活跃']['契约在场']['上次推进日'], '复兴纪元488年-4月-16日');
+  assert.equal(initPatches[0].value['活跃']['契约在场']['上次推进轮'], 1);
+  assert.equal(initPatches[0].value['活跃']['契约在场']['已获知'], true);
   // @ea-role all 双块输出间有换行分隔，不粘连
   assert.match(all, /<\/群像动态>\n<群像状态更新协议>/);
 });
@@ -648,6 +667,17 @@ test('13. 根对象存在但缺失「活跃」容器时，单条合并补建且�
   assert.match(update, /补建活跃容器：用 1 条 `insert` 创建 `\/事件\/群像助手\/活跃`/);
   assert.match(update, /直接并入上方单条 `insert \/事件\/群像助手\/活跃` 内，不另写子路径 Patch/);
   assert.match(update, /\* 伙伴甲/);
+  const activeInitPatches = extractJsonPatches(update);
+  assert.equal(activeInitPatches.length, 1);
+  assert.equal(activeInitPatches[0].op, 'insert');
+  assert.equal(activeInitPatches[0].path, '/事件/群像助手/活跃');
+  assert.deepEqual(Object.keys(activeInitPatches[0].value), ['伙伴甲']);
+  assert.deepEqual(
+    Object.keys(activeInitPatches[0].value['伙伴甲']),
+    ['类型', '地点', '阶段', '目标', '现状', '上次推进日', '上次推进轮', '已获知'],
+  );
+  assert.equal(activeInitPatches[0].value['伙伴甲']['上次推进轮'], 2);
+  assert.equal(activeInitPatches[0].value['伙伴甲']['已获知'], true);
 });
 
 test('14. 字符串化 stat_data 与缺失 SillyTavern 上下文时稳健降级不报错', () => {

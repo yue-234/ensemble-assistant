@@ -741,9 +741,13 @@ test('54. I-8 全链路 JSON Patch 防并发覆盖（4 种建根与建键边界�
     nonSysCount: 20,
   });
   assert.match(c1.plot, /久别重逢演化[\s\S]*重逢主角/);
-  assert.match(c1.update, /将对应 `已解冻篇章` 数组一并写入此建根对象/);
+  assert.match(c1.update, /追加对应 `已解冻篇章` 数组键/);
   assert.match(c1.update, /并入上方建根对象 `已解冻篇章: \["arc_u1"\]`/);
   const p1 = extractJsonPatches(c1.update);
+  assert.equal(p1.length, 1);
+  assert.equal(p1[0].op, 'insert');
+  assert.equal(p1[0].path, '/事件/群像助手');
+  assert.deepEqual(Object.keys(p1[0].value['活跃']), ['近距同行者']);
   assert.ok(!p1.some((p) => p.path.includes('已解冻篇章')));
 
   // ② !_hasRoot && _newEnrollList === 0 && _unfreezeStory：单条建根 Patch 含 版本/活跃/已解冻篇章

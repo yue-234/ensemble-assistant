@@ -385,6 +385,7 @@ if (
         || (a.rel.orderIdx - b.rel.orderIdx));
     const evictTarget = tier1[0] || tier2[0] || tier3[0] || null;
     if (evictTarget) {
+      evictTarget.retiring = true;
       _retireList.push(evictTarget.rawKey);
     }
   }
@@ -451,22 +452,6 @@ if (!_needInitRoot && !_hasUnfreezeStory && (_consumedStoryNeedsSync || _piggyba
   }
 }
 
-// 仅在“新入池起念”或“离场推进”时输出演进风格与覆写通则；纯在场同步/纯退池/纯已获知轮保持极简瘦身
+// 仅在“新入池起念”或“离场推进”时输出演进风格与覆写通则；纯在场同步/纯退池/纯已获知/纯传闻轮保持极简瘦身
 const _hasGenOrAdvance = _newEnrollList.length > 0 || _dueAdvanceList.length > 0;
 const _hasOffstageWrite = _dueAdvanceList.length > 0 || _newEnrollList.some((c) => !c.present);
-const _hasPlotOutput = !_inCombat && !_storyClimaxQuiet && _emitPlot && (
-  _revealList.length > 0
-  || _unfreezeList.length > 0
-  || _showAmbientBeat
-  || _showPostCombatBreather
-);
-const _hasUpdateOutput = !_inCombat && !_storyClimaxQuiet && _emitUpdate && (
-  _newEnrollList.length > 0
-  || _dueAdvanceList.length > 0
-  || _presentSyncList.length > 0
-  || _conditionalRevealList.length > 0
-  || _retireList.length > 0
-  || _imprintAddCands.length > 0
-  || _unfreezeList.length > 0
-);
-_%>

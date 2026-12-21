@@ -55,7 +55,7 @@ export function createWorldbookEntry({ uid, comment, order, content }) {
     matchWholeWords: null,
     useGroupScoring: null,
     automationId: '',
-    ignoreBudget: false,
+    ignoreBudget: true,
     outletName: '',
     triggers: [],
     characterFilter: { isExclude: false, names: [], tags: [] },

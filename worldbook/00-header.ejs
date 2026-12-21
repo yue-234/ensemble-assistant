@@ -1,7 +1,7 @@
 <%_ {
 // 群像助手（Ensemble Assistant）双条目 EJS 世界书单源模板
 // 项目地址：https://github.com/yue-234/ensemble-assistant
-// @ea-version v0.2.0-test.2
+// @ea-version v0.2.0-test.3
 // @ea-role all
 const _eaRole = 'all';
 const _emitPlot = _eaRole !== 'update';
@@ -59,4 +59,8 @@ const _cfg = {
   maxUnfreezePerTurn: 1,
   storyUnfreezeMinDays: 10,
   storyMaxSeasons: 3,
+  rumorPublicAffection: 40,
+  rumorCooldownDays: 5,
+  rumorCooldownTurns: 4,
+  rumorCooldownNoDateTurns: 15,
 };
