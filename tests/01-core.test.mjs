@@ -335,7 +335,7 @@ test('6. 离场分周期推进（流动 2 天 / 定居 4 天）与 75% 进位多
   });
 
   assert.match(update, /本轮离场到期推进/);
-  assert.match(update, /仅对已有标准键按子路径用 `replace`、标准键缺失时用 `insert`/);
+  assert.match(update, /对已有标准键按子路径一律用 `replace`（仅当旧存档确实缺失该键时才用 `insert`）/);
   assert.match(update, /\* 流动超久C（流动｜地点：边城｜阶段 2 → 4｜目标：寻人｜现状：追踪｜已过 6 天｜同地活跃：倒退E（休整））/);
   assert.match(update, /\* 定居到期B（定居｜地点：黑沼镇｜阶段 2 → 4｜.*｜已过 10 天）/);
   assert.match(update, /已有活跃角色：流动到期A、流动未满、定居到期B、流动超久C、跨纪元D、倒退E/);
