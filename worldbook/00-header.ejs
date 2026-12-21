@@ -1,30 +1,35 @@
 <%_ {
 // 群像助手（Ensemble Assistant）双条目 EJS 世界书单源模板
 // 项目地址：https://github.com/yue-234/ensemble-assistant
-// @ea-version v0.2.0-test.3
+// @ea-version v0.2.0-test.4
 // @ea-role all
 const _eaRole = 'all';
 const _emitPlot = _eaRole !== 'update';
 const _emitUpdate = _eaRole !== 'plot';
 const _cfg = {
-  maxActive: 6,
-  maxSoftActive: 7,
-  maxPresentQuota: 1,
-  maxPresentBorrowQuota: 1,
+  maxActive: 7,
+  maxSoftActive: 8,
+  maxPresentQuota: 2,
   maxAbsentQuota: 5,
+  maxExpeditionQuota: 1,
   maxEnrollPerTurn: 1,
   maxAdvancePerTurn: 2,
   maxRevealPerTurn: 2,
   mobileCycleDays: 2,
   settledCycleDays: 4,
+  expeditionCycleDays: 5,
   mobileCycleTurns: 12,
   settledCycleTurns: 20,
+  expeditionCycleTurns: 24,
   mobileRetireStaleDays: 10,
   settledRetireStaleDays: 14,
   contractedRetireStaleDays: 21,
+  expeditionRetireStaleDays: 28,
   mobileRetireStaleTurns: 36,
   settledRetireStaleTurns: 50,
   contractedRetireStaleTurns: 75,
+  expeditionRetireStaleTurns: 84,
+  expeditionMinAffection: 40,
   legacyNullRetirePerTurn: 1,
   presentStaleDays: 7,
   retireCooldownDays: 5,

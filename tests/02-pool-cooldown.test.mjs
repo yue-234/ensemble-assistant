@@ -125,13 +125,15 @@ test('20. 退池冷却在场/离场拆轨（在场 7天&&20轮+14天安全阀 / 
   const turnsOnlyBlocked = withClock(noOtherCandidate, '复兴纪元488年-4月-15日'); // 3天 < 7，但 turnsElapsed=25 >= 20
   assert.equal(renderBoth({ statData: turnsOnlyBlocked, nonSysCount: 90 }).update, '');
 
-  // 3) 即使双双到期，只要 6 席池满（1 在场 + 5 离场）且无其他更新任务，严守真 +0 Token 绝不单独为了清理冷却唤醒
+  // 3) 即使双双到期，只要常规 7 席池满（2 在场 + 5 离场）且无其他更新任务，严守真 +0 Token 绝不单独为了清理冷却唤醒
   const fullPoolExpired = withClock(noOtherCandidate, '复兴纪元488年-4月-26日');
   fullPoolExpired.关系列表.替补1 = { 在场: true, 好感度: 20 };
+  fullPoolExpired.关系列表.替补2 = { 在场: true, 好感度: 20 };
   fullPoolExpired.关系列表.离场C = { 在场: false, 好感度: 25 };
   fullPoolExpired.关系列表.离场D = { 在场: false, 好感度: 25 };
   fullPoolExpired.关系列表.离场E = { 在场: false, 好感度: 25 };
   fullPoolExpired.事件.群像助手.活跃.替补1 = { 类型: '定居', 地点: '风车镇', 阶段: 1, 目标: 'A', 现状: 'a', 上次推进日: '复兴纪元488年-4月-26日', 已获知: true };
+  fullPoolExpired.事件.群像助手.活跃.替补2 = { 类型: '定居', 地点: '风车镇', 阶段: 1, 目标: 'B', 现状: 'b', 上次推进日: '复兴纪元488年-4月-26日', 已获知: true };
   fullPoolExpired.事件.群像助手.活跃.离场C = { 类型: '定居', 地点: '港城', 阶段: 1, 目标: 'C', 现状: 'c', 上次推进日: '复兴纪元488年-4月-26日', 已获知: true };
   fullPoolExpired.事件.群像助手.活跃.离场D = { 类型: '定居', 地点: '王都', 阶段: 1, 目标: 'D', 现状: 'd', 上次推进日: '复兴纪元488年-4月-26日', 已获知: true };
   fullPoolExpired.事件.群像助手.活跃.离场E = { 类型: '定居', 地点: '边城', 阶段: 1, 目标: 'E', 现状: 'e', 上次推进日: '复兴纪元488年-4月-26日', 已获知: true };
@@ -492,21 +494,23 @@ test('24. 需求 B 温和日程协商闭环（6 轮挂念降频 + 硬冲突窄�
     },
   };
 
-  // 1) 第 1 轮（turnIndex=1，奇节拍轮）：plot 亮出群像基调与在场挂念；未满 7 天搁置时不渲染“搁置多日”出口句
+  // 1) 第 1 轮（turnIndex=1，奇节拍轮）：plot 亮出群像基调与在场单人轮换挂念（仅亮队友甲防双人抢戏）；未满 7 天搁置时不渲染“搁置多日”出口句
   const beat1Res = renderBoth({ statData, nonSysCount: 2, lastUserMes: '走，我们出发去做农会委托。' });
   assert.match(beat1Res.plot, /在场角色手头挂念（[^）]*无硬性时效或可顺路兼顾者只顺嘴带过或顺路推进[^）]*仅路线、时效确与 <user> 动向硬冲突时，同轮至多 1 人[^）]*已约暂缓者于眼下该事务收尾前勿重复催促[^）]*仅非深绑定极独立、或达关键节点确属急事且非危急时[^）]*实际离开当前场景的去向/);
   assert.doesNotMatch(beat1Res.plot, /搁置多日|已搁置/);
   assert.match(beat1Res.plot, /- 队友甲（起念筹备｜目标：找地方小吃）：正惦记街尾点心铺/);
-  assert.match(beat1Res.plot, /- 队友乙（关键节点｜目标：赴旧友密约）：已到约定日正整理行囊/);
+  assert.doesNotMatch(beat1Res.plot, /- 队友乙（/);
   assert.match(beat1Res.update, /若角色与 `<user>` 明确约定先配合眼下事务、事毕再续办未竟的独立个人 `目标`，则保持原 `阶段` 不置 `4`/);
   assert.match(beat1Res.update, /仅在目标出现实质进展、首次约定暂缓或即将暂离、或本轮正式告别离队时同步刷新 `上次推进日/);
 
-  // 2) 第 4 轮（turnIndex=4，偶节拍轮）：仅出群像基调，不贴在场挂念；第 7 轮（turnIndex=7）再度亮出挂念
+  // 2) 第 4 轮（turnIndex=4，偶节拍轮）：仅出群像基调，不贴在场挂念；第 7 轮（turnIndex=7）自动无状态轮换至队友乙
   const beat4Res = renderBoth({ statData, nonSysCount: 8, lastUserMes: '继续赶路。' });
   assert.match(beat4Res.plot, /群像基调:/);
   assert.doesNotMatch(beat4Res.plot, /在场角色手头挂念/);
   const beat7Res = renderBoth({ statData, nonSysCount: 14, lastUserMes: '进镇休息。' });
   assert.match(beat7Res.plot, /在场角色手头挂念/);
+  assert.match(beat7Res.plot, /- 队友乙（关键节点｜目标：赴旧友密约）：已到约定日正整理行囊/);
+  assert.doesNotMatch(beat7Res.plot, /- 队友甲（/);
 
   // 3) 约定暂缓满 7 天搁置（stalePresent）：条件亮出“已搁置X天”与双端收口台阶
   const staleStat = structuredClone(statData);
@@ -1168,30 +1172,38 @@ test('29. I-2 三档归档宽限分化与 40 天驻留占槽压测（流动非�
   assert.ok(settledSim.stage4Slots / settledSim.totalSlots < 0.65, `定居4阶占槽占比过高: ${(settledSim.stage4Slots / settledSim.totalSlots).toFixed(3)}`);
 });
 
-test('30. I-6 单日百轮压测：7 席软溢位防饿死 + 在场冷却 hardTurns 保底', () => {
-  // 1) 0 在场 + 6 离场（满 6 席）：新离场候选被死锁，但合格在场队友可借第 7 席软溢位入池
-  const sixAbsentStat = {
+test('30. I-6 单日百轮压测：8 席软溢位防饿死 + 在场冷却 hardTurns 保底', () => {
+  // 1) 0 在场 + 7 离场 + 1 远征（常规满 7 席且远征已占）：新离场候选被死锁，但合格在场队友可借第 8 席常规软溢位入池
+  const sevenAbsentStat = {
     世界: { 时间: '复兴纪元488年-4月-20日', 地点: '风车镇' },
     关系列表: {
       新在场队友: { 在场: true, 好感度: 30 },
       新离场候选: { 在场: false, 好感度: 90, 命定契约: true },
+      已占远征: { 在场: false, 好感度: 80, 命定契约: true },
     },
-    事件: { 群像助手: { 版本: 1, 活跃: {} } },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          已占远征: { 类型: '远征', 地点: '远城', 阶段: 1, 目标: '远行', 现状: '已启程', 上次推进日: '复兴纪元488年-4月-20日', 已获知: true },
+        },
+      },
+    },
   };
-  for (let i = 1; i <= 6; i += 1) {
-    sixAbsentStat.关系列表[`离场${i}`] = { 在场: false, 好感度: 50 };
-    sixAbsentStat.事件.群像助手.活跃[`离场${i}`] = {
+  for (let i = 1; i <= 7; i += 1) {
+    sevenAbsentStat.关系列表[`离场${i}`] = { 在场: false, 好感度: 50 };
+    sevenAbsentStat.事件.群像助手.活跃[`离场${i}`] = {
       类型: '定居', 地点: `城${i}`, 阶段: 1, 目标: `G${i}`, 现状: `S${i}`, 上次推进日: '复兴纪元488年-4月-20日', 已获知: true,
     };
   }
-  const softRes = renderBoth({ statData: sixAbsentStat, nonSysCount: 4 });
+  const softRes = renderBoth({ statData: sevenAbsentStat, nonSysCount: 4 });
   assert.match(softRes.update, /\* 新在场队友（/);
   assert.doesNotMatch(softRes.update, /\* 新离场候选（/);
 
-  // 去掉在场候选后，6 离场时离场侧死守 maxActive=6 不多招
-  const noPresentSix = structuredClone(sixAbsentStat);
-  delete noPresentSix.关系列表.新在场队友;
-  assert.equal(renderBoth({ statData: noPresentSix, nonSysCount: 4 }).update, '');
+  // 去掉在场候选后，7 离场且远征已占时离场侧死守 maxActive=7 不多招
+  const noPresentSeven = structuredClone(sevenAbsentStat);
+  delete noPresentSeven.关系列表.新在场队友;
+  assert.equal(renderBoth({ statData: noPresentSeven, nonSysCount: 4 }).update, '');
 
   // 2) 单日百轮（daysElapsed=0）：全队喘息在 23 轮仍拦、满 24 轮解锁；个人冷却在 53 轮仍拦、满 54 轮解锁
   const sameDayCdStat = {
@@ -1261,8 +1273,8 @@ test('31. I-6 高频换队两层闭环（4 桶西幻短名破门 + 满 7 席三�
   ];
   assert.match(renderBoth({ statData: interviewStat, chat: chat4Turns }).update, /\* 艾拉·维斯特（/);
 
-  // 2) 第二层满 7 席三级腾挪（仅 remove、绝不写冷却）
-  const makeFull7 = (activeOverride) => ({
+  // 2) 第二层满 8 席常规软上限三级腾挪（仅 remove、绝不写冷却）
+  const makeFull8 = (activeOverride) => ({
     世界: { 时间: '复兴纪元488年-4月-20日', 地点: '风车镇' },
     关系列表: {
       留队新人: { 在场: true, 好感度: 25 },
@@ -1274,6 +1286,7 @@ test('31. I-6 高频换队两层闭环（4 桶西幻短名破门 + 满 7 席三�
       中段弧光1: { 在场: false, 好感度: 35 },
       中段弧光2: { 在场: false, 好感度: 35 },
       中段弧光3: { 在场: false, 好感度: 35 },
+      中段弧光4: { 在场: false, 好感度: 35 },
     },
     事件: { 群像助手: { 版本: 1, 活跃: activeOverride, 上次传闻: { 日: '复兴纪元488年-4月-20日', 轮: 1 } } },
   });
@@ -1282,7 +1295,7 @@ test('31. I-6 高频换队两层闭环（4 桶西幻短名破门 + 满 7 席三�
   });
 
   const t1Res = renderBoth({
-    statData: makeFull7({
+    statData: makeFull8({
       一顺位甲: baseRec(1, true),
       二顺位乙: baseRec(1, false),
       三顺位丙: baseRec(4, false),
@@ -1290,6 +1303,7 @@ test('31. I-6 高频换队两层闭环（4 桶西幻短名破门 + 满 7 席三�
       契约老友: baseRec(4, false),
       中段弧光1: baseRec(2, true),
       中段弧光2: baseRec(3, false),
+      中段弧光4: baseRec(2, true),
     }),
     nonSysCount: 4,
   });
@@ -1298,7 +1312,7 @@ test('31. I-6 高频换队两层闭环（4 桶西幻短名破门 + 满 7 席三�
   assert.deepEqual(extractJsonPatches(t1Res.update), [{ op: 'remove', path: '/事件/群像助手/活跃/一顺位甲' }]);
 
   const t2Res = renderBoth({
-    statData: makeFull7({
+    statData: makeFull8({
       二顺位乙: baseRec(1, false),
       三顺位丙: baseRec(4, false),
       翻脸宿敌: baseRec(1, true),
@@ -1306,19 +1320,21 @@ test('31. I-6 高频换队两层闭环（4 桶西幻短名破门 + 满 7 席三�
       中段弧光1: baseRec(2, true),
       中段弧光2: baseRec(3, false),
       中段弧光3: baseRec(2, false),
+      中段弧光4: baseRec(2, true),
     }),
     nonSysCount: 4,
   });
   assert.deepEqual(extractJsonPatches(t2Res.update), [{ op: 'remove', path: '/事件/群像助手/活跃/二顺位乙' }]);
 
   const t3Res = renderBoth({
-    statData: makeFull7({
+    statData: makeFull8({
       三顺位丙: baseRec(4, false),
       翻脸宿敌: baseRec(1, true),
       契约老友: baseRec(4, false),
       中段弧光1: baseRec(2, true),
       中段弧光2: baseRec(3, false),
       中段弧光3: baseRec(2, false),
+      中段弧光4: baseRec(2, true),
       一顺位甲: baseRec(2, true),
     }),
     nonSysCount: 4,
@@ -1326,12 +1342,13 @@ test('31. I-6 高频换队两层闭环（4 桶西幻短名破门 + 满 7 席三�
   assert.deepEqual(extractJsonPatches(t3Res.update), [{ op: 'remove', path: '/事件/群像助手/活跃/三顺位丙' }]);
 
   const noKillRes = renderBoth({
-    statData: makeFull7({
+    statData: makeFull8({
       翻脸宿敌: baseRec(1, true),
       契约老友: baseRec(4, false),
       中段弧光1: baseRec(2, true),
       中段弧光2: baseRec(3, false),
       中段弧光3: baseRec(2, false),
+      中段弧光4: baseRec(2, true),
       一顺位甲: baseRec(2, true),
       二顺位乙: baseRec(3, true),
     }),

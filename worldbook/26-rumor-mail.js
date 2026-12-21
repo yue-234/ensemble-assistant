@@ -107,6 +107,8 @@ const _rumorTarget = (() => {
     let tier = '';
     if (isHighFriend && e.stage >= 3) {
       tier = 'public';
+    } else if (e.type === '远征' && e.stage >= 3) {
+      tier = 'trace';
     } else if (isRival && e.stage >= 4) {
       tier = 'trace';
     } else if (!isHighFriend && !isRival && e.stage >= 4 && _isSameArea(e.loc, _worldLoc)) {

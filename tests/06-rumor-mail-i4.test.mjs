@@ -479,21 +479,21 @@ test('72. I-4 防同轮推进 & 满 7 席 tier3 腾挪 Patch 冲突', () => {
   assert.doesNotMatch(advOut.plot, /远方来信/);
   assert.doesNotMatch(advOut.update, /远方传闻/);
 
-  // 2) 满 7 席 tier3 腾挪移除未超期 4 阶未获知高好感角色：因已置 retiring=true，绝不同轮发传闻 replace .../已获知
+  // 2) 满 8 席常规软上限 tier3 腾挪移除未超期 4 阶未获知高好感角色：因已置 retiring=true，绝不同轮发传闻 replace .../已获知
   const rels = { 新在场队友: { 在场: true, 命定契约: true, 好感度: 70, 身份: '法师' } };
   const active = {};
-  for (let i = 1; i <= 7; i += 1) {
+  for (let i = 1; i <= 8; i += 1) {
     const k = `离场角${i}`;
-    rels[k] = { 在场: false, 命定契约: i <= 6, 好感度: 50 + i, 身份: '冒险者' };
+    rels[k] = { 在场: false, 命定契约: i <= 7, 好感度: 50 + i, 身份: '冒险者' };
     active[k] = {
       类型: '定居',
       地点: '远城',
-      阶段: i === 7 ? 4 : 2,
+      阶段: i === 8 ? 4 : 2,
       目标: `推进事务${i}`,
       现状: '正常推进中',
       上次推进日: '复兴纪元488年-4月-19日',
       上次推进轮: 9,
-      已获知: i !== 7,
+      已获知: i !== 8,
     };
   }
   const evictOut = renderBoth({
@@ -505,11 +505,11 @@ test('72. I-4 防同轮推进 & 满 7 席 tier3 腾挪 Patch 冲突', () => {
     nonSysCount: 20,
   });
   const ps = extractJsonPatches(evictOut.update);
-  assert.ok(ps.some((p) => p.op === 'remove' && p.path === '/事件/群像助手/活跃/离场角7'));
-  assert.ok(!ps.some((p) => p.path === '/事件/群像助手/活跃/离场角7/已获知'));
+  assert.ok(ps.some((p) => p.op === 'remove' && p.path === '/事件/群像助手/活跃/离场角8'));
+  assert.ok(!ps.some((p) => p.path === '/事件/群像助手/活跃/离场角8/已获知'));
   assert.doesNotMatch(evictOut.plot, /远方来信/);
 
-  // 3) 满 7 席腾挪移除离场角7 的同时，池内另一未腾挪的高好感 4 阶角色正常触发传闻（三 Patch 零冲突共存）
+  // 3) 满 8 席腾挪移除离场角8 的同时，池内另一未腾挪的高好感 4 阶角色正常触发传闻（三 Patch 零冲突共存）
   const activeCoexist = { ...active };
   activeCoexist['离场角1'] = {
     类型: '定居',
@@ -530,10 +530,10 @@ test('72. I-4 防同轮推进 & 满 7 席 tier3 腾挪 Patch 冲突', () => {
     nonSysCount: 20,
   });
   const psCo = extractJsonPatches(coexistOut.update);
-  assert.ok(psCo.some((p) => p.op === 'remove' && p.path === '/事件/群像助手/活跃/离场角7'));
+  assert.ok(psCo.some((p) => p.op === 'remove' && p.path === '/事件/群像助手/活跃/离场角8'));
   assert.ok(psCo.some((p) => p.op === 'replace' && p.path === '/事件/群像助手/活跃/离场角1/已获知' && p.value === true));
   assert.ok(psCo.some((p) => p.op === 'insert' && p.path === '/事件/群像助手/上次传闻'));
-  assert.ok(!psCo.some((p) => p.path === '/事件/群像助手/活跃/离场角7/已获知'));
+  assert.ok(!psCo.some((p) => p.path === '/事件/群像助手/活跃/离场角8/已获知'));
 });
 
 test('73. I-4 特殊字符角色名 RFC 6901 转义 & 合法 JSON Patch 校验', () => {

@@ -7,39 +7,53 @@ _%>
 - 当前状态：`/事件/群像助手` 与 `/事件/群像助手/活跃` 已存在<% if (_existingNames.length) { %>（已有活跃角色：<%- _existingNames.join('、') %>）<% } %>；严禁再对 `/事件/群像助手` 或 `/事件/群像助手/活跃`<% if (_hasCooldownObj) { %>、`/事件/群像助手/冷却`<% } %><% if (_hasImprintObj && !_imprintRemoveContainer) { %>、`/事件/群像助手/印记`<% } %> 执行整块 `insert` 或 `replace`，只允许按下方指定子路径新增或更新具体角色与字段。
 <%_ } _%>
 <%_ if (_hasGenOrAdvance) { _%>
-- 演进风格（温和生活感）：聚焦个人成长、手艺或生计推进、日常烦心事、小目标成败以及人际熟络或小别扭；禁止无故制造突发惨剧、生死危机、反目成仇或永久退场。NPC 彼此间不发展暧昧或恋爱关系。
+- 演进风格（温和生活感）：聚焦个人成长、手艺或生计推进、日常烦心事、小目标成败以及人际熟络或小别扭；禁止无故制造突发惨剧、生死危机、反目成仇或永久退场。<% if (_hasExpeditionWrite) { %>类型为 `"远征"` 的角色允许在个人历练、跨区远行、追查要事与阶段波折上呈现更厚重的格局与阻力，但仍须贴合角色自身底子、禁止凭空跨阶暴涨或无故惨剧。<% } %>NPC 彼此间不发展暧昧或恋爱关系。
 <%_ if (_hasOffstageWrite) { _%>
-- 公共事实一致性：后台离场推演只写角色私人事务、局部往来与可观测小进展，严禁凭空发明影响全城或公共可见的大变故；若多名离场角色同处一地，事实须彼此相容。
+- 公共事实一致性：后台离场推演只写角色私人事务、局部往来与可观测进展，严禁凭空发明影响全城、动摇公共政局或破坏既成事实的大变故<% if (_hasExpeditionWrite) { %>，亦不越权介入 `<user>` 当前主线委托<% } %>；若多名离场角色同处一地，事实须彼此相容。
 <%_ } _%>
 - 每次推进仅更新既有标准键（按子路径更新 `现状`、`阶段`、`地点`、`目标`（仅限离场沿原同一事务脉络深化时）、`上次推进日`（填 `<%- _currentDay || '当前世界日期' %>`）与 `上次推进轮`（填 `<%- _turnIndex %>`），严禁新增自定义字段），覆写原值而不追加长篇历史（`目标` ≤20字，`现状` ≤30字，省去角色名主语，单句短语写核心结果与动向）；保留原目标与现状中已确立的具体物事与对象名，勿泛化为笼统代称；禁止原地复读日常动作或仅写纯心情变化。
 <%_ } _%>
 <%_
   const _buildEnrollRecTpl = (c) => ({
-    类型: '<定居或流动>',
+    类型: c.isExpedition ? '远征' : '<定居或流动>',
     地点: c.suggestLoc || '<当前真实地点>',
     阶段: 1,
-    目标: '<≤20字小目标>',
+    目标: c.isExpedition ? '<≤20字个人远征目标>' : '<≤20字小目标>',
     现状: '<≤30字现状>',
     上次推进日: _currentDay || '当前世界日期',
     上次推进轮: _turnIndex,
     已获知: c.present,
   });
+  const _allEnrollExpedition = _newEnrollList.length > 0 && _newEnrollList.every((c) => c.isExpedition);
+  const _anyEnrollExpedition = _newEnrollList.some((c) => c.isExpedition);
+  const _enrollTypeHint = _allEnrollExpedition
+    ? '其中 `类型` 已锁定为 `"远征"` 勿改写'
+    : (_anyEnrollExpedition
+      ? '其中远征条目 `类型` 已锁定为 `"远征"` 勿改写，其余条目仅可二选一填入 `"定居"` 或 `"流动"`'
+      : '其中 `类型` 仅可二选一填入 `"定居"` 或 `"流动"`');
 _%>
 <%_ if (_needInitRoot && _newEnrollList.length) {
   const _initActiveTpl = {};
   for (const c of _newEnrollList) _initActiveTpl[c.name] = _buildEnrollRecTpl(c);
+  const _initRootVal = _initPiggybackStoryIds.length
+    ? { 版本: 1, 活跃: _initActiveTpl, 已解冻篇章: _initPiggybackStoryIds }
+    : { 版本: 1, 活跃: _initActiveTpl };
 _%>
-- 首次初始化：直接用 1 条 `insert` 创建 `/事件/群像助手`，将下方首批入池角色一并写入<% if (_hasUnfreezeStory) { %>（若下方同时触发已完结篇章条件收口，直接向下方模板 `value` 追加对应 `已解冻篇章` 数组键；未触发则保持原样）<% } %>，不拆分成空壳加子路径插入；Patch 模板（将所有 `<...>` 占位文本替换为实际内容，其中 `类型` 仅可二选一填入 `"定居"` 或 `"流动"`）：`<%- _fmtPatch({ op: 'insert', path: '/事件/群像助手', value: { 版本: 1, 活跃: _initActiveTpl } }) %>`。
+- 首次初始化：直接用 1 条 `insert` 创建 `/事件/群像助手`，将下方首批入池角色一并写入<% if (_hasUnfreezeStory) { %>（若下方同时触发已完结篇章条件收口，直接向下方模板 `value` 追加对应 `已解冻篇章` 数组键或合并入该数组；未触发则保持原样）<% } %>，不拆分成空壳加子路径插入；Patch 模板（将所有 `<...>` 占位文本替换为实际内容，<%- _enrollTypeHint %>）：`<%- _fmtPatch({ op: 'insert', path: '/事件/群像助手', value: _initRootVal }) %>`。
 <%_ } else if (_needInitActive && _newEnrollList.length) {
   const _initActiveTpl = {};
   for (const c of _newEnrollList) _initActiveTpl[c.name] = _buildEnrollRecTpl(c);
 _%>
-- 补建活跃容器：用 1 条 `<%- _activePropExists ? 'replace' : 'insert' %>` <% if (_activePropExists) { %>重建<% } else { %>创建<% } %> `/事件/群像助手/活跃`，将下方入池角色一并写入，不另写子路径插入；Patch 模板（将所有 `<...>` 占位文本替换为实际内容，其中 `类型` 仅可二选一填入 `"定居"` 或 `"流动"`）：`<%- _fmtPatch({ op: _activePropExists ? 'replace' : 'insert', path: '/事件/群像助手/活跃', value: _initActiveTpl }) %>`。
+- 补建活跃容器：用 1 条 `<%- _activePropExists ? 'replace' : 'insert' %>` <% if (_activePropExists) { %>重建<% } else { %>创建<% } %> `/事件/群像助手/活跃`，将下方入池角色一并写入，不另写子路径插入；Patch 模板（将所有 `<...>` 占位文本替换为实际内容，<%- _enrollTypeHint %>）：`<%- _fmtPatch({ op: _activePropExists ? 'replace' : 'insert', path: '/事件/群像助手/活跃', value: _initActiveTpl }) %>`。
 <%_ } _%>
 <%_ if (_newEnrollList.length) { _%>
-- 本轮新入池起念（<% if (_needInitRoot) { %>直接并入上方单条 `insert /事件/群像助手` 的 `活跃` 内，不另写子路径 Patch<% } else if (_needInitActive) { %>直接并入上方单条 `insert /事件/群像助手/活跃` 内，不另写子路径 Patch<% } else { %>按下方各角色对应的子路径 `insert` 模板单独写入，严禁改为整块写入 `/事件/群像助手`<% } %>；对象键固定为 `类型`（仅填 `"定居"` 或 `"流动"`：在当地拥有固定居所、店铺、工坊或任职机构者填 `"定居"`；外地来客、暂住旅店、随队同行或当前居无定所者均填 `"流动"`）、`地点`、`阶段`（固定 `1`）、`目标`、`现状`、`上次推进日`（固定 `"<%- _currentDay || '当前世界日期' %>"`）、`上次推进轮`（固定 `<%- _turnIndex %>`）、`已获知`）：
+- 本轮新入池起念（<% if (_needInitRoot) { %>直接并入上方单条 `insert /事件/群像助手` 的 `活跃` 内，不另写子路径 Patch<% } else if (_needInitActive) { %>直接并入上方单条 `<%- _activePropExists ? 'replace' : 'insert' %> /事件/群像助手/活跃` 内，不另写子路径 Patch<% } else { %>按下方各角色对应的子路径 `insert` 模板单独写入，严禁改为整块写入 `/事件/群像助手`<% } %>；对象键固定为 `类型`（<% if (_allEnrollExpedition) { %>已锁定 `"远征"`，勿改为其他类型<% } else if (_anyEnrollExpedition) { %>远征条目锁定 `"远征"`，其余仅填 `"定居"` 或 `"流动"`：在当地拥有固定居所、店铺、工坊或任职机构者填 `"定居"`；外地来客、暂住旅店、随队同行或当前居无定所者均填 `"流动"`<% } else { %>仅填 `"定居"` 或 `"流动"`：在当地拥有固定居所、店铺、工坊或任职机构者填 `"定居"`；外地来客、暂住旅店、随队同行或当前居无定所者均填 `"流动"`<% } %>）、`地点`、`阶段`（固定 `1`）、`目标`、`现状`、`上次推进日`（固定 `"<%- _currentDay || '当前世界日期' %>"`）、`上次推进轮`（固定 `<%- _turnIndex %>`）、`已获知`）：
 <%_ _newEnrollList.forEach((c) => { _%>
+<%_ if (c.isExpedition) { _%>
+  * <%- c.name %>（`类型`：已锁定 `"远征"`｜参考 `地点`：<%- c.suggestLoc || '按上下文记忆填写当前真实地点' %>｜身份：<%- c.identity || '见人设' %><% if (c.hiddenBrief) { %>｜<%- c.hiddenBrief %><% } %><% if (c.storySummary) { %>｜前情底色：<%- c.storySummary %><% } %><% if (c.sameLocPeers && c.sameLocPeers.length) { %>｜同地活跃：<%- c.sameLocPeers.join('、') %><% } %>｜固定 `已获知`: `false`）：定 1 个属于该角色自己的、适合跨半月至数周分阶段推进的个人远行、历练、寻访或要务规划（须贴合角色底色与现实能力，严守个人尺度，不擅自改动公共政局、重塑既成公共格局或代充 `<user>` 眼下主线委托；`目标` ≤20字，`现状` ≤30字）<% if (!_needInitRoot && !_needInitActive) { %>；Patch 模板（将所有 `<...>` 占位文本替换为实际内容，`类型` 已锁定为 `"远征"` 勿改写）：`<%- _fmtPatch({ op: 'insert', path: `/事件/群像助手/活跃/${_escPtr(c.name)}`, value: _buildEnrollRecTpl(c) }) %>`<% } %>。
+<%_ } else { _%>
   * <%- c.name %>（<% if (c.suggestType) { %>参考 `类型`：<%- c.suggestType %>（以实际落脚态为准）<% } else { %>`类型`：由你按上述准则二选一自判 `"定居"`/`"流动"`<% } %>｜参考 `地点`：<%- c.suggestLoc || '按上下文记忆填写当前真实地点' %>｜身份：<%- c.identity || '见人设' %><% if (c.hiddenBrief) { %>｜<%- c.hiddenBrief %><% } %><% if (c.sameLocPeers && c.sameLocPeers.length) { %>｜同地活跃：<%- c.sameLocPeers.join('、') %><% } %>｜固定 `已获知`: `<%- c.present ? 'true' : 'false' %>`）：定 1 个属于该角色自己的、适合跨数日（流动）或一两周（定居）分阶段展开的个人事务或生计规划，避免取当场或数小时内即可了结的零碎杂事（<% if (c.present) { %>在场同行者宜取可穿插于同行途中或停驻间隙推进的挂念，不必刻意制造离队冲突；<% } %>仅写角色自身的手艺、生计、职守、人际或心愿等独立规划，不以小队眼下共行的委托、即时日程，或当地正在发酵的突发案情与公共悬赏代充；`目标` ≤20字，`现状` ≤30字，可顺嘴带一句与其他本地 NPC 的日常往来）<% if (!_needInitRoot && !_needInitActive) { %>；Patch 模板（将所有 `<...>` 占位文本替换为实际内容，其中 `类型` 仅可二选一填入 `"定居"` 或 `"流动"`）：`<%- _fmtPatch({ op: 'insert', path: `/事件/群像助手/活跃/${_escPtr(c.name)}`, value: _buildEnrollRecTpl(c) }) %>`<% } %>。
+<%_ } _%>
 <%_ }); _%>
 <%_ } _%>
 <%_ if (_dueAdvanceList.length) {
@@ -61,7 +75,7 @@ _%>
 <%_ if (_presentSyncList.length) { _%>
 - 在场目标按需同步（绝不后台偷跳；若本轮正进入或处于战斗交锋，优先完整执行战斗与结算，可跳过本同步；仅重逢提及后台近况不视为新进展，只执行下方 `已获知` 同步，无实质变动跳过不写）：
   · 更新方式：按需对变化字段按 `/事件/群像助手/活跃/<角色名>/<字段>` 子路径用 `replace` 更新 `阶段`/`现状`（覆写原值 ≤30字，省去角色名主语，单句短语写核心结果与动向，不追加历史）/`地点`（仅当标准键缺失时用 `insert`），仅在目标出现实质进展、首次约定暂缓或即将暂离、或本轮正式告别离队时同步刷新 `上次推进日: "<%- _currentDay || '当前世界日期' %>"` 与 `上次推进轮: <%- _turnIndex %>`；地点实质转移时同步更新 `地点`，仅因随队移动同步 `地点` 且目标尚无新进展或仍处暂缓待办时保留原 `上次推进日` 与 `上次推进轮` 勿刷新；严禁整块覆写角色对象，严禁半途改写已定的 `目标` 或连带改动未提及的 `类型`、`已获知` 等原字段，严禁新增自定义字段。
-  · 阶数与目标：阶段 `1→4` 依次对应起念筹备、着手推进、关键进展或波折、目标彻底落定，同日日常小进展仅更新 `现状`、不因琐事连续跳阶，且**阶段只升不降**（个人目标尚在推进中时不置 `4`）；一轮入池始终只围绕原 `目标` 推进，严禁半途借原槽换写新目标；若角色与 `<user>` 明确约定先配合眼下事务、事毕再续办未竟的独立个人 `目标`，则保持原 `阶段` 不置 `4`，仅在 `现状` 注明已约定暂缓待办（勿把小队事务写入 `目标`）；若正文明确表态该暂缓目标因搁置多日、跨城远行或时机已过而先放下或改期另办，则视为作罢直接置 `阶段: 4` 结案释槽；除此之外，凡原 `目标` 已在前文或本轮完整办成、彻底作罢，或原过渡目标本身已告一段落并转入别的新事或小队正式委托（勿以小队委托尚未结束视作已收口的过渡目标未完结），**不受同日限制直接置 `阶段: 4` 以便下轮退池**（在 `现状` 写明收尾结果，绝不从高阶段倒退回 `1~3` 原地续写或把小队即时日程/委托流程写成个人目标）。
+  · 阶数与目标：阶段 `1→4` 依次对应起念筹备、着手推进、关键进展或波折、目标彻底落定，同日日常小进展仅更新 `现状`、不因琐事连续跳阶，且**阶段只升不降**（个人目标尚在推进中时不置 `4`）；一轮入池始终只围绕原 `目标` 推进，严禁半途借原槽换写新目标；若角色与 `<user>` 明确约定先配合眼下事务、事毕再续办未竟的独立个人 `目标`，则保持原 `阶段` 不置 `4`，仅在 `现状` 注明已约定暂缓待办（勿把小队事务写入 `目标`）；若正文明确表态该暂缓目标因搁置多日、跨城远行或时机已过而先放下或改期另办，则视为作罢直接置 `阶段: 4` 结案释槽；<% if (_hasPresentExpeditionSync) { %>若原属 `"远征"` 角色重逢后已决定暂停独行并长期随队同行，视为原远征暂告段落直接置 `阶段: 4` 在 `现状` 写明收束去向以便释出远征席位（若仅短暂照面后仍各自前行则维持原阶段不置 `4`）；<% } %>除此之外，凡原 `目标` 已在前文或本轮完整办成、彻底作罢，或原过渡目标本身已告一段落并转入别的新事或小队正式委托（勿以小队委托尚未结束视作已收口的过渡目标未完结），**不受同日限制直接置 `阶段: 4` 以便下轮退池**（在 `现状` 写明收尾结果，绝不从高阶段倒退回 `1~3` 原地续写或把小队即时日程/委托流程写成个人目标）。
 <%_ _presentSyncList.forEach((c) => { _%>
   * <%- c.name %>（<%- c.type %>｜阶段 <%- c.stage %>/4｜已获知：<%- c.known ? 'true' : 'false' %>｜目标：<%- c.goal %>｜现状：<%- c.status %>｜地点：<%- c.loc %><% if (c.stalePresent) { %>｜已搁置<%- c.elapsed %>天<% } %>）
 <%_ }); _%>
@@ -117,7 +131,7 @@ _%>
 <%_ if (_unfreezeList.length) { _%>
 - 久别重逢演化条件收口（仅当本轮正文已自然展露对应重逢变化，或确认对应篇章主角一直随行需静默消音时执行；若因危机或无暇闲聊未提及则跳过保留<% if (_needInitRoot && _newEnrollList.length) { %>；本轮首次建根时直接将对应 `已解冻篇章` 并入上方单条 `insert /事件/群像助手`，严禁另发子路径 Patch<% } %>）：
 <%_ _unfreezeList.forEach((u) => { _%>
-  * <%- u.name %><% if (u.clearPatchObj) { %>：`<%- _fmtPatch(u.clearPatchObj) %>`<% } else { %>（并入上方建根对象 `已解冻篇章: [<%- JSON.stringify(u.arcId) %>]`）<% } %>
+  * <%- u.name %><% if (u.clearPatchObj) { %>：`<%- _fmtPatch(u.clearPatchObj) %>`<% } else if (_initPiggybackStoryIds.length) { %>（将 <%- JSON.stringify(u.arcId) %> 追加进上方建根对象已有的 `已解冻篇章` 数组内）<% } else { %>（并入上方建根对象 `已解冻篇章: [<%- JSON.stringify(u.arcId) %>]`）<% } %>
 <%_ }); _%>
 <%_ } _%>
 <%_ if (_imprintRemoveContainer) { _%>
@@ -129,6 +143,6 @@ _%>
 <%_ }); _%>
 <%_ } _%>
 <%_ if (!_needInitRoot && _consumedStoryPiggybackPatch) { _%>
-- 已解冻篇章顺带同步（含一直随行/近距重逢静默消音、续季重逢接管或已滚出记录的自动清理）：`<%- _fmtPatch(_consumedStoryPiggybackPatch) %>`
+- 已解冻篇章顺带同步（含远征接入消音、一直随行/近距重逢静默消音、续季重逢接管或已滚出记录的自动清理）：`<%- _fmtPatch(_consumedStoryPiggybackPatch) %>`
 <%_ } _%>
 </群像状态更新协议><%_ } _%><%_ } _%>

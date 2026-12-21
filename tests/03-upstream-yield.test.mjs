@@ -187,12 +187,13 @@ test('35. I-10 50/100 档羁绊原地静音暂停（不动配额计数），100 
   assert.match(invalidTierFallthrough, /\* 残缺角色/);
   assert.doesNotMatch(invalidTierFallthrough, /\* 待开启角色/);
 
-  // 原地暂停角色仍计入 _curPresentInPool（不误算入 _curAbsentInPool，满在场 1 席时不误招第 2 名在场）
+  // 原地暂停角色仍计入 _curPresentInPool（不误算入 _curAbsentInPool，满在场 2 席时不误招第 3 名在场）
   const quotaCheck = renderBoth({
     statData: {
       世界: { 时间: '复兴纪元488年-4月-20日', 地点: '风车镇' },
       关系列表: {
         羁绊同伴: { 在场: true, 好感度: 100, 命定契约: true },
+        同行队友: { 在场: true, 好感度: 70, 命定契约: true },
         候补在场: { 在场: true, 好感度: 60, 命定契约: true },
       },
       事件: {
@@ -208,6 +209,15 @@ test('35. I-10 50/100 档羁绊原地静音暂停（不动配额计数），100 
               上次推进日: '复兴纪元488年-4月-19日',
               已获知: true,
             },
+            同行队友: {
+              类型: '流动',
+              地点: '风车镇',
+              阶段: 1,
+              目标: '采购路粮',
+              现状: '正比价',
+              上次推进日: '复兴纪元488年-4月-19日',
+              已获知: true,
+            },
           },
         },
         任务情报板: {
@@ -215,7 +225,7 @@ test('35. I-10 50/100 档羁绊原地静音暂停（不动配额计数），100 
         },
       },
     },
-    nonSysCount: 8,
+    nonSysCount: 6,
   });
   assert.equal(quotaCheck.update, '');
 });

@@ -1,4 +1,4 @@
-// === 20-state-gate.js：v0 核心 6 人共用池状态机与双条目门控 ===
+// === 20-state-core.js：活跃池状态机（含远征席）与双轨退池冷却 ===
 const _hasRoot = !!(
   _sd['事件']
   && typeof _sd['事件'] === 'object'
@@ -75,7 +75,7 @@ for (const [rawKey, rawRec] of Object.entries(_activeRaw)) {
   }
 
   const rawType = _txt(rawRec['类型']).trim();
-  const type = rawType === '流动' ? '流动' : '定居';
+  const type = rawType === '远征' ? '远征' : (rawType === '流动' ? '流动' : '定居');
   const loc = _txt(rawRec['地点']).trim();
   const stageNum = Math.trunc(_num(rawRec['阶段']));
   const stage = stageNum > 4 ? 4 : (stageNum < 1 ? 1 : stageNum);
@@ -91,20 +91,28 @@ for (const [rawKey, rawRec] of Object.entries(_activeRaw)) {
   const turnsElapsed = (hasValidLastTurn && _turnIndex >= lastTurn) ? (_turnIndex - lastTurn) : null;
   const isClockUnusable = elapsed === null || elapsed < 0;
 
-  const cycleDays = type === '流动' ? _cfg.mobileCycleDays : _cfg.settledCycleDays;
-  const cycleTurns = type === '流动' ? _cfg.mobileCycleTurns : _cfg.settledCycleTurns;
+  const cycleDays = type === '远征'
+    ? _cfg.expeditionCycleDays
+    : (type === '流动' ? _cfg.mobileCycleDays : _cfg.settledCycleDays);
+  const cycleTurns = type === '远征'
+    ? _cfg.expeditionCycleTurns
+    : (type === '流动' ? _cfg.mobileCycleTurns : _cfg.settledCycleTurns);
   // 余数满 75% 周期即进 1 步（纯整数写法避免浮点误差：定居 7 天直推 +2，流动 3 天仍守 +1；回合提前/无历法/倒退锁死 +1）
   const advanceSteps = (!isClockUnusable && elapsed >= cycleDays)
     ? Math.max(1, Math.floor((elapsed * 4 + cycleDays) / (cycleDays * 4)))
     : 1;
   const nextStage = Math.min(4, stage + advanceSteps);
 
-  const retireStaleDays = rel.contracted
-    ? _cfg.contractedRetireStaleDays
-    : (type === '流动' ? _cfg.mobileRetireStaleDays : _cfg.settledRetireStaleDays);
-  const retireStaleTurns = rel.contracted
-    ? _cfg.contractedRetireStaleTurns
-    : (type === '流动' ? _cfg.mobileRetireStaleTurns : _cfg.settledRetireStaleTurns);
+  const retireStaleDays = type === '远征'
+    ? _cfg.expeditionRetireStaleDays
+    : (rel.contracted
+      ? _cfg.contractedRetireStaleDays
+      : (type === '流动' ? _cfg.mobileRetireStaleDays : _cfg.settledRetireStaleDays));
+  const retireStaleTurns = type === '远征'
+    ? _cfg.expeditionRetireStaleTurns
+    : (rel.contracted
+      ? _cfg.contractedRetireStaleTurns
+      : (type === '流动' ? _cfg.mobileRetireStaleTurns : _cfg.settledRetireStaleTurns));
   const isUpstreamRelease = rel.upstreamRelease;
   const isDayRetireDue = !isClockUnusable && elapsed >= retireStaleDays;
   const isTurnCountRetireDue = isClockUnusable && !rel.present && turnsElapsed !== null && turnsElapsed >= retireStaleTurns;
@@ -147,9 +155,10 @@ for (const [rawKey, rawRec] of Object.entries(_activeRaw)) {
   _activeEntries.push(entry);
   if (isRetireDue) {
     _retireList.push(rawKey);
-    if (isNormalRetireDue) {
+    // 远征角色在场重逢收束释槽时不写退池冷却，避免次轮误触发全队在场喘息锁死其他随行队友
+    if (isNormalRetireDue && !(rel.present && type === '远征')) {
       _cooldownAddList.push(entry);
-      if (!rel.present && !known && (rel.contracted || Math.abs(rel.affection) >= _cfg.imprintMinAffection)) {
+      if (!rel.present && !known && (type === '远征' || rel.contracted || Math.abs(rel.affection) >= _cfg.imprintMinAffection)) {
         _imprintRawCands.push(entry);
       }
     }
@@ -160,7 +169,7 @@ for (const [rawKey, rawRec] of Object.entries(_activeRaw)) {
 const _cooldownRetiringSet = new Set(_cooldownAddList.map((e) => e.name));
 const _cooldownBlockedSet = new Set();
 const _cooldownCleanList = [];
-let _inPresentTeamGap = _cooldownAddList.some((e) => e.present);
+let _inPresentTeamGap = _cooldownAddList.some((e) => e.present && e.type !== '远征');
 
 const _isPresentWindowReached = (daysElapsed, turnsElapsed, reqDays, reqTurns, hardDays, hardTurns) => {
   if (daysElapsed !== null && daysElapsed < 0) return true;

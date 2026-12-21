@@ -179,7 +179,7 @@ const _presentSyncList = _activeEntries.filter((e) => {
   return (_beatHit && !_showPostCombatBreather) || _isNameMentioned(_lastMsgRaw, e.name);
 });
 
-// 5. 6 人共用池 + 7 席软溢位保护与满池精准腾挪
+// 5. 7 人常规池 + 8 席软溢位保护、独立 1 席远征与满池精准腾挪
 const _recentBuckets = (() => {
   const buckets = [];
   for (const msg of _recentVisibleMsgs) {
@@ -251,44 +251,62 @@ const _sortCandidate = (a, b) => {
 
 const _newEnrollList = [];
 const _curActiveCount = _activeEntries.length;
-const _occupiedSlotCount = _curActiveCount + _orphanRetireCount;
-const _curPresentInPool = _activeEntries.filter((e) => e.present).length;
-const _curAbsentInPool = _curActiveCount - _curPresentInPool;
-const _curAbsentFreshCount = _activeEntries.filter((e) => !e.present && _isFreshCandidate(e.rel)).length;
+const _curExpeditionInPool = _activeEntries.filter((e) => e.type === '远征').length;
+const _occupiedNormalCount = (_curActiveCount - _curExpeditionInPool) + _orphanRetireCount;
+const _curPresentInPool = _activeEntries.filter((e) => e.present && e.type !== '远征').length;
+const _curAbsentInPool = _activeEntries.filter((e) => !e.present && e.type !== '远征').length;
+const _curAbsentFreshCount = _activeEntries.filter((e) => !e.present && e.type !== '远征' && _isFreshCandidate(e.rel)).length;
 const _isHeavyUpdateTurn = _dueAdvanceList.length >= _cfg.maxAdvancePerTurn && _retireList.length >= 1;
 
-// 外层抽离候补构建与防过客门（供正常入池与满 7 席腾挪共同消费，惰性缓存）
+const _sortExpeditionCandidate = (a, b) => {
+  if (a.contracted !== b.contracted) return a.contracted ? -1 : 1;
+  if (a.isStoryExpedition !== b.isStoryExpedition) return a.isStoryExpedition ? -1 : 1;
+  const aBoosted = a.recentBoostRank < Infinity;
+  const bBoosted = b.recentBoostRank < Infinity;
+  if (aBoosted !== bBoosted) return aBoosted ? -1 : 1;
+  if (aBoosted && a.recentBoostRank !== b.recentBoostRank) {
+    return a.recentBoostRank - b.recentBoostRank;
+  }
+  const absDiff = Math.abs(b.affection) - Math.abs(a.affection);
+  if (absDiff !== 0) return absDiff;
+  if (a.hasBg !== b.hasBg) return a.hasBg ? -1 : 1;
+  return _rotatedOrder(a.orderIdx) - _rotatedOrder(b.orderIdx);
+};
+
+// 外层抽离候补构建与防过客门（供正常入池、远征席与满池腾挪共同消费，惰性缓存）
 const _isStoryPostCloseBlocked = (r) => r.postCloseQuiet
   && !(r.storyLatestArc && r.storyLatestArc.id && !r.storyLatestArc.inAfterglow && _consumedStorySet.has(r.storyLatestArc.id));
 let _enrollCandCache = null;
 const _getEnrollCandidates = () => {
   if (_enrollCandCache) return _enrollCandCache;
-  const requirePresentGate = _occupiedSlotCount > 0 || _hasCooldownObj;
-  const poolCands = _relList
+  const requirePresentGate = _occupiedNormalCount > 0 || _hasCooldownObj;
+  const baseEligible = _relList
     .filter((r) => !_activeMap[r.name]
       && !r.muted
       && !_isStoryPostCloseBlocked(r)
       && !_imprintMap[r.name]
-      && !_storyFrozenSet.has(r.name)
       && !_unfreezeCandNameSet.has(r.name)
       && !_cooldownBlockedSet.has(r.name)
-      && !_retireNameSet.has(r.name))
-    .map((r) => {
-      const m = _calcRecentMention(r.name);
-      const passesPresentGate = r.contracted
-        || r.affection >= _cfg.presentPasserbyAffection
-        || m.presentBucketCount >= _cfg.presentPasserbyTurns;
-      const passesAbsentGate = r.contracted || r.hasBg || r.affection >= 5 || m.strictCount >= 2;
-      const passesPasserbyGate = r.present ? passesPresentGate : passesAbsentGate;
-      const mentionRank = passesPasserbyGate
-        ? Math.min(m.strictRank, (m.strictCount + m.looseAiCount) >= 2 ? m.looseAiRank : Infinity)
-        : Infinity;
-      return {
-        ...r,
-        passesPasserbyGate,
-        recentBoostRank: mentionRank,
-      };
-    });
+      && !_retireNameSet.has(r.name));
+  const mapMention = (r) => {
+    const m = _calcRecentMention(r.name);
+    const passesPresentGate = r.contracted
+      || r.affection >= _cfg.presentPasserbyAffection
+      || m.presentBucketCount >= _cfg.presentPasserbyTurns;
+    const passesAbsentGate = r.contracted || r.hasBg || r.affection >= 5 || m.strictCount >= 2;
+    const passesPasserbyGate = r.present ? passesPresentGate : passesAbsentGate;
+    const mentionRank = passesPasserbyGate
+      ? Math.min(m.strictRank, (m.strictCount + m.looseAiCount) >= 2 ? m.looseAiRank : Infinity)
+      : Infinity;
+    return {
+      ...r,
+      passesPasserbyGate,
+      recentBoostRank: mentionRank,
+    };
+  };
+  const poolCands = baseEligible
+    .filter((r) => !_storyFrozenSet.has(r.name))
+    .map(mapMention);
   const presentCandsRaw = poolCands.filter((r) => r.present).sort(_sortCandidate);
   const presentCands = requirePresentGate
     ? presentCandsRaw.filter((r) => r.passesPasserbyGate)
@@ -299,60 +317,116 @@ const _getEnrollCandidates = () => {
   const absentCands = _curAbsentInPool >= 2
     ? absentCandsRaw.filter((r) => r.passesPasserbyGate)
     : absentCandsRaw;
-  _enrollCandCache = { presentCands, absentCands };
+  // 独立 1 席远征候选：放行未满 3 季且已过静默期的《任务助手》已完结独行主角，以及自家契约或非明显定居的高好感/强宿敌角色
+  const expeditionCands = baseEligible
+    .filter((r) => {
+      if (r.present) return false;
+      const isStoryHero = _storyFrozenSet.has(r.name);
+      if (isStoryHero) return Boolean(r.storyLatestArc && !r.storyLatestArc.storyRetired);
+      if (r.contracted) return true;
+      if (r.suggestType === '定居') return false;
+      return r.affection >= _cfg.expeditionMinAffection
+        || (r.affection <= -_cfg.expeditionMinAffection && r.hasBg);
+    })
+    .map((r) => ({
+      ...mapMention(r),
+      isStoryExpedition: _storyFrozenSet.has(r.name),
+    }))
+    .sort(_sortExpeditionCandidate);
+  _enrollCandCache = { presentCands, absentCands, expeditionCands };
   return _enrollCandCache;
 };
 
-if (!_mainEventActive && !_isHeavyUpdateTurn && _occupiedSlotCount < _cfg.maxSoftActive) {
-  const { presentCands, absentCands } = _getEnrollCandidates();
-  const canUseBasePresent = _curPresentInPool < _cfg.maxPresentQuota;
-  const canBorrowPresent = _occupiedSlotCount < _cfg.maxActive
-    && absentCands.length === 0
-    && _curPresentInPool < _cfg.maxPresentBorrowQuota;
-  const canEnrollPresent = !_inPresentTeamGap
+const _canTryNormalEnroll = _occupiedNormalCount < _cfg.maxSoftActive;
+const _canTryExpeditionEnroll = _curExpeditionInPool < _cfg.maxExpeditionQuota;
+if (!_mainEventActive && !_isHeavyUpdateTurn && (_canTryNormalEnroll || _canTryExpeditionEnroll)) {
+  const { presentCands, absentCands, expeditionCands } = _getEnrollCandidates();
+  const canEnrollPresent1 = _canTryNormalEnroll
+    && !_inPresentTeamGap
     && presentCands.length > 0
-    && (canUseBasePresent || canBorrowPresent);
-  const canEnrollAbsent = _occupiedSlotCount < _cfg.maxActive
+    && _curPresentInPool === 0;
+  const canEnrollPresent2 = _occupiedNormalCount < _cfg.maxActive
+    && !_inPresentTeamGap
+    && presentCands.length > 0
+    && _curPresentInPool >= 1
+    && _curPresentInPool < _cfg.maxPresentQuota;
+  const canEnrollAbsent = _occupiedNormalCount < _cfg.maxActive
     && absentCands.length > 0
     && _curAbsentInPool < _cfg.maxAbsentQuota;
+  const canEnrollExpedition = _canTryExpeditionEnroll && expeditionCands.length > 0;
+
+  const _isSelfExpeditionEligible = (r) => Boolean(
+    r
+    && !r.present
+    && !_storyFrozenSet.has(r.name)
+    && (
+      r.contracted
+      || (r.suggestType !== '定居' && (
+        r.affection >= _cfg.expeditionMinAffection
+        || (r.affection <= -_cfg.expeditionMinAffection && r.hasBg)
+      ))
+    ),
+  );
 
   const pickAbsentCand = () => {
-    if (!absentCands.length) return null;
+    if (!absentCands.length) return { cand: null, fromFreshReserve: false };
     const missingFresh = _cfg.absentFreshReserve - _curAbsentFreshCount;
     const remainingAbsentSlots = _cfg.maxAbsentQuota - _curAbsentInPool;
     const needFreshReserve = missingFresh > 0 && remainingAbsentSlots <= missingFresh;
     if (needFreshReserve) {
       const freshPool = absentCands.filter((r) => _isFreshCandidate(r) && r.passesPasserbyGate);
-      if (freshPool.length > 0) return freshPool[0];
+      if (freshPool.length > 0) return { cand: freshPool[0], fromFreshReserve: true };
     }
-    return absentCands[0];
+    return { cand: absentCands[0], fromFreshReserve: false };
   };
 
   let picked = null;
-  if (canEnrollPresent && canEnrollAbsent) {
-    // 两侧皆可补时平衡填充；人数相同时优先让身边角色先活起来
-    picked = _curPresentInPool <= _curAbsentInPool ? presentCands[0] : pickAbsentCand();
-  } else if (canEnrollPresent) {
+  let pickedAsExpedition = false;
+  // 优先级：在场保底 0→1 > 常规离场 0→5（选中自家远征级核心且远征席空闲时直接升格为独立远征席，保近期提及与保底席优先权）> 独立远征补位（承接满 5 席外核心、强宿敌与已完结剧情主角）> 在场弹性 1→2
+  if (canEnrollPresent1) {
     picked = presentCands[0];
   } else if (canEnrollAbsent) {
-    picked = pickAbsentCand();
+    const absPick = pickAbsentCand();
+    picked = absPick.cand;
+    if (picked && _canTryExpeditionEnroll && !absPick.fromFreshReserve && _isSelfExpeditionEligible(picked)) {
+      pickedAsExpedition = true;
+    }
+  } else if (canEnrollExpedition) {
+    picked = expeditionCands[0];
+    pickedAsExpedition = true;
+  } else if (canEnrollPresent2) {
+    picked = presentCands[0];
   }
 
   if (picked) {
     const suggestLoc = picked.present ? _worldLoc : picked.firstAssetLoc;
+    const hasUnconsumedStoryArc = Boolean(
+      pickedAsExpedition
+      && picked.storyLatestArc
+      && picked.storyLatestArc.id
+      && !_consumedStorySet.has(picked.storyLatestArc.id),
+    );
+    if (hasUnconsumedStoryArc) {
+      _piggybackConsumeIds.push(picked.storyLatestArc.id);
+    }
     _newEnrollList.push({
       name: picked.name,
       present: picked.present,
-      suggestType: picked.suggestType,
+      isExpedition: pickedAsExpedition,
+      suggestType: pickedAsExpedition ? '远征' : picked.suggestType,
       suggestLoc,
       identity: picked.identity,
       hiddenBrief: _buildHiddenBrief(picked),
+      storyArcId: hasUnconsumedStoryArc ? picked.storyLatestArc.id : '',
+      storySummary: hasUnconsumedStoryArc && picked.storyLatestArc.ending
+        ? (picked.storyLatestArc.title ? `「${picked.storyLatestArc.title}」${picked.storyLatestArc.ending}` : picked.storyLatestArc.ending)
+        : '',
       sameLocPeers: picked.present ? [] : _getSameLocPeers(picked.name, suggestLoc),
     });
   }
 }
 
-// 5.5 满 7 席精准无痛腾挪（仅 remove 1 名离场角色、绝不写冷却；新在场候补于下轮自然入池）
+// 5.5 满软上限精准无痛腾挪（仅按常规池计数，绝不踢远征席；仅 remove 1 名离场角色、绝不写冷却；新在场候补于下轮自然入池）
 const _dueAdvanceNameSet = new Set(_dueAdvanceList.map((e) => e.name));
 if (
   !_mainEventActive
@@ -360,13 +434,13 @@ if (
   && _newEnrollList.length === 0
   && _retireList.length === 0
   && _dueAdvanceList.length < _cfg.maxAdvancePerTurn
-  && _occupiedSlotCount >= _cfg.maxSoftActive
+  && _occupiedNormalCount >= _cfg.maxSoftActive
   && _curPresentInPool === 0
 ) {
   const { presentCands } = _getEnrollCandidates();
   if (presentCands.length > 0) {
     const evictBase = _activeEntries.filter(
-      (e) => !e.present && !e.muted && !_dueAdvanceNameSet.has(e.name),
+      (e) => !e.present && !e.muted && e.type !== '远征' && !_dueAdvanceNameSet.has(e.name),
     );
     const tier1 = evictBase
       .filter((e) => e.stage === 1 && e.known && !e.rel.contracted && Math.abs(e.rel.affection) < _cfg.evictProtectAffection)
@@ -391,15 +465,20 @@ if (
   }
 }
 
-// 在场挂念与重逢/久别演化/战后喘息互斥（A4 + I-7 + I-8）
-const _presentKnownList = _activeEntries.filter((e) => !e.retiring && !e.muted && e.present && e.known);
+// 在场挂念与重逢/久别演化/战后喘息互斥（A4 + I-7 + I-8；在场 2 席下按 orderIdx 稳定无状态单人轮换，每轮只亮 1 人防刷屏）
+const _presentKnownList = _activeEntries
+  .filter((e) => !e.retiring && !e.muted && e.present && e.known)
+  .sort((a, b) => a.rel.orderIdx - b.rel.orderIdx);
+const _presentGoalBeatTarget = _presentKnownList.length > 0
+  ? _presentKnownList[Math.floor(_beatSlot / _cfg.presentGoalBeatFactor) % _presentKnownList.length]
+  : null;
 const _showPresentGoalBeat = _showAmbientBeat
   && !_revealList.length
   && !_unfreezeList.length
   && !_showPostCombatBreather
   && !_bondIs100Active
   && (_beatSlot % _cfg.presentGoalBeatFactor === 0)
-  && _presentKnownList.length > 0;
+  && Boolean(_presentGoalBeatTarget);
 
 // 6. 双条目真 +0 Token 门控、已解冻篇章防并发 Patch 与按需瘦身开关
 const _needInitRoot = !_hasRoot;
@@ -438,6 +517,7 @@ for (const cid of _piggybackConsumeIds) {
 }
 const _piggybackAdded = _nextConsumedStory.length !== _cleanedConsumedStory.length;
 let _consumedStoryPiggybackPatch = null;
+// 严守 I-8 防并发铁律：同轮存在故事条件解冻（_hasUnfreezeStory）时跳过整数组搭车 Patch，避免与条件解冻 Patch 乱序覆盖；远征入池主角次轮仍受 _activeMap 保护并自动补记
 if (!_needInitRoot && !_hasUnfreezeStory && (_consumedStoryNeedsSync || _piggybackAdded)) {
   if (_nextConsumedStory.length === 0) {
     if (_consumedStoryPropExists) {
@@ -455,3 +535,10 @@ if (!_needInitRoot && !_hasUnfreezeStory && (_consumedStoryNeedsSync || _piggyba
 // 仅在“新入池起念”或“离场推进”时输出演进风格与覆写通则；纯在场同步/纯退池/纯已获知/纯传闻轮保持极简瘦身
 const _hasGenOrAdvance = _newEnrollList.length > 0 || _dueAdvanceList.length > 0;
 const _hasOffstageWrite = _dueAdvanceList.length > 0 || _newEnrollList.some((c) => !c.present);
+const _hasExpeditionWrite = _newEnrollList.some((c) => c.isExpedition) || _dueAdvanceList.some((c) => c.type === '远征');
+const _hasPresentExpeditionSync = _presentSyncList.some((c) => c.type === '远征');
+const _initPiggybackStoryIds = _needInitRoot
+  ? _newEnrollList
+    .filter((c) => c.isExpedition && c.storyArcId && !_consumedStorySet.has(c.storyArcId))
+    .map((c) => c.storyArcId)
+  : [];

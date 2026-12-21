@@ -138,7 +138,7 @@ test('3. 开局首次初始化无冲突路径指令、含完整 7 字段契约�
   assert.match(all, /<\/群像动态>\n<群像状态更新协议>/);
 });
 
-test('4. 6 人共用池配额（1 在场 + 5 离场）、平衡填充、排序链路与取消在场借位', () => {
+test('4. 7 人常规池配额（2 在场 + 5 离场）、平衡填充、排序链路与在场 2 席上限', () => {
   // 0 在场 + 1 离场且两侧皆可补 -> 数量更少或相等时优先补在场让身边先活起来
   const preferPresent = renderBoth({
     statData: {
@@ -188,27 +188,32 @@ test('4. 6 人共用池配额（1 在场 + 5 离场）、平衡填充、排序�
   assert.doesNotMatch(balanceRes.update, /\* 离场无背景/);
   assert.doesNotMatch(balanceRes.update, /\* 在场2/);
 
-  // 1 在场 + 0 离场，全场无离场候选 -> 严守 1 在场配额，取消借位，严格留白 +0 Token
-  const noBorrowCap = renderBoth({
-    statData: {
-      世界: { 时间: '复兴纪元488年-4月-16日', 地点: '银松镇' },
-      关系列表: {
-        在场1: { 在场: true, 好感度: 60 },
-        在场2: { 在场: true, 好感度: 55 },
-        在场3: { 在场: true, 好感度: 40, 身份: '学者' },
-      },
-      事件: {
-        群像助手: {
-          版本: 1,
-          活跃: {
-            在场1: { 类型: '定居', 地点: '银松镇', 阶段: 1, 目标: 'A', 现状: 'a', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true },
-          },
+  // 1 在场 + 0 离场，全场无离场候选 -> 在场弹性第 2 席顺利补位；满 2 在场后第 3 人不再借位，严格留白 +0 Token
+  const secondPresentStat = {
+    世界: { 时间: '复兴纪元488年-4月-16日', 地点: '银松镇' },
+    关系列表: {
+      在场1: { 在场: true, 好感度: 60 },
+      在场2: { 在场: true, 好感度: 55 },
+      在场3: { 在场: true, 好感度: 40, 身份: '学者' },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          在场1: { 类型: '定居', 地点: '银松镇', 阶段: 1, 目标: 'A', 现状: 'a', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true },
         },
       },
     },
-    nonSysCount: 4,
-  });
-  assert.equal(noBorrowCap.update, '');
+  };
+  const secondPresentRes = renderBoth({ statData: secondPresentStat, nonSysCount: 4 });
+  assert.match(secondPresentRes.update, /\* 在场2（/);
+  assert.doesNotMatch(secondPresentRes.update, /\* 在场3（/);
+
+  const twoPresentCap = structuredClone(secondPresentStat);
+  twoPresentCap.事件.群像助手.活跃.在场2 = {
+    类型: '定居', 地点: '银松镇', 阶段: 1, 目标: 'B', 现状: 'b', 上次推进日: '复兴纪元488年-4月-16日', 已获知: true,
+  };
+  assert.equal(renderBoth({ statData: twoPresentCap, nonSysCount: 4 }).update, '');
 
   // 0 在场 + 5 离场且无在场候选，离场已达 5 席上限时不反占在场保留位
   const noAbsentBorrow = renderBoth({
@@ -438,6 +443,7 @@ test('9. 结案退池、阶段 >4 夹紧与脏键自愈（空格 key / 非对象
             '脏空格键 ': { 类型: '定居', 地点: '王都', 阶段: 1, 目标: 'X', 现状: 'x', 上次推进日: '复兴纪元488年-5月-01日', 已获知: true },
             '': { 类型: '定居', 地点: '王都', 阶段: 1, 目标: 'Empty', 现状: 'empty', 上次推进日: '复兴纪元488年-5月-01日', 已获知: true },
             损坏值键: 'corrupted-string',
+            损坏数组键: [],
           },
         },
       },
