@@ -56,7 +56,7 @@ test('56. I-3 正常跨周期推进 + 75% 多阶步进不受影响，正常历�
   });
   assert.match(mixed.update, /\* 双达标定居（定居｜地点：雾港｜阶段 1 → 至少 3｜.*｜已过 7 天）/);
   assert.match(mixed.update, /\* 同轮回合提前（流动｜地点：王都｜阶段 1 → 2｜.*｜已过 1 天｜高密度回合提前触发（距上次推进 15 轮）/);
-  assert.match(mixed.update, /仅推进至所标阶段且勿多进跨阶/);
+  assert.match(mixed.update, /仅推进至所标阶段且不要额外跳阶/);
 });
 
 test('57. I-3 跨日高密度回合提前触发 + 锁死 +1 格 + 单日升阶封顶', () => {
@@ -408,7 +408,7 @@ test('62. I-3 老存档双 null 分流自愈（静音不抢限流名额、4 阶�
     '/事件/群像助手/活跃/已获知置前',
     '/事件/群像助手/活跃/老档甲',
   ]);
-  assert.match(r4.update, /\* 低阶置前（.*｜旧档缺日期与轮次/);
+  assert.match(r4.update, /\* 低阶置前（.*｜旧存档缺少日期与轮次/);
   const cdPatch = ps4.find((p) => p.path === '/事件/群像助手/冷却');
   assert.ok(cdPatch);
   assert.deepEqual(cdPatch.value['老档甲'], { 日: '', 轮: 5 });
@@ -438,8 +438,8 @@ test('62. I-3 老存档双 null 分流自愈（静音不抢限流名额、4 阶�
     },
     nonSysCount: 10,
   });
-  assert.match(rLow.update, /\* 低阶甲（.*｜旧档缺日期与轮次，按局部尺度推进一格并补齐轮次）/);
-  assert.match(rLow.update, /\* 低阶乙（.*｜旧档缺日期与轮次，按局部尺度推进一格并补齐轮次）/);
+  assert.match(rLow.update, /\* 低阶甲（.*｜旧存档缺少日期与轮次，按局部尺度推进一格并补齐轮次）/);
+  assert.match(rLow.update, /\* 低阶乙（.*｜旧存档缺少日期与轮次，按局部尺度推进一格并补齐轮次）/);
   assert.doesNotMatch(rLow.update, /\* 低阶丙/);
 });
 
@@ -504,9 +504,9 @@ test('63. I-3 上次推进轮严格非负整数解析防呆（兼容开场白 0 
     },
     nonSysCount: 10, // 玩家第 5 轮 < 999
   });
-  assert.match(noDateRollbackTurn.update, /\* 删楼无历（流动｜地点：迷雾集｜阶段 1 → 2｜.*｜旧档缺日期与轮次，按局部尺度推进一格并补齐轮次）/);
+  assert.match(noDateRollbackTurn.update, /\* 删楼无历（流动｜地点：迷雾集｜阶段 1 → 2｜.*｜旧存档缺少日期与轮次，按局部尺度推进一格并补齐轮次）/);
   assert.match(noDateRollbackTurn.update, /`上次推进轮`（填 `5`）/);
-  assert.doesNotMatch(noDateRollbackTurn.update, /方可多进 1 格或直置 `4` 结案/);
+  assert.doesNotMatch(noDateRollbackTurn.update, /才能多进 1 格或直接置为 `4` 结案/);
 });
 
 test('64. I-3 在场同步同频刷新/保留 上次推进轮，及告别离队次日防误撞回合阈值', () => {
@@ -528,7 +528,7 @@ test('64. I-3 在场同步同频刷新/保留 上次推进轮，及告别离队�
     lastUserMes: '随行同伴，我们走吧。',
   });
   assert.match(syncOut.update, /同步刷新 `上次推进日: "复兴纪元488年-4月-20日"` 与 `上次推进轮: 15`/);
-  assert.match(syncOut.update, /保留原 `上次推进日` 与 `上次推进轮` 勿刷新/);
+  assert.match(syncOut.update, /保留原 `上次推进日` 与 `上次推进轮`，不要刷新/);
 
   // 2) 第 30 轮告别离队同步刷新 上次推进轮: 30 后，次日第 35 轮离场仅经过 5 轮 < 12 轮，绝不误撞回合阈值
   const afterLeave = renderBoth({

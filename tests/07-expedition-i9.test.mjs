@@ -39,7 +39,7 @@ test('75. I-9 远征三值解析（不被吞成定居）、5天/24轮周期与75
   const d5 = mkExpAdv('复兴纪元488年-5月-6日').update;
   assert.match(d5, /\* 远征老友（远征｜地点：北境雪原｜阶段 1 → 至少 2｜/);
   assert.match(d5, /类型为 `"远征"` 的角色允许在个人历练/);
-  assert.match(d5, /亦不越权介入 `<user>` 当前主线委托/);
+  assert.match(d5, /也不得越权介入 `<user>` 当前主线委托/);
 
   const d8 = mkExpAdv('复兴纪元488年-5月-9日').update;
   assert.match(d8, /\* 远征老友（远征｜地点：北境雪原｜阶段 1 → 至少 2｜/); // 8*4+5=37, floor(37/20)=1
@@ -78,7 +78,7 @@ test('75. I-9 远征三值解析（不被吞成定居）、5天/24轮周期与75
     nonSysCount: 4,
   }).update;
   assert.match(enrollExp, /已锁定 `"远征"`/);
-  assert.doesNotMatch(enrollExp, /仅可二选一填入/);
+  assert.doesNotMatch(enrollExp, /只能在 `"定居"` 与 `"流动"` 中二选一/);
   const enrollPatches = extractJsonPatches(enrollExp);
   assert.equal(enrollPatches.length, 1);
   assert.equal(enrollPatches[0].path, '/事件/群像助手/活跃/远征契约');
@@ -445,7 +445,7 @@ test('80. I-9 远征中途重逢归队防反噬（不占在场席位、同步提
     },
     nonSysCount: 14, // _turnIndex = 7 (beatHit)
   });
-  assert.match(expReunionMid.update, /若原属 `"远征"` 角色重逢后已决定暂停独行并长期随队同行/);
+  assert.match(expReunionMid.update, /如果原属 `"远征"` 角色重逢后已决定暂停独行并长期随队同行/);
   assert.match(expReunionMid.update, /\* 普通队友二（/);
 
   // 2) 远征角色在场置 4 阶优雅释槽：不写入冷却、不触发 _inPresentTeamGap，同轮允许另一名在场新队友正常入池

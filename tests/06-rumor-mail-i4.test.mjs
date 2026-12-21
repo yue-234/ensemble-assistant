@@ -50,7 +50,7 @@ test('65. I-4 高好感 / 契约 3 & 4 阶 public 来信 + 契约茶会静默消
   });
   assert.match(contracted4.plot, /茶会消息播报过该近况/);
   assert.match(contracted4.plot, /契约同伴（所在：霜谷｜已落定｜目标：寻回师门手札）/);
-  assert.match(contracted4.update, /凡前文近期已由其他见闻或茶会消息播报过该近况者，无论本轮跳过或仅轻带余韵，均仅执行第 1 条标记已获知以静默消音、不必刷新全局冷却/);
+  assert.match(contracted4.update, /如果前文近期已由其他见闻或茶会消息播报过该近况，无论本轮跳过还是简短带过，都只执行第 1 条标记已获知以静默消音，不刷新全局冷却/);
   const psC4 = extractJsonPatches(contracted4.update);
   assert.equal(psC4.length, 2);
   assert.deepEqual(psC4[0], { op: 'replace', path: '/事件/群像助手/活跃/契约同伴/已获知', value: true });

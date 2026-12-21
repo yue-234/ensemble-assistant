@@ -1,15 +1,15 @@
 // 0.8 I-8 休眠印记冷冻室与《任务助手》已完结虚拟冷冻 / 懒演化
 const _buildUnfreezeSpanHint = (elapsed) => {
   if (elapsed === null || elapsed < 0) {
-    return '距上次记档已过一段时日，按上下文体感适度呈现阶段性变化';
+    return '距上次记录已过一段时间，按上下文适度呈现阶段性变化';
   }
   if (elapsed <= 20) {
-    return `别后约 ${elapsed} 天，后续方向初见端倪，气质与处境延续临别印象`;
+    return `分开约 ${elapsed} 天，后续方向初见端倪，气质与处境延续临别印象`;
   }
   if (elapsed <= 180) {
-    return `别后约 ${elapsed} 天，沿既定方向已有阶段性进展或经历波折，言行与处境呈现可感变化`;
+    return `分开约 ${elapsed} 天，沿既定方向已有阶段性进展或经历波折，言行与处境呈现明显变化`;
   }
-  return `别后约 ${elapsed} 天，允许沿既定方向产生显著的处境、身份或立场演变，须严格承接临别底色与现实经历`;
+  return `分开约 ${elapsed} 天，允许沿既定方向产生显著的处境、身份或立场演变，但必须承接原有底色与现实经历`;
 };
 
 const _imprintMap = Object.create(null);
@@ -179,7 +179,7 @@ const _imprintAddCands = _imprintRawCands
     const freezeDay = (c.elapsed !== null && c.elapsed < 0) ? '' : (c.lastDay || '');
     const valObj = {
       事: '<≤20字阶段4落定核心结果>',
-      向: '<≤18字后续去向或未竟方向>',
+      向: '<≤18字后续去向或待推进方向>',
       日: freezeDay,
     };
     const patchObj = !_hasImprintObj

@@ -496,11 +496,11 @@ test('24. 需求 B 温和日程协商闭环（6 轮挂念降频 + 硬冲突窄�
 
   // 1) 第 1 轮（turnIndex=1，奇节拍轮）：plot 亮出群像基调与在场单人轮换挂念（仅亮队友甲防双人抢戏）；未满 7 天搁置时不渲染“搁置多日”出口句
   const beat1Res = renderBoth({ statData, nonSysCount: 2, lastUserMes: '走，我们出发去做农会委托。' });
-  assert.match(beat1Res.plot, /在场角色手头挂念（[^）]*无硬性时效或可顺路兼顾者只顺嘴带过或顺路推进[^）]*仅路线、时效确与 <user> 动向硬冲突时，同轮至多 1 人[^）]*已约暂缓者于眼下该事务收尾前勿重复催促[^）]*仅非深绑定极独立、或达关键节点确属急事且非危急时[^）]*实际离开当前场景的去向/);
+  assert.match(beat1Res.plot, /在场角色手头挂念（[^）]*无硬性时效或可顺路兼顾的只顺带提及或顺路推进[^）]*仅当路线或时效确实与 <user> 动向硬冲突时，同轮至多 1 人[^）]*已约定暂缓的在当前同行事务结束前不重复催促[^）]*仅非深绑定且独立度高、或到关键节点确实紧急且非危急时[^）]*实际离开当前场景的去向/);
   assert.doesNotMatch(beat1Res.plot, /搁置多日|已搁置/);
   assert.match(beat1Res.plot, /- 队友甲（起念筹备｜目标：找地方小吃）：正惦记街尾点心铺/);
   assert.doesNotMatch(beat1Res.plot, /- 队友乙（/);
-  assert.match(beat1Res.update, /若角色与 `<user>` 明确约定先配合眼下事务、事毕再续办未竟的独立个人 `目标`，则保持原 `阶段` 不置 `4`/);
+  assert.match(beat1Res.update, /如果角色与 `<user>` 明确约定先配合当前事务、事后继续办理原本的独立个人 `目标`，则保持原 `阶段` 不置 `4`/);
   assert.match(beat1Res.update, /仅在目标出现实质进展、首次约定暂缓或即将暂离、或本轮正式告别离队时同步刷新 `上次推进日/);
 
   // 2) 第 4 轮（turnIndex=4，偶节拍轮）：仅出群像基调，不贴在场挂念；第 7 轮（turnIndex=7）自动无状态轮换至队友乙
@@ -516,10 +516,10 @@ test('24. 需求 B 温和日程协商闭环（6 轮挂念降频 + 硬冲突窄�
   const staleStat = structuredClone(statData);
   staleStat.事件.群像助手.活跃.队友甲.上次推进日 = '复兴纪元488年-4月-12日';
   const staleRes = renderBoth({ statData: staleStat, nonSysCount: 2, lastUserMes: '今天接着去委托。' });
-  assert.match(staleRes.plot, /已搁置多日且当下无紧要事务时可温和重提或改期放下、勿无限挂起/);
+  assert.match(staleRes.plot, /搁置多日且当下无紧要事务时，可温和重提或改期放下，不无限挂起/);
   assert.match(staleRes.plot, /- 队友甲（起念筹备｜已搁置8天｜目标：找地方小吃）：正惦记街尾点心铺/);
   assert.match(staleRes.update, /\* 队友甲（流动｜阶段 1\/4｜已获知：true｜目标：找地方小吃｜现状：正惦记街尾点心铺｜地点：风车镇｜已搁置8天）/);
-  assert.match(staleRes.update, /若正文明确表态该暂缓目标因搁置多日、跨城远行或时机已过而先放下或改期另办，则视为作罢直接置 `阶段: 4` 结案释槽/);
+  assert.match(staleRes.update, /如果正文明确表态该暂缓目标因搁置多日、跨城远行或时机已过而先放下或改期另办，则视为作罢直接置 `阶段: 4` 结案释槽/);
 
   // 4) 非节拍轮（turn=2）且无重逢展露时：plot 仍严格 +0 Token；纯离场推进轮绝不出现“暂缓”
   const offBeatOnlyAbsent = renderBoth({
@@ -806,7 +806,7 @@ test('27. 多层大区地名归一化（含 州/领/郡 与 3 级前缀）、在
     },
     nonSysCount: 4,
   });
-  assert.match(presentEnroll.update, /在场同行者宜取可穿插于同行途中或停驻间隙推进的挂念，不必刻意制造离队冲突/);
+  assert.match(presentEnroll.update, /在场同行角色应选可穿插在同行途中或停驻间隙推进的事务，不必刻意制造离队冲突/);
 
   const absentEnroll = renderBoth({
     statData: {
@@ -816,7 +816,7 @@ test('27. 多层大区地名归一化（含 州/领/郡 与 3 级前缀）、在
     },
     nonSysCount: 4,
   });
-  assert.doesNotMatch(absentEnroll.update, /在场同行者宜取/);
+  assert.doesNotMatch(absentEnroll.update, /在场同行角色应选/);
 
   // 3) 在场队友本轮到达阶段 4 结案退池并初始化冷却时，当轮全队即时留白，不额外为候补在场角色开新目标（在 1 席制下由配额与同轮退池双层保底）
   const retireGapRes = renderBoth({
@@ -1437,8 +1437,8 @@ test('32. A6 离场推进静态观望停滞标记与具体物事防泛化原则'
     },
   };
   const res = renderBoth({ statData: stallStat, nonSysCount: 4 });
-  assert.match(res.update, /保留原目标与现状中已确立的具体物事与对象名，勿泛化为笼统代称/);
-  assert.match(res.update, /\* 停滞角色（[^）]*｜上轮偏停滞，本轮务必落子产出具体行动结果）/);
+  assert.match(res.update, /保留原目标与现状中已确立的具体事物与对象名，不要泛化为笼统代称/);
+  assert.match(res.update, /\* 停滞角色（[^）]*｜上轮偏停滞，本轮务必推进并产出具体行动结果）/);
   assert.doesNotMatch(res.update, /\* 实干角色（[^）]*上轮偏停滞/);
   assert.doesNotMatch(res.update, /观望|暂缓/);
 });
@@ -1505,7 +1505,7 @@ test('33. #008 75% 进位多阶步进全边界 + 全模板标准键零偏差 + �
   assert.match(advOut, /本轮离场到期推进（以下离场角色已满周期，即使正文未描写也静默推进，并将 `已获知` 置为 `false`）：/);
   assert.match(advOut, /· 推进尺度：/);
   assert.match(advOut, /· 写入方式：/);
-  assert.match(advOut, /核心依赖的公共事态已在正文了结/);
+  assert.match(advOut, /核心依赖的公共事态已在正文结束/);
   assert.match(advOut, /`现状`（跨日阶段结果，≤30字）/);
   assert.doesNotMatch(advOut, /观望|暂缓/);
 
@@ -1549,5 +1549,5 @@ test('33. #008 75% 进位多阶步进全边界 + 全模板标准键零偏差 + �
     },
     nonSysCount: 4,
   }).update;
-  assert.match(enrollOut, /不以小队眼下共行的委托、即时日程，或当地正在发酵的突发案情与公共悬赏代充/);
+  assert.match(enrollOut, /不要用小队当前共同执行的委托、即时日程，或当地正在发生的突发案情与公共悬赏代替/);
 });

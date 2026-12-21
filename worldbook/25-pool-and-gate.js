@@ -85,9 +85,9 @@ const _resolveAdvanceMode = (e) => {
 };
 const _formatAdvanceSpan = (e, mode) => {
   if (mode === 'day') return `已过 ${e.elapsed} 天`;
-  if (mode === 'turn_early') return `已过 ${e.elapsed} 天｜高密度回合提前触发（距上次推进 ${e.turnsElapsed} 轮），须按实际已过天数推进适度进展，勿超出实际时长尺度`;
+  if (mode === 'turn_early') return `已过 ${e.elapsed} 天｜高密度回合提前触发（距上次推进 ${e.turnsElapsed} 轮），按实际已过天数适度推进`;
   if (mode === 'turn_only') return `无可用日期｜距上次推进 ${e.turnsElapsed} 轮，按局部尺度推进一格`;
-  return '旧档缺日期与轮次，按局部尺度推进一格并补齐轮次';
+  return '旧存档缺少日期与轮次，按局部尺度推进一格并补齐轮次';
 };
 const _dueAdvanceList = _activeEntries
   .map((e) => {

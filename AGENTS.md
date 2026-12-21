@@ -14,6 +14,7 @@
   - `[mvu_plot]群像助手-变量更新`：`order: 99998`（紧挨《任务助手》`99999` 正上方）。
 - **真 `+0 Token` 门控**：本轮未命中任何门控分支时，对应条目必须输出空字符串。
 - **模板撰写铁律**：注入给模型的正式提示词**零具象举例、零具象禁词表**（防白熊效应与表演路径走窄）；遵循“以果代因”防照念状态原文；严禁把“允许观望/暂缓”放进离场推进规则中。
+- **提示词去古风、语体标准化与三步隔离流程**：所有注入给模型的提示词与动态拼接短语（`worldbook/30-tpl-plot.ejs`、`40-tpl-update.ejs`、`22-imprint-unfreeze.js`、`25-pool-and-gate.js`）须遵守 [docs/archaic-wording-cleanup.md](docs/archaic-wording-cleanup.md) 与 [.agents/skills/prompt-style/SKILL.md](.agents/skills/prompt-style/SKILL.md)，使用客观、中立的现代书面汉语与西幻语境，清理半文言虚词、古装词、口语词与跨段重复提醒。每次较大提示词改动须严格执行三步隔离：**① 先完成功能与模板改动 → ② 另起独立干净窗口/审校子代理专职执行语体标准化、去古风与精简定稿（禁止与功能编写混在同一轮顺手自查）→ ③ 定稿后再运行 `npm run check` 与模型探针验收**。
 
 ## 3. 工程纪律
 - **换行符**：全仓库强制使用 **LF**（由 `.gitattributes` 锁定）。
