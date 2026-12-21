@@ -301,6 +301,8 @@ for (const [rawName, rawVal] of Object.entries(_relRoot)) {
     upstreamRelease: false,
     muted: false,
     postCloseQuiet: false,
+    storyLatestArc: null,
+    storyReunionOmenActive: false,
     orderIdx: _relList.length,
   };
   _relMap[name] = rec;
@@ -332,6 +334,11 @@ const _normStoryStage = (raw) => {
   if (/变局|转折|深入|二幕|中段/.test(s)) return '变局';
   return '起势';
 };
+const _parseStorySeason = (raw) => {
+  const n = _parseFiniteNum(raw);
+  if (n !== null && n >= 1) return Math.min(_cfg.storyMaxSeasons, Math.floor(n));
+  return 1;
+};
 const _resolveUpstreamName = (raw, allowPrefix = false) => {
   const s = _txt(raw).trim();
   if (!s || _unsafeKeys.has(s)) return '';
@@ -350,10 +357,43 @@ const _resolveUpstreamName = (raw, allowPrefix = false) => {
 };
 let _bondIs100Active = false;
 let _storyClimaxQuiet = false;
+let _storyHookYield = false;
+let _hasStoryCompletedArr = false;
+const _storyCompletedIdSet = new Set();
 try {
   const qb = _obj(_evRoot['任务情报板']);
   const bond = _obj(qb['羁绊']);
   const story = _obj(qb['剧情']);
+  const checkHookYield = (rawHooks) => {
+    if (!rawHooks || typeof rawHooks !== 'object' || Array.isArray(rawHooks)) return;
+    for (const [rawId, rawCfg] of Object.entries(rawHooks)) {
+      const hid = _txt(rawId).trim();
+      if (!hid || _unsafeKeys.has(hid)) continue;
+      if (!rawCfg || typeof rawCfg !== 'object' || Array.isArray(rawCfg)) continue;
+      if (rawCfg.active !== true) continue;
+      if (rawCfg.yieldMainBoard === true) {
+        _storyHookYield = true;
+        return;
+      }
+      const st = rawCfg.story;
+      if (st && typeof st === 'object' && !Array.isArray(st) && st.yield === true) {
+        _storyHookYield = true;
+        return;
+      }
+    }
+  };
+  let localHooks = null;
+  try {
+    if (typeof getvar === 'function') {
+      localHooks = getvar('qa_event_hooks', { scope: 'local' });
+      if (typeof localHooks === 'string') localHooks = JSON.parse(localHooks);
+    }
+  } catch (e) {
+    localHooks = null;
+  }
+  checkHookYield(localHooks);
+  if (!_storyHookYield) checkHookYield(qb['事件链配置']);
+
   const normListToSet = (arr) => {
     const out = new Set();
     if (!Array.isArray(arr)) return out;
@@ -369,8 +409,40 @@ try {
   const retiredSet = normListToSet(bond['已退场']);
   const upstreamReleaseSet = new Set();
   const mutedSet = new Set();
+  const storyReunionOmenSet = new Set();
   for (const name of retiredSet) {
     if (_relMap[name]) upstreamReleaseSet.add(name);
+  }
+
+  // 0) 预扫描 剧情/已完结（支持 36 条上限与多季追加，提前产出 maxSeason/storyRetired 与全量 id 集）
+  const sSettled = _obj(story['已结算间章']);
+  const settledId = _firstText(sSettled['id'], sSettled['编号']);
+  const settledUntil = _parseFiniteNum(sSettled['至消息数']);
+  const latestByHero = Object.create(null);
+  const heroSeasonMax = Object.create(null);
+  const storyRetiredSet = new Set();
+  if (Array.isArray(story['已完结'])) {
+    _hasStoryCompletedArr = true;
+    for (const rawItem of story['已完结']) {
+      if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) continue;
+      const itemId = _firstText(rawItem['id'], rawItem['编号']);
+      if (itemId && !_unsafeKeys.has(itemId)) _storyCompletedIdSet.add(itemId);
+      const heroKey = _resolveUpstreamName(_firstText(rawItem['主角名'], rawItem['主角']), true);
+      if (!heroKey) continue;
+      const season = _parseStorySeason(rawItem['季数']);
+      if (!heroSeasonMax[heroKey] || season > heroSeasonMax[heroKey]) heroSeasonMax[heroKey] = season;
+      latestByHero[heroKey] = {
+        id: itemId,
+        title: _txt(rawItem['标题']).trim(),
+        ending: _txt(rawItem['结局']).trim(),
+        date: _normalizeDay(rawItem['结案日']) || _normalizeDay(rawItem['日期']),
+        closedMsg: _parseFiniteNum(rawItem['结案消息数']),
+        season,
+      };
+    }
+    for (const [heroKey, maxS] of Object.entries(heroSeasonMax)) {
+      if (maxS >= _cfg.storyMaxSeasons) storyRetiredSet.add(heroKey);
+    }
   }
 
   // 1) 羁绊 进行中 / 待开启（50/100 档统一原地静音暂停；100 档额外压制其他在场同伴挂念）
@@ -409,7 +481,7 @@ try {
     }
   }
 
-  // 2) 剧情 进行中（优雅释槽 + 清冷却；终局同行时开启双总闸护航）
+  // 2) 剧情 进行中（优雅释槽 + 清冷却；终局同行且非礼让期时开启双总闸护航）
   const sAct = _obj(story['进行中']);
   const sActTitle = _txt(sAct['标题']).trim();
   const sActHeroObj = _obj(sAct['主角']);
@@ -423,18 +495,19 @@ try {
       && sAct['分道'] !== true
       && !_mainEventActive
       && !_bondIs100Active
+      && !_storyHookYield
     ) {
       _storyClimaxQuiet = true;
     }
   } else {
-    // 3) 剧情 待开启(+6，缺省未过期) 与 前兆（非擦肩存在即静音；擦肩走数值窗防永久小黑屋）
+    // 3) 剧情 待开启(+6，缺省未过期) 与 前兆（过滤 3 季已收官残留；标记多季重逢擦肩防与 I-8 撞车）
     const sPend = _obj(story['待开启']);
     const sPendRoleRaw = _firstText(sPend['角色名'], sPend['角色']);
     const sPendMsg = _parseFiniteNum(sPend['消息数']);
     const sPendExpired = sPendMsg !== null && _bondProgressMsgCount > sPendMsg + _cfg.storyPendingExpireMsgs;
     if (sPendRoleRaw && !sPendExpired) {
       const sPendRole = _resolveUpstreamName(sPendRoleRaw, true);
-      if (sPendRole) mutedSet.add(sPendRole);
+      if (sPendRole && !storyRetiredSet.has(sPendRole)) mutedSet.add(sPendRole);
     }
 
     const sOmen = _obj(story['前兆']);
@@ -442,6 +515,12 @@ try {
     const sOmenHook = _txt(sOmen['引子']).trim();
     if (sOmenTitle || sOmenHook) {
       const sOmenKind = _txt(sOmen['形态']).trim();
+      const sOmenSeason = _parseStorySeason(sOmen['季数']);
+      const sOmenHero = _resolveUpstreamName(_firstText(sOmen['主角名'], sOmen['主角']), true);
+      const sOmenAlias = _resolveUpstreamName(sOmen['称呼'], false);
+      if (sOmenKind === '擦肩' && sOmenSeason >= 2 && sOmenHero && !storyRetiredSet.has(sOmenHero)) {
+        storyReunionOmenSet.add(sOmenHero);
+      }
       const sOmenLocked = sOmen['锁定'] === true;
       const sOmenWakeMsg = _parseFiniteNum(sOmen['续接消息数']);
       const sOmenMsg = _parseFiniteNum(sOmen['消息数']);
@@ -450,55 +529,53 @@ try {
         || (sOmenWakeMsg !== null && _storyTurnMsgCount <= sOmenWakeMsg + _cfg.storyPendingExpireMsgs)
         || (sOmenMsg === null || _storyTurnMsgCount <= sOmenMsg + _cfg.storyEncounterMuteMsgs);
       if (sOmenMute) {
-        const sOmenHero = _resolveUpstreamName(_firstText(sOmen['主角名'], sOmen['主角']), true);
-        const sOmenAlias = _resolveUpstreamName(sOmen['称呼'], false);
-        if (sOmenHero) mutedSet.add(sOmenHero);
-        if (sOmenAlias) mutedSet.add(sOmenAlias);
+        if (sOmenHero && !storyRetiredSet.has(sOmenHero)) mutedSet.add(sOmenHero);
+        if (sOmenAlias && !storyRetiredSet.has(sOmenAlias)) mutedSet.add(sOmenAlias);
       }
     }
   }
 
-  // 4) 剧情 已完结 杀青防秒吸（按数组顺序后覆盖前取最新；三级优先消费 结案消息数 → 已结算间章 → 当日回退）
-  const sSettled = _obj(story['已结算间章']);
-  const settledId = _firstText(sSettled['id'], sSettled['编号']);
-  const settledUntil = _parseFiniteNum(sSettled['至消息数']);
-  const latestByHero = Object.create(null);
-  if (Array.isArray(story['已完结'])) {
-    for (const rawItem of story['已完结']) {
-      if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) continue;
-      const heroKey = _resolveUpstreamName(_firstText(rawItem['主角名'], rawItem['主角']), true);
-      if (!heroKey) continue;
-      latestByHero[heroKey] = {
-        id: _firstText(rawItem['id'], rawItem['编号']),
-        date: _normalizeDay(rawItem['结案日']) || _normalizeDay(rawItem['日期']),
-        closedMsg: _parseFiniteNum(rawItem['结案消息数']),
-      };
-    }
-  }
+  // 4) 回填 剧情/已完结 档案与杀青防秒吸（三级优先消费 结案消息数 → 已结算间章 → 当日回退；负数天/消息差归一化防死锁）
   for (const [heroKey, latest] of Object.entries(latestByHero)) {
     const rec = _relMap[heroKey];
     if (!rec) continue;
     const hasClosedMsg = latest.closedMsg !== null && latest.closedMsg >= 0;
-    const msgDelta = hasClosedMsg ? (_storyTurnMsgCount - latest.closedMsg) : null;
+    const rawMsgDelta = hasClosedMsg ? (_storyTurnMsgCount - latest.closedMsg) : null;
+    const validMsgDelta = (rawMsgDelta !== null && rawMsgDelta >= 0) ? rawMsgDelta : null;
     let inAfterglow = false;
     if (hasClosedMsg) {
-      inAfterglow = msgDelta >= 0 && msgDelta < _cfg.storyAfterglowMsgs;
+      inAfterglow = rawMsgDelta >= 0 && rawMsgDelta < _cfg.storyAfterglowMsgs;
     } else if (settledId && latest.id && settledId === latest.id && settledUntil !== null) {
       inAfterglow = _storyTurnMsgCount < settledUntil;
     } else {
       inAfterglow = Boolean(latest.date && _currentDay && latest.date === _currentDay);
     }
+    const rawDays = (latest.date && _currentDay) ? _diffDays(latest.date, _currentDay) : null;
+    const validDays = (rawDays !== null && rawDays >= 0) ? rawDays : null;
+    rec.storyLatestArc = {
+      id: latest.id,
+      title: latest.title,
+      ending: latest.ending,
+      date: latest.date,
+      season: latest.season,
+      maxSeason: heroSeasonMax[heroKey] || latest.season,
+      storyRetired: storyRetiredSet.has(heroKey),
+      inAfterglow,
+      days: validDays,
+      hasClosedMsg: validMsgDelta !== null,
+      msgDelta: validMsgDelta,
+    };
     if (rec.present) {
       rec.postCloseQuiet = inAfterglow;
     } else {
-      const days = (latest.date && _currentDay) ? _diffDays(latest.date, _currentDay) : null;
       rec.postCloseQuiet = inAfterglow
-        || (days !== null && days >= 0 && days < _cfg.storyPostCloseAbsentQuietDays)
-        || (days === null && hasClosedMsg && msgDelta >= 0 && msgDelta < _cfg.recentMentionWindow);
+        || (validDays !== null && validDays < _cfg.storyPostCloseAbsentQuietDays)
+        || (validDays === null && validMsgDelta !== null && validMsgDelta < _cfg.recentMentionWindow);
     }
   }
 
   for (const r of _relList) {
+    if (storyReunionOmenSet.has(r.name)) r.storyReunionOmenActive = true;
     if (upstreamReleaseSet.has(r.name)) {
       r.upstreamRelease = true;
       r.muted = true;

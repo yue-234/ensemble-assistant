@@ -10,6 +10,12 @@
     - <%- c.name %>（目标：<%- c.goal %>）：<%- c.status %>
 <%_ }); _%>
 <%_ } _%>
+<%_ if (_unfreezeList.length) { _%>
+  久别重逢演化（以果代因：以下临别结果与后续方向仅作幕后底色，台前自然折射为角色当下的神态气质、谈吐见闻、处境细节或手头动向，绝不照念原文报幕；演化须贴合实际流逝时长与角色原有底子，禁止短时间内凭空跨阶暴涨，严禁后台擅自改写公共既成事实或越权提前终结角色未竟的长远人生线，若方向指向重大变局则落于蓄势已成或正待行动的节点并将关键现场留给 <user> 见证；若当前处于战斗、危机或无暇闲聊则跳过不提，留待后续回合）:
+<%_ _unfreezeList.forEach((u) => { _%>
+    - <%- u.name %>（<%- u.spanHint %>｜<% if (u.source === 'story') { %><%- u.storyRetired ? '前序长线已收官，终局归宿：' : '前情落定与去向：' %><%- u.summary %><% } else { %>临别结果：<%- u.fact %>｜后续方向：<%- u.direction %><% } %>）<% if (u.source === 'story') { %>（若该角色自上次篇章落幕后一直与 <user> 同行未曾分开，则跳过久别演化，仅在变量更新中完成静默归档）<% } %>
+<%_ }); _%>
+<%_ } _%>
 <%_ if (_showPresentGoalBeat) {
   const _hasStalePresent = _presentKnownList.some((c) => c.stalePresent);
 _%>
