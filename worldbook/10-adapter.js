@@ -225,6 +225,52 @@ const _formatLikes = (raw) => {
   return _clip(raw, _cfg.likesClipLen);
 };
 
+const _formatPersona = (raw) => {
+  const clean = (s) => (typeof s === 'string' ? s : '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s*[|｜]+\s*/g, '、')
+    .replace(/(?:\s*、\s*){2,}/g, '、')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/^[、\s]+|[、\s]+$/g, '');
+  const segs = [];
+  const collectStrList = (arr) => {
+    for (const x of arr) {
+      if (typeof x !== 'string' || _isExplicitFalse(x)) continue;
+      const t = clean(x);
+      if (t) segs.push(t);
+    }
+  };
+  if (typeof raw === 'string') {
+    if (!_isExplicitFalse(raw)) {
+      const t = clean(raw);
+      if (t) segs.push(t);
+    }
+  } else if (Array.isArray(raw)) {
+    collectStrList(raw);
+  } else if (raw && typeof raw === 'object') {
+    for (const [k, v] of Object.entries(raw)) {
+      if (!k || _unsafeKeys.has(k) || k === '_隐藏' || v === null || v === undefined) continue;
+      if (typeof v === 'string') {
+        if (_isExplicitFalse(v)) continue;
+        const vt = clean(v);
+        if (vt) segs.push(vt);
+      } else if (v === true || (typeof v === 'number' && Number.isFinite(v) && v > 0)) {
+        const kt = clean(k);
+        if (kt) segs.push(kt);
+      } else if (Array.isArray(v)) {
+        collectStrList(v);
+      }
+    }
+  }
+  const joined = segs.join('、');
+  if (!joined) return '';
+  const chars = Array.from(joined);
+  if (chars.length <= _cfg.personaClipLen) return joined;
+  const sliced = chars.slice(0, _cfg.personaClipLen).join('');
+  const cut = sliced.replace(/[，,、；;：:（(\[【\-—\s]+$/, '');
+  return cut ? `${cut}…` : `${sliced}…`;
+};
+
 const _extractVisibleAssets = (rawAssets) => {
   const withLoc = [];
   const withoutLoc = [];
@@ -282,6 +328,7 @@ for (const [rawName, rawVal] of Object.entries(_relRoot)) {
   const identity = idParts.join(' / ');
   const bgClip = _clipPersonaSoul(rawVal['背景故事'], _cfg.bgClipLen);
   const likesClip = _formatLikes(rawVal['喜爱']);
+  const personaClip = _formatPersona(rawVal['性格']);
   const assetInfo = _extractVisibleAssets(rawVal['资产']);
   const visibleAssets = assetInfo.items;
   const firstAssetLoc = assetInfo.firstAssetLoc;
@@ -295,6 +342,7 @@ for (const [rawName, rawVal] of Object.entries(_relRoot)) {
     hasBg: bgClip.length > 0,
     bgClip,
     likesClip,
+    personaClip,
     visibleAssets,
     firstAssetLoc,
     upstreamRelease: false,
@@ -311,6 +359,7 @@ for (const [rawName, rawVal] of Object.entries(_relRoot)) {
 const _buildHiddenBrief = (rel) => {
   if (!rel || rel.present || rel.contracted) return '';
   const parts = [];
+  if (rel.personaClip) parts.push(`性情：${rel.personaClip}`);
   if (rel.likesClip) parts.push(`喜爱：${rel.likesClip}`);
   if (rel.bgClip) parts.push(`背景摘录：${rel.bgClip}`);
   if (rel.visibleAssets.length) {
