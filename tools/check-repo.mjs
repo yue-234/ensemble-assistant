@@ -16,7 +16,7 @@ const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 
 const IGNORE_DIRS = new Set(['.git', 'node_modules', 'dist', 'coverage']);
-const TEXT_EXTS = new Set(['.js', '.mjs', '.ejs', '.json', '.md', '.txt', '.yml', '.yaml', '.gitattributes', '.gitignore']);
+const TEXT_EXTS = new Set(['.js', '.mjs', '.ejs', '.json', '.md', '.txt', '.yml', '.yaml', '.gitattributes', '.gitignore', 'LICENSE']);
 
 function walk(dir, out = []) {
   for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {

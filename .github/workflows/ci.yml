@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Check (Build, Lint & Test)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install devDependencies
+        run: npm ci
+
+      - name: Pre-build lint (LF, version sync & committed artifact check)
+        run: npm run lint
+
+      - name: Run full check (build, lint & test)
+        run: npm run check
+
+      - name: Verify build artifacts are clean
+        run: |
+          changed="$(git status --porcelain -- '命定群像助手世界书*.json')"
+          if [ -n "$changed" ]; then
+            echo "::error::Build artifacts are out of date. Please run 'npm run build' and commit the updated files."
+            printf '%s\n' "$changed"
+            git diff --stat -- '命定群像助手世界书*.json'
+            exit 1
+          fi

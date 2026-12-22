@@ -73,3 +73,4 @@ npm run check   # 依次执行构建世界书、LF/同步/铁律自检与全场�
 - [docs/stage0-spec.md](docs/stage0-spec.md)：v0 最小核心规格与后续演进路线池。
 - [docs/archaic-wording-cleanup.md](docs/archaic-wording-cleanup.md)：提示词现代汉语标准化与去古风规范。
 - [AGENTS.md](AGENTS.md)：项目开发红线与协作约定。
+- [LICENSE](LICENSE)：项目授权协议（CC BY-NC-SA 4.0）。
