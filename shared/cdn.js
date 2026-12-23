@@ -11,6 +11,8 @@ export const PERSIST_NOTICE_KEY = 'ea_persist_notice_v1';
 export const SCRIPT_REPO = 'yue-234/ensemble-assistant';
 export const SCRIPT_ASSET_PATH = 'dist/ensemble-assistant.js';
 
+export const IMPORT_CDN_ORIGIN = 'https://gcore.jsdelivr.net';
+
 export const CDN_ORIGINS = [
   'https://fastly.jsdelivr.net',
   'https://cdn.jsdelivr.net',

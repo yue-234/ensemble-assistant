@@ -911,7 +911,10 @@ test('build：前端四产物强断言（dist / 远程加载器 / 本地离线�
   assert.equal(remoteJson.type, 'script');
   assert.equal(remoteJson.enabled, true);
   assert.equal(remoteJson.id, isPre ? REMOTE_DEV_SCRIPT_ID : REMOTE_STABLE_SCRIPT_ID);
-  assert.ok(remoteJson.content.includes('__eaRemoteLoader'));
+  assert.equal(
+    remoteJson.content,
+    `import 'https://gcore.jsdelivr.net/gh/yue-234/ensemble-assistant@${isPre ? 'dev' : VERSION}/dist/ensemble-assistant.js'`,
+  );
 
   const offlineJson = buildOfflineScriptJson(code, VERSION);
   assert.equal(offlineJson.type, 'script');

@@ -289,7 +289,7 @@ export function createScriptUpdater({
     const prevRef = !isOfflineBundle ? String(readStorage?.(SCRIPT_REF_KEY) || '') : '';
     const prevBootRef = globalThis[BOOTSTRAPPED_REF_KEY];
     if (!isOfflineBundle) {
-      writeStorage?.(SCRIPT_REF_KEY, cleanRef === DEFAULT_SCRIPT_REF ? '' : cleanRef);
+      writeStorage?.(SCRIPT_REF_KEY, cleanRef === currentVersion ? '' : cleanRef);
       if (fetched.origin) writeStorage?.(CDN_ORIGIN_KEY, fetched.origin);
     }
 
@@ -431,7 +431,7 @@ export function createScriptUpdater({
     if (getRemoteLoader()) return false;
 
     const savedRef = normalizeScriptRef(readStorage?.(SCRIPT_REF_KEY) || '', '');
-    if (!savedRef || savedRef === DEFAULT_SCRIPT_REF) return false;
+    if (!savedRef || savedRef === currentVersion) return false;
     if (globalThis[BOOTSTRAPPED_REF_KEY] === savedRef) return false;
 
     const savedOrigin = String(readStorage?.(CDN_ORIGIN_KEY) || '');

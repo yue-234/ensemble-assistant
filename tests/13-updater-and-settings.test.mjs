@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import {
   BASELINE_SCRIPT_TAG,
   CDN_ORIGINS,
+  IMPORT_CDN_ORIGIN,
   SCRIPT_ASSET_PATH,
   SCRIPT_REPO,
 } from '../shared/cdn.js';
@@ -84,12 +85,17 @@ test('构建产物命名与内容契约（稳定版 / 测试版 / 离线版）',
   const devRemote = buildRemoteScriptJson('v0.3.0-test.5');
   assert.equal(stableRemote.id, REMOTE_STABLE_SCRIPT_ID);
   assert.equal(devRemote.id, REMOTE_DEV_SCRIPT_ID);
-  assert.match(stableRemote.name, /手动更新版/);
   assert.equal(stableRemote.name.includes('自动更新'), false);
-  assert.match(stableRemote.content, /DEFAULT_REF\s*=\s*"v0\.3\.0"/, '正式手动更新版必须默认锁定当前版本 Tag，不自动追 main');
-  assert.match(devRemote.content, /DEFAULT_REF\s*=\s*"v0\.3\.0-test\.5"/, '测试手动更新版默认锁定测试版本号');
-  assert.match(devRemote.content, /ea_script_ref_v1_dev/);
-  assert.ok(stableRemote.content.includes('EnsembleAssistantApp.stop'));
+  assert.equal(
+    stableRemote.content,
+    `import '${IMPORT_CDN_ORIGIN}/gh/${SCRIPT_REPO}@v0.3.0/${SCRIPT_ASSET_PATH}'`,
+    '正式版远程脚本必须为单行静态 import 并锁定当前版本 Tag',
+  );
+  assert.equal(
+    devRemote.content,
+    `import '${IMPORT_CDN_ORIGIN}/gh/${SCRIPT_REPO}@dev/${SCRIPT_ASSET_PATH}'`,
+    '测试版远程脚本应为单行静态 import 指向 dev',
+  );
 
   const bundle = buildFrontendBundle(VERSION);
   assert.equal(extractScriptHeaderVersion(bundle), VERSION);
@@ -184,16 +190,21 @@ test('酒馆脚本重写、固化与离线版保护（绝不污染正式版锁�
   const remoteJson = buildRemoteScriptJson('v0.3.0');
   const rw = rewriteImportScriptContent(remoteJson.content, 'v0.3.1');
   assert.equal(rw.ok, true);
-  assert.match(rw.content, /DEFAULT_REF\s*=\s*"v0\.3\.1"/);
+  assert.equal(rw.mode, 'cdn_import');
+  assert.equal(
+    rw.content,
+    `import '${IMPORT_CDN_ORIGIN}/gh/${SCRIPT_REPO}@v0.3.1/${SCRIPT_ASSET_PATH}'`,
+  );
 
-  const snippet = buildImportSnippet('v0.3.1', CDN_ORIGINS[0]);
-  assert.equal(snippet, `import('${CDN_ORIGINS[0]}/gh/${SCRIPT_REPO}@v0.3.1/${SCRIPT_ASSET_PATH}');`);
+  const snippet = buildImportSnippet('v0.3.1');
+  assert.equal(snippet, `import '${IMPORT_CDN_ORIGIN}/gh/${SCRIPT_REPO}@v0.3.1/${SCRIPT_ASSET_PATH}'`);
   assert.equal(rewriteImportScriptContent(snippet, 'v0.3.2').content.includes('@v0.3.2/'), true);
 
   let trees = [{ ...remoteJson }];
   const scan = scanHostScriptEntry({ getScriptTrees: () => trees, ownScriptId: remoteJson.id });
   assert.equal(scan.found, true);
   assert.equal(scan.writable, true);
+  assert.equal(scan.currentRef, 'v0.3.0');
 
   const persisted = await persistHostScriptRef({
     getScriptTrees: () => trees,
@@ -202,10 +213,10 @@ test('酒馆脚本重写、固化与离线版保护（绝不污染正式版锁�
     nextRef: 'v0.3.2',
   });
   assert.equal(persisted.ok, true);
-  assert.match(trees[0].content, /DEFAULT_REF\s*=\s*"v0\.3\.2"/);
-
-  const { buildRemoteLoaderCode } = await import('../build.mjs');
-  assert.equal(typeof buildRemoteLoaderCode, 'function');
+  assert.equal(
+    trees[0].content,
+    `import '${IMPORT_CDN_ORIGIN}/gh/${SCRIPT_REPO}@v0.3.2/${SCRIPT_ASSET_PATH}'`,
+  );
 
   // 无 ownScriptId 且多份群像脚本并存时禁止盲写兄弟脚本（P2-3）
   const multiScan = scanHostScriptEntry({
@@ -257,137 +268,120 @@ test('酒馆脚本重写、固化与离线版保护（绝不污染正式版锁�
   assert.equal(consumeUiHandoff(fakeWin), null);
 });
 
-test('远程加载器 node:vm 真实执行：锁版本不偷跑、boot 404 回退、switchRef 并发锁、失败回滚与自动固化不回退', async () => {
-  const { buildRemoteLoaderCode } = await import('../build.mjs');
-  const loaderCode = buildRemoteLoaderCode({ defaultRef: 'v0.3.0', refKey: 'ea_script_ref_v1' });
-
-  const store = new Map([['ea_script_ref_v1', 'v0.9.9']]);
-  const localStorage = {
-    getItem: (k) => (store.has(k) ? store.get(k) : null),
-    setItem: (k, v) => { store.set(k, String(v)); },
-    removeItem: (k) => { store.delete(k); },
-  };
+test('单行 import 直链热更新闭环：四节点拉取、并发锁、失败回滚与自动原地改写酒馆脚本版本号不回退', async () => {
+  const stableJson = buildRemoteScriptJson('v0.3.0');
+  let hostTrees = [{ ...stableJson }];
+  const store = new Map();
   const executed = [];
   let stopCount = 0;
+  let restartCount = 0;
   let releaseSlowSwitch = null;
 
   const makeValidPayload = (ver, body = '') => (
     `// @version ${ver}\n` +
-    `window.EnsembleAssistantApp = { version: ${JSON.stringify(ver)}, stop() { window.__stopCount += 1; } };\n` +
-    `window.__executed.push(${JSON.stringify(ver)});\n${body}\n/* ${'x'.repeat(220)} */`
+    `/* EnsembleAssistantApp */\n` +
+    `${body}\n/* ${'x'.repeat(220)} */`
   );
 
-  const mockFetch = async (url) => {
-    if (url.includes('@v0.9.9') || url.includes('/v0.9.9/')) {
-      return { ok: false, status: 404, text: async () => 'Not Found' };
-    }
-    if (url.includes('@v0.3.1')) {
-      return new Promise((resolve) => {
-        releaseSlowSwitch = () => resolve({
+  const prevFetch = globalThis.fetch;
+  const prevGetId = globalThis.getScriptId;
+  const fakeWin = {};
+
+  try {
+    globalThis.getScriptId = () => stableJson.id;
+    globalThis.fetch = async (url) => {
+      if (url.includes('@v0.3.1')) {
+        return new Promise((resolve) => {
+          releaseSlowSwitch = () => resolve({
+            ok: true,
+            status: 200,
+            text: async () => makeValidPayload('v0.3.1', 'executed.push("v0.3.1")'),
+          });
+        });
+      }
+      if (url.includes('@v0.3.2')) {
+        return {
           ok: true,
           status: 200,
-          text: async () => makeValidPayload('v0.3.1'),
-        });
-      });
-    }
-    if (url.includes('@v0.3.2')) {
+          text: async () => makeValidPayload('v0.3.2', 'throw new Error("boom")'),
+        };
+      }
       return {
         ok: true,
         status: 200,
-        text: async () => makeValidPayload('v0.3.2', 'throw new Error("boom");'),
+        text: async () => makeValidPayload('main', 'executed.push("main")'),
       };
-    }
-    return {
-      ok: true,
-      status: 200,
-      text: async () => makeValidPayload('v0.3.0'),
     };
-  };
 
-  const sandbox = {
-    console: { error() {}, warn() {}, log() {} },
-    setTimeout,
-    clearTimeout,
-    AbortController,
-    fetch: mockFetch,
-    localStorage,
-    __executed: executed,
-    __stopCount: 0,
-    document: {},
-    toastr: { error() {} },
-  };
-  sandbox.window = sandbox;
-  sandbox.parent = sandbox;
-  sandbox.globalThis = sandbox;
-
-  vm.runInNewContext(loaderCode, sandbox);
-  await new Promise((r) => setTimeout(r, 30));
-
-  // 1) boot() 对全 404 的自定义旧 ref v0.9.9 应清键并回退默认锁定版本 v0.3.0（绝不偷跑 main）
-  assert.equal(store.has('ea_script_ref_v1'), false, '无效 404 固定版本应自动清键');
-  assert.equal(sandbox.__eaRemoteLoader.activeRef, 'v0.3.0');
-  assert.deepEqual(executed, ['v0.3.0']);
-
-  // 2) switchRef 并发防重入 + 成功切版先 stop 旧实例
-  const p1 = sandbox.__eaRemoteLoader.switchRef('v0.3.1');
-  const p2 = await sandbox.__eaRemoteLoader.switchRef('v0.3.0');
-  assert.equal(p2.ok, false);
-  assert.match(p2.error, /正在切换/);
-  releaseSlowSwitch();
-  const r1 = await p1;
-  assert.equal(r1.ok, true);
-  assert.equal(sandbox.__eaRemoteLoader.activeRef, 'v0.3.1');
-  assert.equal(store.get('ea_script_ref_v1'), 'v0.3.1');
-  stopCount = sandbox.__stopCount;
-  assert.equal(stopCount, 1, '切版前必须先 stop 旧实例避免重复脚本误报');
-
-  // 3) eval 抛错时自动回滚 activeRef、恢复 REF_KEY 并重装 prevCode（v0.3.1）
-  const rFail = await sandbox.__eaRemoteLoader.switchRef('v0.3.2');
-  assert.equal(rFail.ok, false);
-  assert.match(rFail.error, /boom/);
-  assert.equal(sandbox.__eaRemoteLoader.activeRef, 'v0.3.1');
-  assert.equal(store.get('ea_script_ref_v1'), 'v0.3.1');
-  assert.equal(sandbox.__eaUiHandoff?.tab, 'settings');
-  assert.equal(executed[executed.length - 1], 'v0.3.1', '失败后应自动重装回退版本 v0.3.1');
-
-  // 4) updater.switchRef 成功后自动把新版本固化到酒馆脚本 DEFAULT_REF 并清空 ea_script_ref_v1（清缓存/刷新不回退）
-  const stableJson = buildRemoteScriptJson('v0.3.0');
-  let hostTrees = [{ ...stableJson }];
-  const fakeWin2 = {
-    __eaRemoteLoader: {
-      defaultRef: 'v0.3.0',
-      refKey: 'ea_script_ref_v1',
-      activeRef: 'v0.3.0',
-      async switchRef(target) {
-        this.activeRef = target;
-        store.set('ea_script_ref_v1', target);
-        return { ok: true, ref: target, version: target };
+    const updater = createScriptUpdater({
+      win: fakeWin,
+      currentVersion: 'v0.3.0',
+      isOfflineBundle: false,
+      readStorage: (k) => store.get(k) || '',
+      writeStorage: (k, v) => (v ? store.set(k, v) : store.delete(k)),
+      helper: (name) => ({
+        getScriptTrees: () => hostTrees,
+        updateScriptTreesWith: (fn) => { hostTrees = fn(hostTrees); },
+      }[name] || null),
+      stopCurrentApp: () => { stopCount += 1; },
+      restartCurrentApp: () => { restartCount += 1; },
+      evalCode: (code) => {
+        vm.runInNewContext(code, { executed });
       },
-    },
-  };
-  const updater = createScriptUpdater({
-    win: fakeWin2,
-    currentVersion: 'v0.3.0',
-    isOfflineBundle: false,
-    readStorage: (k) => store.get(k) || '',
-    writeStorage: (k, v) => (v ? store.set(k, v) : store.delete(k)),
-    helper: (name) => ({
-      getScriptTrees: () => hostTrees,
-      updateScriptTreesWith: (fn) => { hostTrees = fn(hostTrees); },
-    }[name] || null),
-  });
-  const prevGetId = globalThis.getScriptId;
-  try {
-    globalThis.getScriptId = () => stableJson.id;
-    const sw = await updater.switchRef('v0.3.1');
-    assert.equal(sw.ok, true);
-    assert.equal(sw.persisted, true);
-    assert.match(hostTrees[0].content, /DEFAULT_REF\s*=\s*"v0\.3\.1"/, '更新成功后应自动固化 DEFAULT_REF 到酒馆脚本');
+    });
+
+    // 1) switchRef 并发防重入 + 成功切版先 stop 旧实例并自动将单行 import 的 @v0.3.0 原地改写为 @v0.3.1
+    const p1 = updater.switchRef('v0.3.1');
+    const p2 = await updater.switchRef('v0.3.0');
+    assert.equal(p2.ok, false);
+    assert.match(p2.message, /正在切换/);
+    releaseSlowSwitch();
+    const r1 = await p1;
+    assert.equal(r1.ok, true);
+    assert.equal(r1.persisted, true);
+    assert.equal(stopCount, 1);
+    assert.deepEqual(executed, ['v0.3.1']);
+    assert.equal(
+      hostTrees[0].content,
+      `import '${IMPORT_CDN_ORIGIN}/gh/${SCRIPT_REPO}@v0.3.1/${SCRIPT_ASSET_PATH}'`,
+      '更新成功后应自动把酒馆单行 import 原地改写为新版本',
+    );
     assert.equal(store.has('ea_script_ref_v1'), false, '固化成功后应清空临时覆盖键');
+
+    // 2) eval 抛错时自动回滚并调用 restartCurrentApp，且不改写酒馆脚本
+    const rFail = await updater.switchRef('v0.3.2');
+    assert.equal(rFail.ok, false);
+    assert.match(rFail.message, /boom/);
+    assert.equal(restartCount, 1);
+    assert.equal(
+      hostTrees[0].content,
+      `import '${IMPORT_CDN_ORIGIN}/gh/${SCRIPT_REPO}@v0.3.1/${SCRIPT_ASSET_PATH}'`,
+      '失败版本严禁写入酒馆脚本',
+    );
+    assert.equal(fakeWin.__eaUiHandoff?.tab, 'settings');
+
+    // 3) 若宿主不支持写回，手动切到 main 时仍应保留 ea_script_ref_v1='main' 供 bootstrapOverride 兜底
+    const noWriteUpdater = createScriptUpdater({
+      win: {},
+      currentVersion: 'v0.3.0',
+      isOfflineBundle: false,
+      readStorage: (k) => store.get(k) || '',
+      writeStorage: (k, v) => (v ? store.set(k, v) : store.delete(k)),
+      helper: () => null,
+      evalCode: (code) => { vm.runInNewContext(code, { executed }); },
+    });
+    const swMain = await noWriteUpdater.switchRef('main');
+    assert.equal(swMain.ok, true);
+    assert.equal(swMain.persisted, false);
+    assert.equal(store.get('ea_script_ref_v1'), 'main');
+
+    updater.destroy();
+    noWriteUpdater.destroy();
   } finally {
+    globalThis.fetch = prevFetch;
     if (prevGetId === undefined) delete globalThis.getScriptId;
     else globalThis.getScriptId = prevGetId;
-    updater.destroy();
+    try { delete globalThis.__eaBootstrappedRef; } catch { /* 忽略 */ }
   }
 });
 

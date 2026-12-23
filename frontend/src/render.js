@@ -732,9 +732,7 @@ export function mountPanel(win, doc, bridge = {}) {
 
     const channelLabel = meta.isOfflineBundle
       ? (meta.selfBooted ? `本地离线版 · 本次预览 ${meta.activeRef}` : '本地离线版')
-      : (meta.hasRemoteLoader || meta.selfBooted
-        ? (noticeEval.isTestChannel ? `手动更新测试版（锁定 ${meta.activeRef}）` : `手动更新版（锁定 ${meta.activeRef}）`)
-        : '直链 / 本地脚本');
+      : (noticeEval.isTestChannel ? `手动更新测试版（锁定 ${meta.activeRef}）` : `手动更新版（锁定 ${meta.activeRef}）`);
 
     const persistTargetRef = state.verDraftText.trim() || meta.activeRef || meta.defaultRef || meta.version || 'main';
     const canPersistHost = Boolean(

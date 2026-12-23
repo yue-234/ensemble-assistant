@@ -180,20 +180,22 @@ const expectOfflineId = isPre ? OFFLINE_DEV_SCRIPT_ID : OFFLINE_STABLE_SCRIPT_ID
 
 const remoteOutPath = path.join(ROOT, remoteOutName);
 if (!fs.existsSync(remoteOutPath)) {
-  errors.push(`缺少远程自动更新脚本产物：${remoteOutName}（请先运行 npm run build）`);
+  errors.push(`缺少手动更新版脚本产物：${remoteOutName}（请先运行 npm run build）`);
 } else {
   const expectedRemote = `${JSON.stringify(buildRemoteScriptJson(VERSION), null, 2)}\n`;
   const actualRemote = fs.readFileSync(remoteOutPath, 'utf8');
   if (actualRemote !== expectedRemote) {
-    errors.push(`远程自动更新脚本 ${remoteOutName} 与源码不同步，请重新运行 npm run build`);
+    errors.push(`手动更新版脚本 ${remoteOutName} 与源码不同步，请重新运行 npm run build`);
   }
   try {
     const parsed = JSON.parse(actualRemote);
     if (parsed.type !== 'script' || parsed.id !== expectRemoteId || typeof parsed.content !== 'string' || !parsed.content) {
-      errors.push(`远程自动更新脚本 ${remoteOutName} 结构不符合 TavernHelper 标准脚本格式`);
+      errors.push(`手动更新版脚本 ${remoteOutName} 结构不符合 TavernHelper 标准脚本格式`);
+    } else if (!/^import\s+'https:\/\/gcore\.jsdelivr\.net\/gh\/yue-234\/ensemble-assistant@[^/'"]+\/dist\/ensemble-assistant\.js'$/.test(parsed.content.trim())) {
+      errors.push(`手动更新版脚本 ${remoteOutName} 必须为单行静态 import 格式`);
     }
   } catch (err) {
-    errors.push(`远程自动更新脚本 ${remoteOutName} 不是合法 JSON：${err.message}`);
+    errors.push(`手动更新版脚本 ${remoteOutName} 不是合法 JSON：${err.message}`);
   }
 }
 

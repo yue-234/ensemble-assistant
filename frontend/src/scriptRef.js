@@ -6,6 +6,7 @@ import {
   CDN_ORIGINS,
   DEFAULT_SCRIPT_REF,
   GITHUB_TAGS_URL,
+  IMPORT_CDN_ORIGIN,
   JSDELIVR_VERSIONS_URL,
   SCRIPT_ASSET_PATH,
   SCRIPT_REPO,
@@ -530,9 +531,9 @@ export function evaluateSettingsUpdateNotice({
   };
 }
 
-export function buildImportSnippet(ref = DEFAULT_SCRIPT_REF, origin = CDN_ORIGINS[0]) {
+export function buildImportSnippet(ref = DEFAULT_SCRIPT_REF, origin = IMPORT_CDN_ORIGIN) {
   const url = buildScriptAssetUrl(origin, normalizeScriptRef(ref));
-  return `import('${url}');`;
+  return `import '${url}'`;
 }
 
 export function parseScriptIdFromIframeName(iframeName) {

@@ -3,11 +3,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import {
-  CDN_ORIGINS,
-  CDN_ORIGIN_KEY,
-  DEFAULT_SCRIPT_REF,
+  IMPORT_CDN_ORIGIN,
   SCRIPT_ASSET_PATH,
-  SCRIPT_REF_KEY,
   SCRIPT_REPO,
 } from './shared/cdn.js';
 
@@ -260,374 +257,31 @@ export function buildFrontendBundle(arg1 = path.join(__dirname, 'frontend', 'src
   return code;
 }
 
-/** 生成 jsDelivr 四节点自动回退、raw 直连兜底与手动版本切换的远程加载器脚本源码（默认锁定当前版本，不自动追分支）。 */
-export function buildRemoteLoaderCode({
-  defaultRef = VERSION,
-  refKey = SCRIPT_REF_KEY,
+/** 生成极简单行静态 ESM import 脚本（正式版锁定当前 Tag，测试版指向 dev，由打包脚本内部负责检查更新、四节点拉取与自动写回固化）。 */
+export function buildRemoteImportCode({
+  ref = VERSION,
+  origin = IMPORT_CDN_ORIGIN,
 } = {}) {
-  const cleanDefault = String(defaultRef || VERSION).trim() || DEFAULT_SCRIPT_REF;
-  const cleanRefKey = String(refKey ?? '');
-  return `// 命定之诗 · 群像助手前端（jsDelivr 手动更新加载器）
-// 项目地址：https://github.com/${SCRIPT_REPO}
-// 默认锁定 ${cleanDefault} 版本（绝不后台自动追分支更新）；可在面板「⚙ 设置」中手动检查更新或切换版本。
-
-(function () {
-  const REPO = ${JSON.stringify(SCRIPT_REPO)};
-  const ASSET_PATH = ${JSON.stringify(SCRIPT_ASSET_PATH)};
-  const DEFAULT_REF = ${JSON.stringify(cleanDefault)};
-  const REF_KEY = ${JSON.stringify(cleanRefKey)};
-  const ORIGIN_KEY = ${JSON.stringify(CDN_ORIGIN_KEY)};
-  const CDN_ORIGINS = ${JSON.stringify(CDN_ORIGINS)};
-  const RAW_ORIGIN = 'https://raw.githubusercontent.com';
-  const TIMEOUT_MS = 10000;
-  const REF_RE = /^(?:main|dev|v?\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?|[0-9a-f]{7,40})$/;
-
-  function parentWindow() {
-    let cur = window;
-    while (true) {
-      try {
-        if (cur.parent && cur.parent !== cur && cur.parent.document) {
-          cur = cur.parent;
-          continue;
-        }
-      } catch (_) {
-        /* 跨源停在当前可访问顶层 */
-      }
-      break;
-    }
-    return cur;
-  }
-
-  function readStorage(key) {
-    if (!key) return '';
-    for (const w of [parentWindow(), window]) {
-      try {
-        const v = w?.localStorage?.getItem(key) || '';
-        if (v) return v;
-      } catch (_) {}
-    }
-    return '';
-  }
-
-  function writeStorage(key, val) {
-    if (!key) return;
-    for (const w of [parentWindow(), window]) {
-      try {
-        if (w?.localStorage) {
-          if (val) w.localStorage.setItem(key, val);
-          else w.localStorage.removeItem(key);
-          return;
-        }
-      } catch (_) {}
-    }
-  }
-
-  function notifyError(msg) {
-    const toastr = globalThis.toastr || parentWindow()?.toastr;
-    if (typeof toastr?.error === 'function') toastr.error(msg);
-    console.error('[群像助手 CDN] ' + msg);
-  }
-
-  function normalizeRef(raw, fallback) {
-    const s = String(raw ?? '').trim().replace(/^@+/, '');
-    if (!s || s.length > 64 || !REF_RE.test(s)) return fallback;
-    return s;
-  }
-
-  function parseSemver(raw) {
-    const m = String(raw ?? '').trim().match(/^v?(\\d+)\\.(\\d+)\\.(\\d+)(?:-([0-9A-Za-z.-]+))?$/);
-    if (!m) return null;
-    const pre = m[4]
-      ? m[4].split('.').map((p) => (/^\\d+$/.test(p) ? Number(p) : p))
-      : [];
-    return { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]), pre };
-  }
-
-  function compareSemver(a, b) {
-    const pa = parseSemver(a);
-    const pb = parseSemver(b);
-    if (!pa || !pb) return 0;
-    if (pa.major !== pb.major) return pb.major - pa.major;
-    if (pa.minor !== pb.minor) return pb.minor - pa.minor;
-    if (pa.patch !== pb.patch) return pb.patch - pa.patch;
-    if (pa.pre.length === 0 && pb.pre.length === 0) return 0;
-    if (pa.pre.length === 0) return -1;
-    if (pb.pre.length === 0) return 1;
-    const len = Math.max(pa.pre.length, pb.pre.length);
-    for (let i = 0; i < len; i += 1) {
-      const ai = pa.pre[i];
-      const bi = pb.pre[i];
-      if (ai === undefined) return 1;
-      if (bi === undefined) return -1;
-      if (ai === bi) continue;
-      const aNum = typeof ai === 'number';
-      const bNum = typeof bi === 'number';
-      if (aNum && bNum) return bi - ai;
-      if (aNum) return 1;
-      if (bNum) return -1;
-      return String(bi).localeCompare(String(ai));
-    }
-    return 0;
-  }
-
-  function isMutableRef(ref) {
-    return ref === 'main' || ref === 'dev';
-  }
-
-  function isLikelyHtml(text) {
-    const head = String(text ?? '').trimStart().slice(0, 256).toLowerCase();
-    return head.startsWith('<') && (
-      head.includes('<!doctype') || head.includes('<html') || head.includes('<head') || head.includes('<body')
-    );
-  }
-
-  function extractHeaderVersion(code) {
-    const m = String(code ?? '').slice(0, 600).match(/\\/\\/\\s*@version\\s+([^\\s\\r\\n]+)/i);
-    return m ? m[1] : '';
-  }
-
-  function buildUrl(origin, ref, bust) {
-    const base = origin === RAW_ORIGIN
-      ? (RAW_ORIGIN + '/' + REPO + '/' + encodeURIComponent(ref) + '/' + ASSET_PATH)
-      : (origin + '/gh/' + REPO + '@' + encodeURIComponent(ref) + '/' + ASSET_PATH);
-    return bust ? (base + '?_t=' + Date.now()) : base;
-  }
-
-  function candidateOrigins(ref) {
-    const saved = readStorage(ORIGIN_KEY);
-    const mutable = isMutableRef(ref);
-    const out = [];
-    const add = (o) => { if (o && !out.includes(o)) out.push(o); };
-    const skipSaved = mutable && saved && (
-      saved.includes('gcore.jsdelivr.net') || saved.includes('testingcf.jsdelivr.net')
-    );
-    if (saved && !skipSaved) add(saved);
-    for (const o of CDN_ORIGINS) {
-      if (mutable && (o.includes('gcore.jsdelivr.net') || o.includes('testingcf.jsdelivr.net'))) continue;
-      add(o);
-    }
-    if (mutable) {
-      for (const o of CDN_ORIGINS) add(o);
-    }
-    add(RAW_ORIGIN);
-    return out;
-  }
-
-  function resolveMinVersion(targetRef, curVer, loadedRef) {
-    if (parseSemver(targetRef)) return '';
-    const cur = String(curVer || '').trim();
-    if (!cur) return '';
-    const fromDev = /-(?:test|dev|alpha|beta|rc)/i.test(cur) || loadedRef === 'dev' || DEFAULT_REF === 'dev';
-    if ((targetRef === 'main' && fromDev) || (targetRef === 'dev' && !fromDev)) return '';
-    return cur;
-  }
-
-  async function fetchByRef(ref, minVersion) {
-    const origins = candidateOrigins(ref);
-    const mutable = isMutableRef(ref);
-    const targetVer = parseSemver(ref);
-    let notFoundCount = 0;
-    let lastErr = '所有节点均加载失败';
-    for (const origin of origins) {
-      const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
-      const timer = ctrl ? setTimeout(() => ctrl.abort(), TIMEOUT_MS) : 0;
-      try {
-        const res = await fetch(buildUrl(origin, ref, mutable), {
-          cache: mutable ? 'no-store' : 'default',
-          ...(ctrl ? { signal: ctrl.signal } : {}),
-        });
-        if (res.status === 404) {
-          notFoundCount += 1;
-          lastErr = '目标版本 ' + ref + ' 不存在 (404)';
-          continue;
-        }
-        if (!res.ok) {
-          lastErr = origin + ' HTTP ' + res.status;
-          continue;
-        }
-        const code = await res.text();
-        if (!code || code.length < 200 || isLikelyHtml(code) || !code.includes('EnsembleAssistantApp')) {
-          lastErr = origin + ' 返回内容不是有效的群像助手脚本';
-          continue;
-        }
-        const headerVer = extractHeaderVersion(code);
-        if (targetVer && headerVer) {
-          const hv = parseSemver(headerVer);
-          if (hv && (hv.major !== targetVer.major || hv.minor !== targetVer.minor || hv.patch !== targetVer.patch)) {
-            lastErr = origin + ' 返回版本(' + headerVer + ')与目标(' + ref + ')不符';
-            continue;
-          }
-        } else if (minVersion && origin !== RAW_ORIGIN && headerVer && compareSemver(headerVer, minVersion) > 0) {
-          lastErr = origin + ' 返回旧版脏缓存(' + headerVer + ' < ' + minVersion + ')';
-          continue;
-        }
-        return { ok: true, code, origin, version: headerVer, ref };
-      } catch (err) {
-        lastErr = err && err.name === 'AbortError'
-          ? (origin + ' 请求超时')
-          : String(err && err.message || err);
-      } finally {
-        if (timer) clearTimeout(timer);
-      }
-    }
-    return {
-      ok: false,
-      error: lastErr,
-      allNotFound: notFoundCount > 0 && notFoundCount === origins.length,
-    };
-  }
-
-  let loadedCode = '';
-  let switchingPromise = null;
-  const loader = {
-    defaultRef: DEFAULT_REF,
-    refKey: REF_KEY,
-    activeRef: DEFAULT_REF,
-    origin: '',
-    loadedVersion: '',
-    switchRef(nextRef) {
-      if (switchingPromise) {
-        return Promise.resolve({ ok: false, error: '正在切换脚本版本，请稍等片刻' });
-      }
-      const run = (async () => {
-        const target = normalizeRef(nextRef, '');
-        if (!target) return { ok: false, error: '无效的版本号或分支名' };
-        const win = parentWindow();
-        const prevRef = loader.activeRef;
-        const prevOrigin = loader.origin;
-        const prevVersion = loader.loadedVersion;
-        const prevCode = loadedCode;
-        const prevSaved = readStorage(REF_KEY);
-        const curVer = win?.EnsembleAssistantApp?.version || prevVersion || '';
-        const minVer = resolveMinVersion(target, curVer, prevRef);
-        const fetched = await fetchByRef(target, minVer);
-        if (!fetched.ok) return { ok: false, error: fetched.error };
-
-        writeStorage(REF_KEY, target === DEFAULT_REF ? '' : target);
-        if (fetched.origin) writeStorage(ORIGIN_KEY, fetched.origin);
-        loader.activeRef = target;
-        loader.origin = fetched.origin;
-        loader.loadedVersion = fetched.version || '';
-
-        try {
-          if (win?.EnsembleAssistantApp && typeof win.EnsembleAssistantApp.stop === 'function') {
-            win.EnsembleAssistantApp.stop();
-          }
-          (0, eval)(fetched.code);
-          loadedCode = fetched.code;
-          return { ok: true, ref: target, origin: fetched.origin, version: fetched.version || target };
-        } catch (err) {
-          writeStorage(REF_KEY, prevSaved);
-          loader.activeRef = prevRef;
-          loader.origin = prevOrigin;
-          loader.loadedVersion = prevVersion;
-          if (win) {
-            win.__eaUiHandoff = {
-              tab: 'settings',
-              notice: { tone: 'err', text: '切换脚本版本 ' + target + ' 失败，已回退 ' + prevRef },
-              ts: Date.now(),
-            };
-          }
-          if (prevCode) {
-            try {
-              if (win?.EnsembleAssistantApp && typeof win.EnsembleAssistantApp.stop === 'function') {
-                win.EnsembleAssistantApp.stop();
-              }
-              (0, eval)(prevCode);
-              loadedCode = prevCode;
-            } catch (_) {}
-          }
-          const msg = String(err && err.message || err);
-          notifyError('切换脚本版本 ' + target + ' 失败，已回退 ' + prevRef + '：' + msg);
-          return { ok: false, error: msg };
-        }
-      })();
-      switchingPromise = run.finally(() => {
-        switchingPromise = null;
-      });
-      return switchingPromise;
-    },
-  };
-
-  function exposeRemoteHandle() {
-    const win = parentWindow();
-    if (win) {
-      try { delete win.__eaOfflineBundle; } catch (_) { win.__eaOfflineBundle = false; }
-      win.__eaRemoteLoader = loader;
-    }
-    try { delete globalThis.__eaOfflineBundle; } catch (_) { globalThis.__eaOfflineBundle = false; }
-    globalThis.__eaRemoteLoader = loader;
-  }
-
-  (async function boot() {
-    exposeRemoteHandle();
-    const saved = normalizeRef(readStorage(REF_KEY), '');
-    let target = saved || DEFAULT_REF;
-    let res = await fetchByRef(target, '');
-    if (!res.ok && saved && saved !== DEFAULT_REF) {
-      if (res.allNotFound) writeStorage(REF_KEY, '');
-      const fallback = await fetchByRef(DEFAULT_REF, '');
-      if (fallback.ok) {
-        loader.activeRef = DEFAULT_REF;
-        loader.origin = fallback.origin;
-        loader.loadedVersion = fallback.version || '';
-        loadedCode = fallback.code;
-        if (fallback.origin) writeStorage(ORIGIN_KEY, fallback.origin);
-        (0, eval)(fallback.code);
-        notifyError(
-          res.allNotFound
-            ? '自定义版本 ' + saved + ' 无效，已自动回退到默认版本 ' + DEFAULT_REF
-            : '自定义版本 ' + saved + ' 暂不可达，本次先使用 ' + DEFAULT_REF + '，已保留你的版本设置',
-        );
-        return;
-      }
-      res = fallback;
-      target = DEFAULT_REF;
-    }
-    // 仅测试预发布号（含 -test/-dev）在尚未打 Git Tag 全 404 时兜底 dev 分支；正式版严格锁死 Tag，绝不偷跑 main
-    if (!res.ok && res.allNotFound && /-(?:test|dev)(?:\\.\\d+)?$/i.test(DEFAULT_REF)) {
-      const devFallback = await fetchByRef('dev', '');
-      if (devFallback.ok) {
-        loader.activeRef = 'dev';
-        loader.origin = devFallback.origin;
-        loader.loadedVersion = devFallback.version || '';
-        loadedCode = devFallback.code;
-        if (devFallback.origin) writeStorage(ORIGIN_KEY, devFallback.origin);
-        (0, eval)(devFallback.code);
-        return;
-      }
-    }
-    if (!res.ok) {
-      notifyError('远程脚本加载失败（版本 ' + target + '）：' + res.error);
-      return;
-    }
-    loader.activeRef = target;
-    loader.origin = res.origin;
-    loader.loadedVersion = res.version || '';
-    loadedCode = res.code;
-    if (res.origin) writeStorage(ORIGIN_KEY, res.origin);
-    (0, eval)(res.code);
-  })();
-})();
-`;
+  const cleanOrigin = String(origin || IMPORT_CDN_ORIGIN).replace(/\/+$/, '');
+  const cleanRef = String(ref || VERSION).trim() || VERSION;
+  return `import '${cleanOrigin}/gh/${SCRIPT_REPO}@${cleanRef}/${SCRIPT_ASSET_PATH}'`;
 }
 
-/** 构造手动更新版酒馆助手 JSON 脚本（默认锁定当前版本 Tag，不后台自动追分支；玩家可在设置页手动更新并自动固化）。 */
+/** 构造手动更新版酒馆助手 JSON 脚本（极简单行静态 import 锁定当前正式版 Tag；玩家可在面板设置页手动检查更新并自动原地改写版本号）。 */
 export function buildRemoteScriptJson(version = VERSION) {
   const ver = String(version ?? VERSION).trim();
   const isPre = isPrereleaseVersion(ver);
   const wbName = worldbookFilename(ver);
-  const defaultRef = ver;
-  const refKey = isPre ? `${SCRIPT_REF_KEY}_dev` : SCRIPT_REF_KEY;
+  const targetRef = isPre ? 'dev' : ver;
   return {
     type: 'script',
     enabled: true,
-    name: isPre ? `命定群像助手·旅团名簿（${ver} 手动更新测试版）` : '命定群像助手·旅团名簿（手动更新版）',
+    name: isPre ? `命定群像助手·旅团名簿（${ver} 测试版）` : '命定群像助手·旅团名簿',
     id: isPre ? REMOTE_DEV_SCRIPT_ID : REMOTE_STABLE_SCRIPT_ID,
-    content: buildRemoteLoaderCode({ defaultRef, refKey }),
+    content: buildRemoteImportCode({ ref: targetRef }),
     info: isPre
-      ? `命定群像助手 ${ver} 手动更新测试版（默认锁定 ${ver}，绝不后台自动追分支；可在设置页手动检查更新或热切换版本并固化到酒馆脚本）。测试期间请关闭正式版脚本，并配套导入「${wbName}」。`
-      : `命定群像助手手动更新版（默认锁定 ${ver}，绝不后台自动追分支；内置 jsDelivr 四节点回退，可在设置页手动一键更新并永久固定到酒馆脚本）。请配套导入「${wbName}」。`,
+      ? `命定群像助手 ${ver} 远程测试版（单行 import，指向 dev 分支；可在面板设置页手动切换版本）。测试期间请关闭正式版脚本，并配套导入「${wbName}」。`
+      : `命定群像助手 ${ver}（单行 import 锁定当前版本，不后台自动变版；可在面板设置页手动一键更新并自动写回新版本号）。请配套导入「${wbName}」。`,
     button: {
       enabled: false,
       buttons: [],
