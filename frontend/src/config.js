@@ -1,7 +1,7 @@
 // 群像助手离线前端全局配置、常量与 Phase B 只读动作桩。
 // 注意：FRONTEND_VERSION 须与 package.json 的 frontendVersion 保持同源一致。
 
-export const FRONTEND_VERSION = 'v0.1.0-test.1';
+export const FRONTEND_VERSION = 'v0.1.0-test.5';
 
 export const SANDBOX_BRIDGE_KEY = '__eaSandboxHelper';
 export const GLOBAL_APP_KEY = 'EnsembleAssistantApp';
@@ -15,6 +15,8 @@ export const BOOKMARK_STYLE_ID = 'ensemble-assistant-bookmark-style';
 export const STORAGE_KEYS = Object.freeze({
   THEME: 'ea_ui_theme_v1',
   BOOKMARK: 'ea_bookmark_enabled_v1',
+  ENTRY_MODE: 'ea_entry_mode_v1',
+  BOOKMARK_POS: 'ea_bookmark_pos_v1',
 });
 
 /** 与 worldbook/00-header.ejs 严格同步的调度阈值（只读诊断复算用）。 */

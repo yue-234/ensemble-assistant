@@ -142,10 +142,14 @@ export function normalizeMainLoc(rawLoc) {
   return core.length >= 2 ? core : s;
 }
 
-// === 信息隔绝与安全城镇判定（与 worldbook/26-rumor-mail.js 同口径） ===
-const RUMOR_HARD_ISOLATED_RE = /(?:卧室|主卧|次卧|客房|套房|房间|浴室|书房|寝室|私室|闺房|地牢|地下城|地城|密室|牢房|监狱|暗牢|监牢|囚室|墓穴|陵寝|地宫|古墓|深渊|禁地|洞窟|洞穴|山洞|矿洞|矿坑|密道|暗道|下水道|地下水渠|地下室|地窖|绝壁|秘境|虚空|异界|神国|梦境|梦界|心象|位面之外|世界之外|遗迹|废墟|荒村|废村|无人区|深海|公海|孤岛|巢穴|魔窟|祭坛|迷宫|(?:意识|精神|私人|专属|随身|折叠|梦境|次元|异|亚)空间)/;
+// === 信息隔绝、精简地名与安全城镇判定（与 worldbook/26-rumor-mail.js 及《任务助手》shared/geo.js 同口径） ===
+const RUMOR_HARD_ISOLATED_RE = /(?:卧室|主卧|次卧|客房|套房|房间|浴室|书房|寝室|私室|闺房|地牢|地下城|地城|密室|牢房|监狱|暗牢|监牢|囚室|墓穴|陵寝|地宫|古墓|深渊|禁地|洞窟|洞穴|山洞|矿洞|矿坑|密道|暗道|下水道|地下水渠|地下室|地窖|绝壁|秘境|遗迹|废墟|荒村|废村|无人区|深海|公海|孤岛|巢穴|魔窟|祭坛|迷宫|向日葵之居|图书馆之梦|虚空回廊|虚空万藏|白梦之庭|禁忌书库|迷宫书库|真理图书馆|纯白庭院|黄金摇篮|摇篮之梦|源石摇篮|UNN演播室|银钥之门|银钥秘匣|遥远的幻梦境|幻梦境|拉曼查原野|夜梦咖啡馆|雪下小屋|荒废神国|诸神之国度|神国|世界之外|位面之外|现世之外|界外|虚海|空间夹缝|次元夹缝|时空夹缝|时间夹缝|虚空夹缝|虚空之中|星界|(?:意识|精神|心象|灵魂|系统|命定|个人|私人|专属|随身|独立|隐藏|折叠|储物|口袋|梦境|次元|异|亚|纯白|空白|秘境)空间|(?:次|半|亚|异|独立|私人|专属)位面|小世界|掌中界|里世界|镜中界|梦境世界|梦界|心象风景|心象世界)/i;
+const RUMOR_ISOLATED_EXACT_SEG_RE = /^(?:梦境|虚空|异界|心象)$/;
+const RUMOR_KNOWN_HUB_SEG_RE = /^(?:黑沼镇|第一前哨站|文明哨站|黑色据点|白色据点|边陲之国|比比喇泊|圣都梵尼亚|山脚聚集地|镇海坝|黑方舟|艾瑟嘉德|卢泰西亚|阿兹哈尔|阿勒穆特|拜特·?纳尔|达尔·?苏克|琥珀加德|艾尔文海姆|梵尼亚|巡天王庭|巡天巨兽|潮汐王座|珍珠湾|眠根谷|曙光瞭望|白石修道院|苍籁剧场|凛冬大学)$/;
+const RUMOR_KNOWN_WILD_SEG_RE = /^(?:无尽树海|永寂雷林|无尽地城|生态瓶|恐龙生态瓶|埋骨圣所|龙骨丘陵|真菌洼地|臭鱼窝|诺瓦尔河(?:流域|水域)?|悲鸣沼泽|伯恩·?瑞瑟喃斯|骸响之都|骸骨之都|碎星群岛|落星之岛|永冻冰原|永冻平原(?:北部|南部)|龙脊山脉|龙眠之地|泣歌云海|艾琉德雷姆·?尼尔|泣空遗迹|克摩什(?:大陆)?|龙头大陆|巨龙大陆|绝望之巢|巨龙之井|金蚀荒海|钢脊山脉|无尽风痕草原|低语针叶(?:森林|林带|林)|放逐之地|北部冻海|巨大旋涡|碎冕冰脊|赤金沙海|鹰之山脉|北部边境带|烁露林间|冬帷林海|风泣雪原|月隐谷原|鹿鸣峡湾|诸王陵寝)(?:外围|外层|浅层|中层|深层|边缘|内部|核心区)?$/;
 const RUMOR_HUB_LOC_RE = /(?:城|镇|村|港|堡|关|渡|京|都|营地|驿站|前哨站|哨站|哨所|据点|酒馆|旅馆|旅店|客栈|大厅|大堂|集市|市场|广场|公会|行会|商会|学院|修道院|教堂|神殿|码头|街|坊|店|铺|庄园|府邸|宅邸|府|宫|院)/g;
 const RUMOR_WILD_LOC_RE = /(?:荒野|荒原|荒漠|沙漠|大漠|戈壁|森林|深林|密林|丛林|树海|林海|雪原|冰原|冰脊|沼泽|沼地|峡谷|山谷|山脉|深山|群山|海域|裂隙|荒郊|郊外|山道|林间|林中|旷野)/g;
+const COMPACT_PREFIX_SKIP_RE = /(?:大陆|大区|帝国|王国|联盟|公国|法环|群岛|省|行省|州|郡|领|自治区|特区|行政区|[东南西北中]部)$/;
 
 function lastRegexMatchEnd(re, text) {
   re.lastIndex = 0;
@@ -158,12 +162,32 @@ function lastRegexMatchEnd(re, text) {
   return lastEnd;
 }
 
-export function isRumorIsolatedLocation(worldLoc) {
+export function formatCompactLocation(rawLoc) {
+  const s = txt(rawLoc).trim();
+  if (!s) return '';
+  const segs = s.split(/[-－—>＞/／·•・\n]+/).map((p) => p.trim()).filter(Boolean);
+  if (segs.length <= 2) return segs.join(' · ') || s;
+  let start = 0;
+  while (start < segs.length - 1 && COMPACT_PREFIX_SKIP_RE.test(segs[start])) {
+    start += 1;
+  }
+  const rest = segs.slice(start);
+  if (rest.length <= 2) return rest.join(' · ');
+  return `${rest[0]} · ${rest[rest.length - 1]}`;
+}
+
+export function isRumorIsolatedLocation(worldLoc, { godNationName = '' } = {}) {
   const loc = txt(worldLoc).trim();
-  if (!loc || OWNERLESS_LOC_SET.has(loc) || RUMOR_HARD_ISOLATED_RE.test(loc)) return true;
+  if (!loc || OWNERLESS_LOC_SET.has(loc)) return true;
   const parts = loc.split(/[·•・/\-–－—\s(（)）]+/).filter(Boolean);
+  const godName = txt(godNationName).trim();
+  if (godName.length >= 2 && (loc === godName || parts.includes(godName))) return true;
+  if (parts.some((seg) => RUMOR_ISOLATED_EXACT_SEG_RE.test(seg))) return true;
+  if (RUMOR_HARD_ISOLATED_RE.test(loc)) return true;
   for (let i = parts.length - 1; i >= 0; i -= 1) {
     const seg = parts[i];
+    if (RUMOR_KNOWN_WILD_SEG_RE.test(seg)) return true;
+    if (RUMOR_KNOWN_HUB_SEG_RE.test(seg)) return false;
     const hubEnd = lastRegexMatchEnd(RUMOR_HUB_LOC_RE, seg);
     const wildEnd = lastRegexMatchEnd(RUMOR_WILD_LOC_RE, seg);
     if (hubEnd < 0 && wildEnd < 0) continue;
@@ -224,14 +248,39 @@ function isPresentWindowReached(daysElapsed, turnsElapsed, reqDays, reqTurns, ha
   return turnsElapsed >= reqTurns;
 }
 
-/** 格式化文字时间感（零倒计时、零进度条）。 */
-export function formatActivityTimeText({ elapsed, turnsElapsed, isClockUnusable }) {
+/** 生成客观、不穿帮的记录时间戳（如「12月4日更新」），避免相对天数跨午夜违和。 */
+export function formatRecordStamp({ lastDay = '', currentDay = '', lastTurn = null } = {}) {
+  const cur = currentDay ? parseEraYmd(currentDay) : null;
+  const last = lastDay ? parseEraYmd(lastDay) : null;
+  if (last) {
+    const sameYear = cur && cur.era === last.era && cur.y === last.y;
+    const dateLabel = sameYear ? `${last.mo}月${last.d}日` : `${last.y}年${last.mo}月${last.d}日`;
+    return `${dateLabel}更新`;
+  }
+  if (lastTurn !== null && Number.isFinite(lastTurn) && lastTurn > 0) {
+    return `第 ${lastTurn} 回合更新`;
+  }
+  return '';
+}
+
+/** 格式化文字时间感（零倒计时、零进度条；区分在场同行与跨午夜刚离场体感）。 */
+export function formatActivityTimeText({ present = false, elapsed, turnsElapsed, isClockUnusable }) {
+  if (present) {
+    if (isClockUnusable || elapsed === null || elapsed <= 0 || (turnsElapsed !== null && turnsElapsed <= 3)) {
+      return '此刻正同行';
+    }
+    if (elapsed === 1) return '同行中 · 昨日记下';
+    return `同行中 · ${elapsed} 天前记下`;
+  }
   if (!isClockUnusable && elapsed !== null) {
-    if (elapsed === 0) return '今天刚有动静';
+    if (elapsed === 0) return '今日刚有动静';
+    if (elapsed === 1 && turnsElapsed !== null && turnsElapsed <= 2) return '不久前刚有动静';
+    if (elapsed === 1) return '昨日有动静';
     return `约 ${elapsed} 天前有动静`;
   }
   if (turnsElapsed !== null) {
-    if (turnsElapsed === 0) return '本轮刚有动静';
+    if (turnsElapsed === 0) return '方才刚有动静';
+    if (turnsElapsed <= 2) return '不久前刚有动静';
     return `约 ${turnsElapsed} 轮前有动静`;
   }
   return '近期曾有动静';
@@ -680,6 +729,7 @@ export function buildEnsembleViewModel({ statData = {}, chat = [], eventHooks = 
       locked: lockedSet.has(name),
       type,
       loc,
+      compactLoc: formatCompactLocation(loc) || loc,
       mainLoc: normalizeMainLoc(loc),
       stage,
       goal,
@@ -691,7 +741,8 @@ export function buildEnsembleViewModel({ statData = {}, chat = [], eventHooks = 
       isClockUnusable,
       known,
       retiring,
-      timeText: formatActivityTimeText({ elapsed, turnsElapsed, isClockUnusable }),
+      timeText: formatActivityTimeText({ present: Boolean(rel?.present), elapsed, turnsElapsed, isClockUnusable }),
+      recordStamp: formatRecordStamp({ present: Boolean(rel?.present), lastDay, currentDay, lastTurn }),
       manualAdvance: false,
       sameLocPeers: [],
       orderIdx: rel ? rel.orderIdx : 9999,
@@ -892,7 +943,8 @@ export function buildEnsembleViewModel({ statData = {}, chat = [], eventHooks = 
     if (rumorTurnsElapsed === null) return rumorDaysElapsed < WB_CFG.rumorCooldownDays;
     return rumorDaysElapsed < WB_CFG.rumorCooldownDays || rumorTurnsElapsed < WB_CFG.rumorCooldownTurns;
   })();
-  const rumorIsolatedLoc = isRumorIsolatedLocation(worldLoc);
+  const godNationName = txt(obj(obj(obj(sd['主角'])['登神长阶'])['神国'])['名称']).trim();
+  const rumorIsolatedLoc = isRumorIsolatedLocation(worldLoc, { godNationName });
 
   const diagnostics = {
     inCombat,
@@ -906,6 +958,7 @@ export function buildEnsembleViewModel({ statData = {}, chat = [], eventHooks = 
     rumorDaysElapsed: rumorClockUnusable ? null : rumorDaysElapsed,
     rumorTurnsElapsed,
     worldLoc: worldLoc || '未记录地点',
+    compactWorldLoc: formatCompactLocation(worldLoc) || worldLoc || '未记录地点',
     currentDay: currentDay || '未记录日期',
     turnIndex,
   };

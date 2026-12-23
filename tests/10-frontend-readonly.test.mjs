@@ -16,6 +16,9 @@ import { createReadOnlyActions } from '../frontend/src/config.js';
 import {
   buildEnsembleViewModel,
   buildSafeDiagnosticSnapshot,
+  formatActivityTimeText,
+  formatCompactLocation,
+  formatRecordStamp,
   isRumorIsolatedLocation,
   normalizeMainLoc,
 } from '../frontend/src/reader.js';
@@ -139,9 +142,47 @@ test('reader：三组分轨、删隐实时过滤、同地归一化与手动推�
 
 test('reader：诊断复算覆盖战斗静默、终局高潮礼让、据点信息隔绝与传闻冷却', () => {
   assert.equal(normalizeMainLoc('北方领·白霜城·东市门口'), '北方领·白霜城');
+  assert.equal(
+    formatCompactLocation('阿斯塔利亚大陆中东部-奥古斯提姆帝国-驰原省-红叶镇-商业区旁-梦境神爱梅斯教堂-礼拜堂净水池旁'),
+    '红叶镇 · 礼拜堂净水池旁',
+  );
   assert.equal(isRumorIsolatedLocation('银穗镇·酒馆'), false);
+  assert.equal(
+    isRumorIsolatedLocation('阿斯塔利亚大陆中东部-奥古斯提姆帝国-驰原省-红叶镇-商业区旁-梦境神爱梅斯教堂-礼拜堂净水池旁'),
+    false,
+    '含梦境神头衔的城镇教堂不得被误判为信息隔绝',
+  );
+  assert.equal(
+    isRumorIsolatedLocation('阿斯塔利亚大陆中东部-奥古斯提姆帝国-驰原省-红叶镇-商业区旁-梦境神爱梅斯教堂-礼拜堂净水池旁（梦境）'),
+    true,
+    '明确标注括号独立段（梦境）应判为信息隔绝',
+  );
+  assert.equal(isRumorIsolatedLocation('卢泰西亚'), false, '官方无后缀大都市应放行');
+  assert.equal(isRumorIsolatedLocation('埋骨圣所'), true, '官方高危野外应拦截');
+  assert.equal(isRumorIsolatedLocation('星辰殿', { godNationName: '星辰殿' }), true, '玩家个人神国应拦截');
   assert.equal(isRumorIsolatedLocation('银穗镇·旅店卧室'), true);
   assert.equal(isRumorIsolatedLocation('黑森林深处'), true);
+  assert.equal(formatActivityTimeText({ present: true, elapsed: 1, turnsElapsed: 1, isClockUnusable: false }), '此刻正同行');
+  assert.equal(formatActivityTimeText({ present: true, elapsed: 1, turnsElapsed: 6, isClockUnusable: false }), '同行中 · 昨日记下');
+  assert.equal(formatActivityTimeText({ present: false, elapsed: 1, turnsElapsed: 1, isClockUnusable: false }), '不久前刚有动静');
+  assert.equal(formatActivityTimeText({ present: false, elapsed: 1, turnsElapsed: 6, isClockUnusable: false }), '昨日有动静');
+  assert.equal(formatActivityTimeText({ present: false, elapsed: 3, turnsElapsed: 10, isClockUnusable: false }), '约 3 天前有动静');
+  assert.equal(
+    formatRecordStamp({ present: true, lastDay: '复兴纪元488年-12月-4日', currentDay: '复兴纪元488年-12月-5日', lastTurn: 12 }),
+    '12月4日更新',
+  );
+  assert.equal(
+    formatRecordStamp({ present: false, lastDay: '复兴纪元488年-12月-4日', currentDay: '复兴纪元488年-12月-5日', lastTurn: 12 }),
+    '12月4日更新',
+  );
+  assert.equal(
+    formatRecordStamp({ present: false, lastDay: '复兴纪元487年-12月-30日', currentDay: '复兴纪元488年-1月-2日', lastTurn: 12 }),
+    '487年12月30日更新',
+  );
+  assert.equal(
+    formatRecordStamp({ present: false, lastDay: '', currentDay: '', lastTurn: 14 }),
+    '第 14 回合更新',
+  );
 
   const statData = {
     世界: { 时间: '历120年-5月-18日', 地点: '黑森林·地下遗迹' },
@@ -634,14 +675,14 @@ test('render：轻量 DOM 行为回归（菜单挂载 .ea-card-top、切聊/收�
   });
   panel.open();
 
-  // 1) H1: 展开 ⋯ 菜单后，.ea-more-menu 必须位于 .ea-card-top 内部（且在 .ea-loc-row 之前）
+  // 1) H1: 展开 ⋯ 菜单后，.ea-more-menu 必须位于 .ea-card-top 内部（且在卡片正文/迷雾条之前）
   rootEl.dispatch('click', { target: makeNode('button', { 'data-action': 'toggle-more', 'data-name': '艾琳' }) });
   const topStart = bodyEl.innerHTML.indexOf('<div class="ea-card-top">');
   const menuPos = bodyEl.innerHTML.indexOf('<div class="ea-more-menu"');
-  const locPos = bodyEl.innerHTML.indexOf('<div class="ea-loc-row">');
-  assert.ok(topStart >= 0 && menuPos > topStart && menuPos < locPos, '.ea-more-menu 必须挂载于 .ea-card-top 内');
-  const betweenTopAndLoc = bodyEl.innerHTML.slice(topStart, locPos);
-  assert.ok(betweenTopAndLoc.indexOf('<div class="ea-more-menu"') < betweenTopAndLoc.lastIndexOf('</div>'));
+  const fogPos = bodyEl.innerHTML.indexOf('<div class="ea-fog-strip');
+  assert.ok(topStart >= 0 && menuPos > topStart && menuPos < fogPos, '.ea-more-menu 必须挂载于 .ea-card-top 内');
+  const betweenTopAndBody = bodyEl.innerHTML.slice(topStart, fogPos);
+  assert.ok(betweenTopAndBody.indexOf('<div class="ea-more-menu"') < betweenTopAndBody.lastIndexOf('</div>'));
 
   // 2) M3: runAction 异步防重入 + 切聊销毁撤回条防跨聊误撤
   const lockBtn = makeNode('button', { 'data-action': 'toggle-lock', 'data-name': '艾琳', 'data-locked': '0' });

@@ -65,6 +65,7 @@ const BOOKMARK_CSS = `
 #${BOOKMARK_ID} {
   position: fixed !important;
   right: 0 !important;
+  left: auto !important;
   top: 18% !important;
   z-index: 9983 !important;
   padding: 9px 7px 9px 9px !important;
@@ -77,12 +78,30 @@ const BOOKMARK_CSS = `
   line-height: 1.25 !important;
   writing-mode: vertical-rl !important;
   letter-spacing: 0.14em !important;
-  cursor: pointer !important;
+  cursor: grab !important;
+  touch-action: none !important;
   box-shadow: -3px 4px 14px rgba(18, 10, 5, 0.34) !important;
   user-select: none !important;
+  -webkit-user-select: none !important;
 }
 #${BOOKMARK_ID}:hover {
   background: #42291b !important;
+}
+#${BOOKMARK_ID}.is-left {
+  left: 0 !important;
+  right: auto !important;
+  padding: 9px 9px 9px 7px !important;
+  border-radius: 0 8px 8px 0 !important;
+  border: 1px solid #b8883c !important;
+  border-left: 0 !important;
+  box-shadow: 3px 4px 14px rgba(18, 10, 5, 0.34) !important;
+}
+#${BOOKMARK_ID}.is-dragging {
+  cursor: grabbing !important;
+  opacity: 0.92 !important;
+  border-radius: 8px !important;
+  border: 1px solid #d4a657 !important;
+  transition: none !important;
 }
 `;
 
@@ -242,7 +261,7 @@ export function mountWand(doc, win, { onOpen } = {}) {
   };
 }
 
-export function mountBookmark(doc, { onOpen } = {}) {
+export function mountBookmark(doc, win, { onOpen, initialPos = null, onPosChange } = {}) {
   if (!doc || !doc.body || !doc.head) {
     return { setVisible() {}, destroy() {} };
   }
@@ -258,9 +277,130 @@ export function mountBookmark(doc, { onOpen } = {}) {
   btn.id = BOOKMARK_ID;
   btn.type = 'button';
   btn.textContent = '旅团名簿';
-  btn.setAttribute('aria-label', '打开旅团名簿');
+  btn.setAttribute('aria-label', '打开旅团名簿（可按住拖动位置）');
+  btn.setAttribute('title', '点击打开旅团名簿，按住可拖动贴边位置');
   btn.style.display = 'none';
-  btn.addEventListener('click', () => onOpen?.());
+
+  const clampPct = (v) => {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return 0.18;
+    return Math.min(0.86, Math.max(0.06, n));
+  };
+  let pos = {
+    side: initialPos?.side === 'left' ? 'left' : 'right',
+    topPct: clampPct(initialPos?.topPct),
+  };
+
+  const applyDockedPos = () => {
+    btn.classList.remove('is-dragging');
+    btn.classList.toggle('is-left', pos.side === 'left');
+    btn.style.setProperty('top', `${Math.round(pos.topPct * 1000) / 10}%`, 'important');
+    if (pos.side === 'left') {
+      btn.style.setProperty('left', '0px', 'important');
+      btn.style.setProperty('right', 'auto', 'important');
+    } else {
+      btn.style.setProperty('right', '0px', 'important');
+      btn.style.setProperty('left', 'auto', 'important');
+    }
+  };
+  applyDockedPos();
+
+  let pointerId = null;
+  let startX = 0;
+  let startY = 0;
+  let originLeft = 0;
+  let originTop = 0;
+  let dragging = false;
+  let suppressClickUntil = 0;
+
+  const getViewportSize = () => ({
+    vw: Math.max(240, win?.innerWidth || doc.documentElement?.clientWidth || 1024),
+    vh: Math.max(240, win?.innerHeight || doc.documentElement?.clientHeight || 768),
+  });
+
+  const onPointerDown = (ev) => {
+    if (ev.button !== undefined && ev.button !== 0) return;
+    pointerId = ev.pointerId ?? 1;
+    startX = ev.clientX;
+    startY = ev.clientY;
+    const rect = btn.getBoundingClientRect();
+    originLeft = rect.left;
+    originTop = rect.top;
+    dragging = false;
+    try {
+      btn.setPointerCapture?.(pointerId);
+    } catch {
+      /* 忽略 */
+    }
+  };
+
+  const onPointerMove = (ev) => {
+    if (pointerId === null || (ev.pointerId !== undefined && ev.pointerId !== pointerId)) return;
+    const dx = ev.clientX - startX;
+    const dy = ev.clientY - startY;
+    if (!dragging && Math.hypot(dx, dy) > 6) {
+      dragging = true;
+      btn.classList.add('is-dragging');
+    }
+    if (!dragging) return;
+    ev.preventDefault?.();
+    const { vw, vh } = getViewportSize();
+    const bw = btn.offsetWidth || 32;
+    const bh = btn.offsetHeight || 78;
+    const nextLeft = Math.min(Math.max(0, originLeft + dx), Math.max(0, vw - bw));
+    const nextTop = Math.min(Math.max(12, originTop + dy), Math.max(12, vh - bh - 12));
+    btn.style.setProperty('left', `${Math.round(nextLeft)}px`, 'important');
+    btn.style.setProperty('right', 'auto', 'important');
+    btn.style.setProperty('top', `${Math.round(nextTop)}px`, 'important');
+  };
+
+  const finishDrag = (ev, cancelled = false) => {
+    if (pointerId === null) return;
+    const activeId = pointerId;
+    pointerId = null;
+    try {
+      btn.releasePointerCapture?.(activeId);
+    } catch {
+      /* 忽略 */
+    }
+    if (dragging) {
+      dragging = false;
+      suppressClickUntil = Date.now() + 300;
+      if (!cancelled) {
+        const { vw, vh } = getViewportSize();
+        const rect = btn.getBoundingClientRect();
+        const centerX = rect.left + rect.width / 2;
+        pos = {
+          side: centerX < vw / 2 ? 'left' : 'right',
+          topPct: clampPct(rect.top / vh),
+        };
+        onPosChange?.({ ...pos });
+      }
+      applyDockedPos();
+      return;
+    }
+    if (!cancelled && ev) {
+      suppressClickUntil = Date.now() + 300;
+      onOpen?.();
+    }
+  };
+
+  const onPointerUp = (ev) => finishDrag(ev, false);
+  const onPointerCancel = () => finishDrag(null, true);
+  const onClick = () => {
+    if (Date.now() < suppressClickUntil) return;
+    onOpen?.();
+  };
+  const onResize = () => {
+    if (!dragging) applyDockedPos();
+  };
+
+  btn.addEventListener('pointerdown', onPointerDown);
+  btn.addEventListener('pointermove', onPointerMove);
+  btn.addEventListener('pointerup', onPointerUp);
+  btn.addEventListener('pointercancel', onPointerCancel);
+  btn.addEventListener('click', onClick);
+  win?.addEventListener?.('resize', onResize);
   doc.body.append(btn);
 
   return {
@@ -268,6 +408,12 @@ export function mountBookmark(doc, { onOpen } = {}) {
       btn.style.display = visible ? 'block' : 'none';
     },
     destroy() {
+      btn.removeEventListener('pointerdown', onPointerDown);
+      btn.removeEventListener('pointermove', onPointerMove);
+      btn.removeEventListener('pointerup', onPointerUp);
+      btn.removeEventListener('pointercancel', onPointerCancel);
+      btn.removeEventListener('click', onClick);
+      win?.removeEventListener?.('resize', onResize);
       btn.remove();
       style.remove();
     },

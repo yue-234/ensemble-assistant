@@ -32,16 +32,37 @@ export function start() {
     getStatusObj: host.readChatStatusVar,
   });
 
-  let bookmarkEnabled = host.readStorage(STORAGE_KEYS.BOOKMARK) === '1';
+  const normalizeEntryMode = (raw) => (raw === 'wand' || raw === 'both' ? raw : 'bookmark');
+  let entryMode = normalizeEntryMode(host.readStorage(STORAGE_KEYS.ENTRY_MODE));
+  const savedBookmarkPos = (() => {
+    const raw = host.readStorage(STORAGE_KEYS.BOOKMARK_POS);
+    if (!raw) return null;
+    return host.trySafe(() => JSON.parse(raw), null);
+  })();
+  const isBookmarkActive = () => entryMode === 'bookmark' || entryMode === 'both';
+  const isWandActive = () => entryMode === 'wand' || entryMode === 'both';
+
   let lastFocus = null;
   let refreshTimer = 0;
   let stopped = false;
+  let wand = null;
 
   const readViewModel = () => buildEnsembleViewModel({
     statData: host.readStat(),
     chat: host.readChatArray(),
     eventHooks: host.readEventHooks(),
   });
+
+  const syncEntryMounts = () => {
+    if (stopped) return;
+    if (isWandActive()) {
+      if (!wand) wand = mountWand(doc, win, { onOpen: open });
+    } else if (wand) {
+      wand.destroy();
+      wand = null;
+    }
+    bookmark.setVisible(isBookmarkActive() && !drawer.isOpened());
+  };
 
   let cachedActions = null;
   let cachedNotify = null;
@@ -52,11 +73,17 @@ export function start() {
     readStorage: host.readStorage,
     writeStorage: host.writeStorage,
     copyText: (text) => host.copyToClipboard(text, { win }),
-    getBookmarkEnabled: () => bookmarkEnabled,
+    getEntryMode: () => entryMode,
+    onEntryModeChange: (nextMode) => {
+      entryMode = normalizeEntryMode(nextMode);
+      host.writeStorage(STORAGE_KEYS.ENTRY_MODE, entryMode);
+      syncEntryMounts();
+    },
+    getBookmarkEnabled: () => isBookmarkActive(),
     onBookmarkChange: (enabled) => {
-      bookmarkEnabled = Boolean(enabled);
-      host.writeStorage(STORAGE_KEYS.BOOKMARK, bookmarkEnabled ? '1' : '0');
-      bookmark.setVisible(bookmarkEnabled && !drawer.isOpened());
+      entryMode = enabled ? 'bookmark' : 'wand';
+      host.writeStorage(STORAGE_KEYS.ENTRY_MODE, entryMode);
+      syncEntryMounts();
     },
     // Phase C 挂载点：替换此工厂为真实写回队列即可
     getActions: (showCapsule) => {
@@ -74,7 +101,7 @@ export function start() {
     panelJs: PANEL_JS,
     panelBridge,
     onBeforeClose: () => {
-      bookmark.setVisible(bookmarkEnabled);
+      bookmark.setVisible(isBookmarkActive());
       if (lastFocus && !host.isCoarsePointer()) {
         host.safeFocus(lastFocus);
       }
@@ -90,7 +117,7 @@ export function start() {
       await drawer.open();
     } catch (err) {
       if (stopped) return;
-      bookmark.setVisible(bookmarkEnabled);
+      bookmark.setVisible(isBookmarkActive());
       host.toast(`旅团名簿打开失败：${err?.message || err}`, 'err');
     }
   };
@@ -100,9 +127,14 @@ export function start() {
     drawer.close();
   };
 
-  const wand = mountWand(doc, win, { onOpen: open });
-  const bookmark = mountBookmark(doc, { onOpen: open });
-  bookmark.setVisible(bookmarkEnabled);
+  const bookmark = mountBookmark(doc, win, {
+    onOpen: open,
+    initialPos: savedBookmarkPos,
+    onPosChange: (pos) => {
+      host.writeStorage(STORAGE_KEYS.BOOKMARK_POS, JSON.stringify(pos));
+    },
+  });
+  syncEntryMounts();
 
   const scheduleRefresh = () => {
     if (stopped || !drawer.isOpened()) return;
@@ -189,7 +221,8 @@ export function start() {
     }
     for (const off of offHandlers) host.trySafe(off);
     offHandlers.length = 0;
-    wand.destroy();
+    wand?.destroy();
+    wand = null;
     bookmark.destroy();
     drawer.destroy();
     host.removeSandboxHelper(win);

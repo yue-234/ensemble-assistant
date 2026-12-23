@@ -66,9 +66,15 @@ export function mountPanel(win, doc, bridge = {}) {
     <div class="ea-backdrop" data-action="close"></div>
     <section class="ea-drawer" role="dialog" aria-label="旅团名簿">
       <header class="ea-header">
-        <div class="ea-brand">${SVG_ICONS.book}<span class="ea-title">旅团名簿</span></div>
+        <div class="ea-brand">
+          <span class="ea-title ea-serif">旅团名簿</span>
+          <button type="button" class="ea-status-chip" data-tab="journal" data-role="status-chip" title="查看当前旅途状态">
+            <span class="ea-status-dot is-live" data-role="status-dot"></span>
+            <span data-role="status-label">旅途中</span>
+          </button>
+        </div>
         <div class="ea-header-actions">
-          <button type="button" class="ea-hbtn" data-action="toggle-roster">${SVG_ICONS.plus}<span>邀约名册</span></button>
+          <button type="button" class="ea-hbtn ea-hbtn-roster" data-action="toggle-roster">${SVG_ICONS.plus}<span>邀约名册</span></button>
           <button type="button" class="ea-hbtn" data-action="toggle-spoiler" data-role="spoiler-btn">${SVG_ICONS.fog}<span>迷雾</span></button>
           <button type="button" class="ea-hbtn ea-hbtn-icon" data-action="toggle-theme" data-role="theme-btn" title="切换日夜主题">${SVG_ICONS.moon}</button>
           <button type="button" class="ea-hbtn ea-hbtn-icon" data-action="close" title="收起名簿">${SVG_ICONS.close}</button>
@@ -78,6 +84,10 @@ export function mountPanel(win, doc, bridge = {}) {
         <button type="button" class="ea-tab is-active" data-tab="activity">旅伴动向</button>
         <button type="button" class="ea-tab" data-tab="journal">旅途见闻</button>
       </nav>
+      <div class="ea-god-banner" data-role="god-banner">
+        <span>✦ 全览视角开启中（所有远方消息已展开，切聊或刷新恢复迷雾）</span>
+        <button type="button" data-action="toggle-spoiler">恢复迷雾</button>
+      </div>
       <div class="ea-capsule-wrap"><div class="ea-capsule" data-role="capsule" aria-live="polite"></div></div>
       <main class="ea-body" data-role="body"></main>
     </section>
@@ -89,6 +99,9 @@ export function mountPanel(win, doc, bridge = {}) {
   const spoilerBtn = root.querySelector('[data-role="spoiler-btn"]');
   const themeBtn = root.querySelector('[data-role="theme-btn"]');
   const rosterBtn = root.querySelector('[data-action="toggle-roster"]');
+  const godBannerEl = root.querySelector('[data-role="god-banner"]');
+  const statusDotEl = root.querySelector('[data-role="status-dot"]');
+  const statusLabelEl = root.querySelector('[data-role="status-label"]');
 
   let pendingUndoFn = null;
   let isComposing = false;
@@ -174,8 +187,29 @@ export function mountPanel(win, doc, bridge = {}) {
         ? `${SVG_ICONS.eye}<span>全览</span>`
         : `${SVG_ICONS.fog}<span>迷雾</span>`;
     }
+    if (godBannerEl) {
+      godBannerEl.classList.toggle('is-visible', state.spoilerAll);
+    }
     if (rosterBtn) {
       rosterBtn.classList.toggle('is-active', state.inRoster);
+    }
+    const d = state.vm?.diagnostics;
+    if (d && statusDotEl && statusLabelEl) {
+      const isYield = d.storyClimaxQuiet || d.bondIs100Active || d.mainEventActive || d.storyHookYield;
+      statusDotEl.classList.remove('is-live', 'is-combat', 'is-yield', 'is-gap');
+      if (d.inCombat) {
+        statusDotEl.classList.add('is-combat');
+        statusLabelEl.textContent = '激战中';
+      } else if (isYield) {
+        statusDotEl.classList.add('is-yield');
+        statusLabelEl.textContent = '主线聚焦';
+      } else if (d.inPresentTeamGap) {
+        statusDotEl.classList.add('is-gap');
+        statusLabelEl.textContent = '稍作喘息';
+      } else {
+        statusDotEl.classList.add('is-live');
+        statusLabelEl.textContent = '旅途中';
+      }
     }
     root.querySelectorAll('.ea-tab').forEach((btn) => {
       const tab = btn.getAttribute('data-tab');
@@ -183,13 +217,16 @@ export function mountPanel(win, doc, bridge = {}) {
     });
   };
 
-  const renderAvatarHtml = (name) => {
+  const renderAvatarHtml = (name, { small = false, locked = false } = {}) => {
     const badge = buildInitialBadge(name);
     const cached = bridge.avatarResolver?.getCached?.(name);
     const imgHtml = cached
       ? `<img src="${esc(cached)}" alt="" loading="lazy" data-avatar-img="1">`
-      : `<span>${esc(badge.initial)}</span>`;
-    return `<span class="ea-avatar" style="background:${badge.bg}" data-avatar-name="${esc(name)}" data-avatar-initial="${esc(badge.initial)}">${imgHtml}</span>`;
+      : `<span class="ea-serif">${esc(badge.initial)}</span>`;
+    const starBadge = locked
+      ? '<span class="ea-avatar-star" title="已常驻关注：这段经历结束后会自动开启新篇章">★</span>'
+      : '';
+    return `<span class="ea-avatar-wrap${small ? ' is-sm' : ''}"><span class="ea-avatar has-tint" style="background:${badge.bg}" data-avatar-name="${esc(name)}" data-avatar-initial="${esc(badge.initial)}">${imgHtml}</span>${starBadge}</span>`;
   };
 
   const hydrateAvatars = (names) => {
@@ -221,153 +258,195 @@ export function mountPanel(win, doc, bridge = {}) {
 
   const renderActivityCard = (e, groupClass) => {
     const subParts = [];
-    if (e.identity) subParts.push(e.identity);
-    subParts.push(`好感 ${Number(e.affection) || 0}`);
     if (e.contracted) subParts.push('命定契约');
+    subParts.push(`好感 ${Number(e.affection) || 0}`);
+    if (e.identity) subParts.push(e.identity);
     const cleanName = normName(e.name);
     const isFogged = !e.known && !state.spoilerAll && !state.revealedSet.has(cleanName);
+    const isPeeking = !e.known && !state.spoilerAll && state.revealedSet.has(cleanName);
     const isHighlighted = state.highlightedNames.has(cleanName);
     const isMenuOpen = state.openMenuName === cleanName;
-    const switchLabel = e.type === '远征' ? '改派日常动向' : '改派独自远行';
+    const isStageEnd = e.stage >= 4;
+    const switchLabel = e.type === '远征' ? '改回日常近况' : '改派独自远行';
     const peerBadge = e.sameLocPeers.length > 0
       ? `<button type="button" class="ea-peer-badge" data-action="highlight-peers" data-peers="${esc(JSON.stringify(e.sameLocPeers))}">同在${esc(e.mainLoc)}·${Number(e.sameLocPeers.length) + 1}人</button>`
       : '';
-    const footRightHtml = e.known
-      ? '<span>已悉近况</span>'
-      : (isFogged
-        ? '<span>尚在迷雾中</span>'
-        : (state.spoilerAll
-          ? '<span>全览展开</span>'
-          : `<button type="button" class="ea-btn-link" data-action="hide-fog" data-name="${esc(cleanName)}">重新遮回</button>`));
-    const footHtml = e.manualAdvance
-      ? `<div class="ea-foot-line is-advance-hint">${SVG_ICONS.fastForward}<span>已排入下回推进</span></div>`
-      : `<div class="ea-foot-line"><span>${esc(e.timeText)}</span>${footRightHtml}</div>`;
-    const advanceDisabled = e.present || e.stage >= 4;
-    const advanceTitle = e.present
-      ? '在场同行者随对话自然同步'
-      : (e.stage >= 4 ? '这段经历已近尾声，静候来信或重逢' : (e.manualAdvance ? '取消下回推进' : '排入下回推进'));
+    const advanceBtn = !e.present
+      ? `<button type="button" class="ea-ibtn${e.manualAdvance ? ' is-advancing' : ''}" data-action="toggle-advance" data-name="${esc(cleanName)}" data-adv="${e.manualAdvance ? '1' : '0'}"${isStageEnd ? ' disabled aria-disabled="true"' : ''} title="${isStageEnd ? '这段经历已近尾声，静候来信或重逢' : (e.manualAdvance ? '已排入下回推进（点击取消）' : '下回推进一步（推完自动失效）')}">${SVG_ICONS.fastForward}</button>`
+      : '';
+
+    const locTitle = e.lastDay ? `${e.loc}（记录于 ${e.lastDay}）` : e.loc;
+    const fogTitle = e.lastDay ? `最近更新：${e.lastDay}` : '';
+    const stampSuffix = e.recordStamp ? ` · ${esc(e.recordStamp)}` : '';
+    const bodyHtml = isFogged
+      ? `
+        <div class="ea-fog-strip${e.manualAdvance ? ' is-advancing' : ''}" data-action="reveal-fog" data-name="${esc(cleanName)}" title="${esc(fogTitle)}">
+          <span class="ea-fog-left">${e.manualAdvance ? '✦ 已排入下回推进' : (isStageEnd ? '这段经历已近尾声' : `${SVG_ICONS.fog}<span>远方的消息尚未传来</span>`)}${stampSuffix}</span>
+          <span class="ea-fog-action">偷看一眼</span>
+        </div>
+      `
+      : `
+        <div class="ea-card-body">
+          <div class="ea-goal-row">
+            <span class="ea-goal">${esc(e.goal || '正在整理近况')}</span>
+            ${(state.spoilerAll || isPeeking) ? `<span class="ea-stage-tag">第 ${Number(e.stage) || 1} 幕</span>` : ''}
+          </div>
+          ${e.status ? `<div class="ea-status-text">${esc(e.status)}</div>` : ''}
+          <div class="ea-foot-line">
+            <span class="ea-foot-meta" title="${esc(locTitle)}">${esc(e.compactLoc || e.loc)}${stampSuffix}</span>
+            <span style="display:inline-flex;align-items:center;gap:8px;flex-shrink:0;">
+              ${e.manualAdvance ? '<span class="ea-advance-inline">✦ 已排入下回推进</span>' : ''}
+              ${isPeeking ? `<button type="button" class="ea-btn-link" data-action="hide-fog" data-name="${esc(cleanName)}">收起</button>` : ''}
+            </span>
+          </div>
+        </div>
+      `;
 
     return `
       <article class="ea-card ${groupClass}${isHighlighted ? ' is-peer-highlight' : ''}" data-char-card="${esc(cleanName)}">
         <div class="ea-card-top">
           <div class="ea-person">
-            ${renderAvatarHtml(cleanName)}
+            ${renderAvatarHtml(cleanName, { locked: e.locked })}
             <div class="ea-person-meta">
-              <div class="ea-name-row"><span class="ea-name">${esc(cleanName)}</span></div>
+              <div class="ea-name-row">
+                <span class="ea-name">${esc(cleanName)}</span>
+                ${peerBadge}
+              </div>
               <div class="ea-sub">${esc(subParts.join(' · '))}</div>
             </div>
           </div>
           <div class="ea-card-ops">
-            <button type="button" class="ea-ibtn${e.locked ? ' is-locked' : ''}" data-action="toggle-lock" data-name="${esc(cleanName)}" data-locked="${e.locked ? '1' : '0'}" title="${e.locked ? '取消常驻关注' : '常驻关注（最多 2 人）'}">${e.locked ? SVG_ICONS.starFill : SVG_ICONS.star}</button>
-            <button type="button" class="ea-ibtn${e.manualAdvance ? ' is-advancing' : ''}" data-action="toggle-advance" data-name="${esc(cleanName)}" data-adv="${e.manualAdvance ? '1' : '0'}"${advanceDisabled ? ' disabled aria-disabled="true"' : ''} title="${advanceTitle}">${SVG_ICONS.fastForward}</button>
+            <button type="button" class="ea-ibtn${e.locked ? ' is-locked' : ''}" data-action="toggle-lock" data-name="${esc(cleanName)}" data-locked="${e.locked ? '1' : '0'}" title="${e.locked ? '取消常驻关注' : '常驻关注（最多 2 人，完结后自动开启新篇章）'}">${e.locked ? SVG_ICONS.starFill : SVG_ICONS.star}</button>
+            ${advanceBtn}
             <button type="button" class="ea-ibtn" data-action="toggle-more" data-name="${esc(cleanName)}" title="更多行程操作">${SVG_ICONS.more}</button>
           </div>
           ${isMenuOpen ? `
             <div class="ea-more-menu" role="menu">
-              <button type="button" class="ea-more-item" data-action="switch-track" data-name="${esc(cleanName)}" data-target="${e.type === '远征' ? '常规' : '远征'}">${SVG_ICONS.compass}<span>${switchLabel}</span></button>
-              <button type="button" class="ea-more-item" data-action="retire-active" data-name="${esc(cleanName)}">${SVG_ICONS.leave}<span>暂别当前日程</span></button>
+              ${!e.present ? `<button type="button" class="ea-more-item" data-action="switch-track" data-name="${esc(cleanName)}" data-target="${e.type === '远征' ? '常规' : '远征'}">${SVG_ICONS.compass}<span>${switchLabel}</span></button>` : ''}
+              <button type="button" class="ea-more-item is-danger" data-action="retire-active" data-name="${esc(cleanName)}">${SVG_ICONS.leave}<span>暂别当前日程</span></button>
             </div>
           ` : ''}
         </div>
-        <div class="ea-loc-row">
-          <span>${esc(e.loc)}</span>
-          ${peerBadge}
-        </div>
-        <div class="ea-content-box">
-          <div class="ea-goal">${esc(e.goal || '正在整理近况')}</div>
-          ${e.status ? `<div class="ea-status-text">${esc(e.status)}</div>` : ''}
-          ${isFogged ? `<div class="ea-fog-mask" data-action="reveal-fog" data-name="${esc(cleanName)}">${SVG_ICONS.fog}<span>轻触掀开近况迷雾</span></div>` : ''}
-        </div>
-        ${footHtml}
+        ${bodyHtml}
       </article>
     `;
   };
 
   const renderActivityTab = (vm, avatarNames) => {
     const c = vm.counts;
-    const renderGroup = (title, items, cls, emptyText) => {
-      items.forEach((e) => avatarNames.push(e.name));
-      return `
-        <section class="ea-section">
-          <div class="ea-sec-head">
-            <span class="ea-sec-title">${title}</span>
-            <span class="ea-sec-count">${items.length} 位</span>
-          </div>
-          <div class="ea-card-list">
-            ${items.length ? items.map((e) => renderActivityCard(e, cls)).join('') : `<div class="ea-empty">${emptyText}</div>`}
-          </div>
-        </section>
-      `;
-    };
-
-    const waitItems = [];
-    vm.waiting.reserves.forEach((r) => {
+    const resNormal = vm.waiting.reserves.filter((r) => r.track !== '远征');
+    const resExp = vm.waiting.reserves.filter((r) => r.track === '远征');
+    const renderWaitReserve = (r) => {
       avatarNames.push(r.name);
-      waitItems.push(`
+      return `
         <div class="ea-wait-card">
           <div class="ea-person">
-            ${renderAvatarHtml(r.name)}
+            ${renderAvatarHtml(r.name, { small: true })}
             <div class="ea-person-meta">
               <div class="ea-name">${esc(r.name)} · ${r.track === '远征' ? '即将远行' : '下回登场'}</div>
               <div class="ea-wait-text">${esc(r.hint)}</div>
             </div>
           </div>
-          <button type="button" class="ea-btn-link" data-action="clear-reserve" data-name="${esc(r.name)}">取消</button>
+          <button type="button" class="ea-btn" data-action="clear-reserve" data-name="${esc(r.name)}">取消</button>
         </div>
-      `);
-    });
-    vm.waiting.locked.forEach((l) => {
+      `;
+    };
+    const renderLockedWait = (l) => {
       avatarNames.push(l.name);
-      waitItems.push(`
-        <div class="ea-wait-card">
+      return `
+        <div class="ea-wait-card is-locked-wait">
           <div class="ea-person">
-            ${renderAvatarHtml(l.name)}
+            ${renderAvatarHtml(l.name, { small: true, locked: true })}
             <div class="ea-person-meta">
-              <div class="ea-name">${esc(l.name)} · 常驻关注候场</div>
+              <div class="ea-name">${esc(l.name)} · 常驻关注中</div>
               <div class="ea-wait-text">${esc(l.hint)}</div>
             </div>
           </div>
+          <button type="button" class="ea-btn" data-action="toggle-lock" data-name="${esc(l.name)}" data-locked="1">取消关注</button>
         </div>
-      `);
-    });
+      `;
+    };
+
+    vm.groups.present.forEach((e) => avatarNames.push(e.name));
+    vm.groups.absent.forEach((e) => avatarNames.push(e.name));
+    vm.groups.expedition.forEach((e) => avatarNames.push(e.name));
 
     return `
       <div class="ea-summary-bar">
         <div class="ea-summary-stats">
-          <span>身边 ${Number(c.present) || 0}/${Number(c.presentMax) || 0}</span>
-          <span>·</span>
-          <span>各地 ${Number(c.absent) || 0}/${Number(c.absentMax) || 0}</span>
-          <span>·</span>
-          <span>关注 ${Number(c.locked) || 0}/${Number(c.lockedMax) || 0}</span>
+          <span>身边 <b>${Number(c.present) || 0}/${Number(c.presentMax) || 0}</b></span>
+          <span class="ea-summary-sep">·</span>
+          <span>各地 <b>${Number(c.absent) || 0}/${Number(c.absentMax) || 0}</b></span>
+          <span class="ea-summary-sep">·</span>
+          <span>关注 <b class="is-brass">${Number(c.locked) || 0}/${Number(c.lockedMax) || 0}</b></span>
         </div>
         <div class="ea-quota-ctrl">
-          <span>远行 ${Number(c.expedition) || 0}/${Number(c.expeditionMax) || 0}</span>
+          <span class="ea-quota-label">远行 ${Number(c.expedition) || 0}/${Number(c.expeditionMax) || 0}</span>
           <button type="button" class="ea-mini-step" data-action="step-exp" data-delta="-1" aria-label="减少远行席位">−</button>
           <button type="button" class="ea-mini-step" data-action="step-exp" data-delta="1" aria-label="增加远行席位">+</button>
         </div>
       </div>
-      ${renderGroup('身边的同行者', vm.groups.present, 'is-present', '此刻身边暂未记录同行者的独立日程')}
-      ${renderGroup('散落各地的熟人', vm.groups.absent, 'is-absent', '各地熟人暂未传出新的动静')}
-      ${renderGroup('独自踏上远行的冒险者', vm.groups.expedition, 'is-expedition', '当前暂无独自远行的冒险者')}
-      ${waitItems.length ? `
-        <section class="ea-section">
-          <div class="ea-sec-head"><span class="ea-sec-title">候场与待续演</span><span class="ea-sec-count">${waitItems.length} 位</span></div>
-          <div class="ea-card-list">${waitItems.join('')}</div>
-        </section>
-      ` : ''}
+
+      <section class="ea-section">
+        <div class="ea-sec-head">
+          <span class="ea-sec-title"><span class="ea-sec-dot is-present"></span>身边的同行者</span>
+          <span class="ea-sec-count">随同行状态自动更新</span>
+        </div>
+        <div class="ea-card-list">
+          ${vm.groups.present.map((e) => renderActivityCard(e, 'is-present')).join('')}
+          ${vm.waiting.locked.map((l) => renderLockedWait(l)).join('')}
+          ${vm.groups.present.length === 0 && vm.waiting.locked.length === 0 ? '<div class="ea-empty">身旁的伙伴眼下正安静同行</div>' : ''}
+        </div>
+      </section>
+
+      <section class="ea-section">
+        <div class="ea-sec-head">
+          <span class="ea-sec-title"><span class="ea-sec-dot is-absent"></span>散落各地的熟人</span>
+          <span class="ea-sec-count">消息传来前藏于迷雾</span>
+        </div>
+        <div class="ea-card-list">
+          ${vm.groups.absent.map((e) => renderActivityCard(e, 'is-absent')).join('')}
+          ${resNormal.map((r) => renderWaitReserve(r)).join('')}
+          ${(vm.groups.absent.length + resNormal.length) < c.absentMax ? '<button type="button" class="ea-dashed-cta" data-action="jump-roster" data-filter="available">+ 从旅伴名册邀约日常近况</button>' : ''}
+        </div>
+      </section>
+
+      <section class="ea-section">
+        <div class="ea-sec-head">
+          <span class="ea-sec-title"><span class="ea-sec-dot is-expedition"></span>独自踏上远行的冒险者</span>
+          <span class="ea-sec-count">名额可调 1~3 人</span>
+        </div>
+        <div class="ea-card-list">
+          ${vm.groups.expedition.map((e) => renderActivityCard(e, 'is-expedition')).join('')}
+          ${resExp.map((r) => renderWaitReserve(r)).join('')}
+          ${(vm.groups.expedition.length + resExp.length) < c.expeditionMax ? '<button type="button" class="ea-dashed-cta is-expedition" data-action="jump-roster" data-filter="available">+ 安排一位伙伴启程远行</button>' : ''}
+        </div>
+      </section>
     `;
   };
 
   const renderJournalTab = (vm, avatarNames) => {
     const d = vm.diagnostics;
     const c = vm.counts;
-    const diagRows = [
-      ['当前据点与来信', d.rumorIsolatedLoc ? `${d.worldLoc}（信息隔绝）` : `${d.worldLoc}（可收远方来信）`, !d.rumorIsolatedLoc],
-      ['上次传闻间隔', d.rumorDaysElapsed !== null ? `已过 ${d.rumorDaysElapsed} 天${d.rumorTurnsElapsed !== null ? ` / ${d.rumorTurnsElapsed} 轮` : ''}` : (d.rumorTurnsElapsed !== null ? `已过 ${d.rumorTurnsElapsed} 轮` : '尚无传闻记录'), !d.rumorCooldownBlocked],
-      ['战斗静默状态', d.inCombat ? '交战中，手记保持静默' : '非战斗状态', !d.inCombat],
-      ['主线与专属礼让', (d.storyClimaxQuiet || d.bondIs100Active || d.mainEventActive || d.storyHookYield) ? '正值重要篇章，暂缓新同伴登场' : '行程自由，正常流转', !(d.storyClimaxQuiet || d.bondIs100Active || d.mainEventActive || d.storyHookYield)],
-      ['身边同行喘息期', d.inPresentTeamGap ? '刚完成同行日程，稍作喘息' : '可自然开启新日程', !d.inPresentTeamGap],
-    ];
+    const isYield = d.storyClimaxQuiet || d.bondIs100Active || d.mainEventActive || d.storyHookYield;
+    const locLabel = d.compactWorldLoc || d.worldLoc;
+    const rumorGapText = d.rumorDaysElapsed !== null
+      ? `距离上一封消息已过 ${d.rumorDaysElapsed} 天`
+      : (d.rumorTurnsElapsed !== null ? `距离上一封消息已过 ${d.rumorTurnsElapsed} 轮` : '目前尚未收到远方来信');
+    let pulseTitle = '各地消息正常流转中';
+    let pulseDesc = d.rumorIsolatedLoc
+      ? `当前身处「${locLabel}」（信息隔绝，暂不收远方来信与街头风声）；散落各地的熟人仍照常生活。`
+      : `当前身处安全据点（${locLabel}），随时可能收到远方来信或街头风声；${rumorGapText}。`;
+    if (d.inCombat) {
+      pulseTitle = '激战中 · 暂不打扰';
+      pulseDesc = '眼下正在战斗中，旅团日常已自动安静退后；待战局平息后再恢复流转。';
+    } else if (isYield) {
+      pulseTitle = '正值重要篇章 · 退居幕后';
+      pulseDesc = '当前处于关键剧情或重要羁绊阶段，旅团日常暂缓新同伴登场，为眼前的故事让出舞台。';
+    } else if (d.inPresentTeamGap) {
+      pulseTitle = '同行伙伴刚忙完心事 · 稍作喘息';
+      pulseDesc = '身边刚有一段同行日程告一段落，先安静走上几步再开启新话题（远方熟人照常生活）。';
+    }
 
     const visibleImprints = state.imprintExpanded
       ? vm.imprints
@@ -376,18 +455,17 @@ export function mountPanel(win, doc, bridge = {}) {
 
     const visibleCooldowns = vm.cooldowns.slice(0, UI_LIMITS.COOLDOWN_SUMMARY_SHOW);
     const blockedPreview = vm.blockedNames.slice(0, UI_LIMITS.BLOCKED_SUMMARY_NAMES);
-    const bookmarkOn = bridge.getBookmarkEnabled?.() === true;
+    const entryMode = bridge.getEntryMode?.() || (bridge.getBookmarkEnabled?.() === false ? 'wand' : 'bookmark');
 
     return `
       <section class="ea-panel-box">
-        <div class="ea-sec-head"><span class="ea-sec-title">当前旅途状态</span><span class="ea-sec-count">第 ${Number(d.turnIndex) || 0} 轮 · ${esc(d.currentDay)}</span></div>
-        <div class="ea-diag-grid">
-          ${diagRows.map(([k, v, ok]) => `
-            <div class="ea-diag-row">
-              <span>${esc(k)}</span>
-              <span class="ea-pill ${ok ? 'is-ok' : 'is-warn'}">${esc(v)}</span>
-            </div>
-          `).join('')}
+        <div class="ea-sec-head">
+          <span class="ea-sec-title">当前旅途状态</span>
+          <span class="ea-sec-count">${esc(d.currentDay)} · 第 ${Number(d.turnIndex) || 0} 回合</span>
+        </div>
+        <div class="ea-pulse-narrative" title="${esc(d.worldLoc)}">
+          <div class="ea-pulse-title">${esc(pulseTitle)}</div>
+          <div class="ea-pulse-desc">${esc(pulseDesc)}</div>
         </div>
       </section>
 
@@ -402,16 +480,16 @@ export function mountPanel(win, doc, bridge = {}) {
         </div>
         ${visibleImprints.length ? visibleImprints.map((imp) => `
           <div class="ea-imprint-item">
-            ${renderAvatarHtml(imp.name)}
+            ${renderAvatarHtml(imp.name, { small: true })}
             <div class="ea-imprint-body">
               <div class="ea-name-row">
                 <strong class="ea-name">${esc(imp.name)}</strong>
                 <span class="ea-sec-count">${esc(imp.day || '往日')}</span>
               </div>
-              <div>${esc(imp.fact || '留下了一段旅途余韵')}</div>
+              <div class="ea-status-text" style="margin-top:2px;">曾在记忆里：${esc(imp.fact || '留下了一段旅途余韵')}</div>
               ${imp.direction ? (state.spoilerAll
-                ? `<div class="ea-status-text">后续方向：${esc(imp.direction)}</div>`
-                : '<span class="ea-dir-fog">后续方向隐藏于迷雾中（切至全览可见）</span>') : ''}
+                ? `<div class="ea-dir-open">后续去向：${esc(imp.direction)}</div>`
+                : `<span class="ea-dir-fog">${SVG_ICONS.fog}<span>之后的去向藏在迷雾里，重逢时自会揭晓</span></span>`) : ''}
             </div>
             <button type="button" class="ea-ibtn" data-action="remove-imprint" data-name="${esc(imp.name)}" title="拭去此条足迹">${SVG_ICONS.trash}</button>
           </div>
@@ -425,35 +503,33 @@ export function mountPanel(win, doc, bridge = {}) {
 
       <section class="ea-panel-box">
         <div class="ea-sec-head">
-          <span class="ea-sec-title">休整中（${Number(c.cooldownCount) || 0} 位）</span>
-          ${c.cooldownCount > UI_LIMITS.COOLDOWN_SUMMARY_SHOW ? `<button type="button" class="ea-btn-link" data-action="jump-roster" data-filter="cooldown">查看全部 ${Number(c.cooldownCount) || 0} 位</button>` : ''}
+          <span class="ea-sec-title">休整中（${Number(c.cooldownCount) || 0}）与暂不登场（${Number(c.blockedCount) || 0}）</span>
+          ${c.cooldownCount > UI_LIMITS.COOLDOWN_SUMMARY_SHOW ? `<button type="button" class="ea-btn-link is-indigo" data-action="jump-roster" data-filter="cooldown">查看全部 ${Number(c.cooldownCount) || 0} 位</button>` : ''}
         </div>
         ${visibleCooldowns.length ? visibleCooldowns.map((cd) => `
-          <div class="ea-diag-row" style="padding:3px 0;font-size:12px;">
-            <span>${esc(cd.name)}</span>
-            <span style="display:inline-flex;align-items:center;gap:8px;">
-              <span class="ea-sec-count">${esc(cd.note)}</span>
-              <button type="button" class="ea-btn-link" data-action="clear-cooldown" data-name="${esc(cd.name)}">结束休整</button>
-            </span>
+          <div class="ea-diag-row" style="padding:5px 0;font-size:12px;border-bottom:1px solid var(--border-soft);">
+            <span>${esc(cd.name)} <span class="ea-sec-count">· ${esc(cd.note)}</span></span>
+            <button type="button" class="ea-btn-link is-indigo" data-action="clear-cooldown" data-name="${esc(cd.name)}">结束休整</button>
           </div>
-        `).join('') : '<div class="ea-empty" style="padding:8px 0;">目前没有正在休整的旅伴</div>'}
+        `).join('') : '<div style="font-size:12px;color:var(--text-muted);padding:4px 0 8px;">眼下没有正在休整的伙伴</div>'}
 
-        <div class="ea-sec-head" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border-soft);">
-          <span class="ea-sec-title">暂不登场（${Number(c.blockedCount) || 0} 人）</span>
-          <button type="button" class="ea-btn-link" data-action="jump-roster" data-filter="blocked">管理名单</button>
-        </div>
-        <div style="font-size:12px;color:var(--text-sub);">
-          ${blockedPreview.length
+        <div class="ea-diag-row" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border-soft);font-size:12px;color:var(--text-sub);">
+          <span>暂不登场：${blockedPreview.length
             ? `${esc(blockedPreview.join('、'))}${c.blockedCount > blockedPreview.length ? ` 等共 ${Number(c.blockedCount) || 0} 人` : ''}`
-            : '当前未设置暂不登场名单'}
+            : '无'}</span>
+          <button type="button" class="ea-btn-link" data-action="jump-roster" data-filter="blocked">管理名单</button>
         </div>
       </section>
 
       <section class="ea-panel-box">
         <div class="ea-sec-head"><span class="ea-sec-title">手记设置与记录</span><span class="ea-sec-count">${esc(vm.meta.frontendVersion)}</span></div>
         <label class="ea-setting-row">
-          <span>在屏幕右侧显示贴边小书签入口</span>
-          <input type="checkbox" data-action="toggle-bookmark" ${bookmarkOn ? 'checked' : ''}>
+          <span>名簿入口方式（悬浮书签可按住拖动贴边）</span>
+          <select class="ea-select" data-action="change-entry-mode">
+            <option value="bookmark"${entryMode === 'bookmark' ? ' selected' : ''}>悬浮书签（默认）</option>
+            <option value="wand"${entryMode === 'wand' ? ' selected' : ''}>魔杖扩展菜单</option>
+            <option value="both"${entryMode === 'both' ? ' selected' : ''}>两者皆开</option>
+          </select>
         </label>
         <div class="ea-setting-row">
           <span>精简手记摘要（不含剧情正文与隐私）</span>
@@ -849,10 +925,18 @@ export function mountPanel(win, doc, bridge = {}) {
 
   root.addEventListener('change', (ev) => {
     const target = ev.target;
-    if (target?.getAttribute?.('data-action') === 'toggle-bookmark') {
+    const action = target?.getAttribute?.('data-action');
+    if (action === 'change-entry-mode') {
+      const mode = target.value === 'wand' || target.value === 'both' ? target.value : 'bookmark';
+      bridge.onEntryModeChange?.(mode);
+      const label = mode === 'wand'
+        ? '已切换为魔杖扩展菜单入口'
+        : (mode === 'both' ? '已同时开启悬浮书签与魔杖菜单' : '已切换为可拖动悬浮书签入口');
+      showCapsule(label);
+    } else if (action === 'toggle-bookmark') {
       const enabled = Boolean(target.checked);
       bridge.onBookmarkChange?.(enabled);
-      showCapsule(enabled ? '已开启右侧贴边小书签' : '已收起贴边小书签');
+      showCapsule(enabled ? '已开启悬浮书签入口' : '已切换为魔杖菜单入口');
     }
   });
 
