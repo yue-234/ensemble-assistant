@@ -104,7 +104,9 @@ export function mountPanel(win, doc, bridge = {}) {
   const statusLabelEl = root.querySelector('[data-role="status-label"]');
 
   let pendingUndoFn = null;
+  let pendingToken = 0;
   let isComposing = false;
+  const isActionBusy = () => Boolean(state.pendingSince && Date.now() - state.pendingSince < 8000);
 
   const hideCapsule = () => {
     if (!capsuleEl) return;
@@ -144,9 +146,9 @@ export function mountPanel(win, doc, bridge = {}) {
   };
 
   const runAction = async (fnOrPromise) => {
-    const now = Date.now();
-    if (state.pendingSince && now - state.pendingSince < 8000) return null;
-    state.pendingSince = now;
+    if (isActionBusy()) return null;
+    const myToken = ++pendingToken;
+    state.pendingSince = Date.now();
     root.classList.add('is-busy');
     try {
       const target = typeof fnOrPromise === 'function' ? fnOrPromise() : fnOrPromise;
@@ -165,8 +167,10 @@ export function mountPanel(win, doc, bridge = {}) {
       showCapsule(err?.message ? `操作失败：${err.message}` : '操作未能完成');
       return { ok: false, error: err };
     } finally {
-      state.pendingSince = 0;
-      root.classList.remove('is-busy');
+      if (pendingToken === myToken) {
+        state.pendingSince = 0;
+        root.classList.remove('is-busy');
+      }
     }
   };
 
@@ -731,6 +735,7 @@ export function mountPanel(win, doc, bridge = {}) {
     const actions = getActions();
 
     if (action === 'capsule-undo') {
+      if (isActionBusy()) return;
       const fn = pendingUndoFn;
       hideCapsule();
       if (typeof fn === 'function') void runAction(() => fn());
@@ -858,7 +863,11 @@ export function mountPanel(win, doc, bridge = {}) {
       }
       const val = Math.min(WB_CFG.maxImprintsCap, Math.max(WB_CFG.minImprintsCap, Math.trunc(parsed)));
       if (input) input.value = String(val);
-      void runAction(() => actions.setImprintLimit(val));
+      void runAction(() => actions.setImprintLimit(val)).then((res) => {
+        if (!res?.ok && input) {
+          input.value = String(state.vm?.counts?.imprintMax ?? WB_CFG.maxImprints);
+        }
+      });
       return;
     }
     if (action === 'remove-imprint' && name) {

@@ -159,6 +159,7 @@ test('reader：诊断复算覆盖战斗静默、终局高潮礼让、据点信�
   );
   assert.equal(isRumorIsolatedLocation('卢泰西亚'), false, '官方无后缀大都市应放行');
   assert.equal(isRumorIsolatedLocation('埋骨圣所'), true, '官方高危野外应拦截');
+  assert.equal(isRumorIsolatedLocation('古代机关'), true, '含机关地名不得被关隘白名单误判为安全据点');
   assert.equal(isRumorIsolatedLocation('星辰殿', { godNationName: '星辰殿' }), true, '玩家个人神国应拦截');
   assert.equal(isRumorIsolatedLocation('银穗镇·旅店卧室'), true);
   assert.equal(isRumorIsolatedLocation('黑森林深处'), true);
@@ -701,6 +702,22 @@ test('render：轻量 DOM 行为回归（菜单挂载 .ea-card-top、切聊/收�
   rootEl.dispatch('click', { target: makeNode('button', { 'data-action': 'capsule-undo' }) });
   assert.equal(undoCalls, 0, '切聊后点击失效撤回不得触发旧聊 undoFn');
 
+  // 2b) M3: 忙态点击 capsule-undo 不得吞掉待撤回操作，空闲后仍可撤回
+  panel.showCapsule('已暂别', {
+    durationMs: 5000,
+    onUndo: () => { undoCalls += 1; return Promise.resolve({ ok: true, message: '已撤回' }); },
+  });
+  rootEl.dispatch('click', { target: lockBtn }); // 进入忙态
+  assert.equal(rootEl.classList.contains('is-busy'), true);
+  rootEl.dispatch('click', { target: makeNode('button', { 'data-action': 'capsule-undo' }) });
+  assert.equal(capsuleEl.classList.contains('has-undo'), true, '忙态点撤回不得销毁撤回胶囊');
+  releaseLock();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(rootEl.classList.contains('is-busy'), false);
+  rootEl.dispatch('click', { target: makeNode('button', { 'data-action': 'capsule-undo' }) });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(undoCalls, 1, '空闲后点击撤回应正常执行');
+
   // 3) save-imprint-limit 遇非法 NaN 不得提交 10
   imprintInputEl.value = 'not-a-number';
   rootEl.dispatch('click', { target: makeNode('button', { 'data-action': 'save-imprint-limit' }) });
@@ -719,7 +736,7 @@ test('render：轻量 DOM 行为回归（菜单挂载 .ea-card-top、切聊/收�
   panel.destroy();
 });
 
-test('build：前端离线脚本 JSON 产物强断言（全字段同步、无危险转义、无写回 / subtree: true）', () => {
+test('build：前端离线脚本 JSON 产物强断言（全字段同步、无危险转义、Phase C 写回安全与无 subtree: true）', () => {
   const code = buildFrontendBundle();
   assert.equal(/<\/script/i.test(code), false);
   assert.equal(/<!--/.test(code), false);
@@ -727,7 +744,9 @@ test('build：前端离线脚本 JSON 产物强断言（全字段同步、无危
   const styleCloseMatches = code.match(/<\/style/gi) || [];
   assert.equal(styleCloseMatches.length, 1, '产物中仅允许 buildSrcdoc 的唯一 </style></head> 闭合标签');
   assert.ok(code.includes('</style></head>'));
-  assert.equal(/replaceMvuData|updateVariablesWith|insertOrAssignVariables/.test(code), false);
+  assert.equal(/replaceVariables|updateVariablesWith|insertOrAssignVariables/.test(code), false);
+  assert.equal(/replaceMvuData/.test(code), true, 'Phase C 产物须包含唯一 MVU 写回入口');
+  assert.equal(/__qhSandboxHelper|quest-helper-studio|__questHelperReplySettle|__questHelperMvuSettle/.test(code), false);
   assert.equal(/subtree\s*:\s*true/.test(code), false);
   const scriptJson = buildFrontendScriptJson(code, FRONTEND_VERSION, VERSION);
   assert.equal(scriptJson.type, 'script');

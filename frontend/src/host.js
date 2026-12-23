@@ -1,5 +1,5 @@
-// 群像助手只读宿主桥接：爬升同源父窗口、读取 stat_data / chat / 聊天变量与本地 UI 偏好。
-// 严格只读，绝不调用写回 API，绝不触碰任务助手的私有宿主桥。
+// 群像助手宿主桥接：爬升同源父窗口、读取 stat_data / chat / 聊天变量、检测生成态与最新楼层签名。
+// 绝不触碰任务助手的私有宿主桥与 settle 键。
 
 import { SANDBOX_BRIDGE_KEY } from './config.js';
 
@@ -157,6 +157,100 @@ export function readStat() {
     }
   }
   return {};
+}
+
+/** 获取宿主 MVU 变量引擎 API（跨候选窗口探测）。 */
+export function getMvuApi(win = parentWindow) {
+  const list = win ? [win, ...candidateWindows()] : candidateWindows();
+  const seen = new Set();
+  for (const w of list) {
+    if (!w || seen.has(w)) continue;
+    seen.add(w);
+    const mvu = trySafe(() => w.Mvu, null);
+    if (mvu && typeof mvu.getMvuData === 'function' && typeof mvu.replaceMvuData === 'function') {
+      return mvu;
+    }
+  }
+  return null;
+}
+
+/**
+ * 读取最新非系统楼层签名 { chatId, msgId, swipeId, chatCount }，用于写前竞态核验与 5 秒撤回防跨楼。
+ */
+export function readLatestFloorSignature() {
+  const chatId = readChatId();
+  const chat = readChatArray();
+  const chatCount = chat.length;
+  for (let i = chatCount - 1; i >= 0; i -= 1) {
+    const msg = chat[i];
+    if (!msg || msg.is_system) continue;
+    return {
+      chatId,
+      msgId: i,
+      swipeId: msg.swipe_id ?? 0,
+      chatCount,
+    };
+  }
+  return {
+    chatId,
+    msgId: readLastMessageIdNum(),
+    swipeId: null,
+    chatCount,
+  };
+}
+
+/** 检测 SillyTavern 当前是否处于 AI 生成态（含异常中断残留豁免与无 getComputedStyle 时 fail-open）。 */
+export function isHostGenerating(win = parentWindow) {
+  try {
+    const ctx = stContext() || trySafe(() => win?.SillyTavern?.getContext?.(), null);
+    if (ctx && (ctx.isGenerating === true || ctx.generating === true || ctx.is_send_press === true)) {
+      return true;
+    }
+    if (win?.is_send_press === true) return true;
+
+    const sp = ctx?.streamingProcessor || win?.streamingProcessor;
+    const hostExplicitIdle = Boolean(
+      ctx
+      && (ctx.isGenerating === false || ctx.generating === false)
+      && ctx.is_send_press === false
+      && win?.is_send_press !== true,
+    );
+    if (
+      sp
+      && sp.isFinished === false
+      && sp.isStopped !== true
+      && sp.isAborted !== true
+      && sp.abortController?.signal?.aborted !== true
+      && !hostExplicitIdle
+    ) {
+      return true;
+    }
+  } catch {
+    /* 继续 DOM 兜底 */
+  }
+  return trySafe(() => {
+    const stopBtn = win?.document?.getElementById?.('mes_stop');
+    if (!stopBtn || typeof win.getComputedStyle !== 'function') return false;
+    const display = win.getComputedStyle(stopBtn)?.display;
+    return Boolean(display) && display !== 'none';
+  }, false);
+}
+
+/** 写回后持久化当前聊天存档（失败静默告警，不阻断操作）。 */
+export async function saveHostChat(win = parentWindow) {
+  const saveFn = stContext()?.saveChat || trySafe(() => win?.SillyTavern?.getContext?.()?.saveChat, null);
+  if (typeof saveFn === 'function') {
+    await saveFn();
+  }
+}
+
+/** 可选重绘最新楼层消息。 */
+export async function refreshLastHostMessage() {
+  const refreshOne = helper('refreshOneMessage');
+  const id = readLastMessageIdNum();
+  if (typeof refreshOne === 'function' && id >= 0) {
+    await refreshOne(id);
+  }
 }
 
 export function readChatScopedVar(varKey, parseFn = (v) => v) {

@@ -171,7 +171,8 @@ if (!fs.existsSync(feOutPath)) {
   }
 }
 
-// Phase B 静态护栏（词法跳过字符串/正则字面量后剥离注释，防误杀）：禁止 Mvu 写回、禁止越界引用任务助手私有桥、禁止全 body subtree 观察
+// Phase C 写回安全静态防线（词法跳过字符串/正则字面量后剥离注释，防误杀）：
+// 禁止绕过 MVU 写变量、仅允许 commit.js 调用 replaceMvuData 与共享队列、禁止写入 /关系列表、禁止触碰任务助手私有桥/settle 键、禁止全 body subtree 观察
 const feSrcDir = path.join(ROOT, 'frontend', 'src');
 if (fs.existsSync(feSrcDir)) {
   const stripComments = (src) => {
@@ -241,12 +242,25 @@ if (fs.existsSync(feSrcDir)) {
   };
   for (const file of walk(feSrcDir)) {
     const text = stripComments(fs.readFileSync(file, 'utf8'));
-    const rel = path.relative(ROOT, file);
-    if (/replaceMvuData|updateVariablesWith|insertOrAssignVariables/.test(text)) {
-      errors.push(`Phase B 纯只读防线拦截：${rel} 不得包含写回 API 调用`);
+    const rel = path.relative(ROOT, file).replace(/\\/g, '/');
+    const isCommitModule = rel === 'frontend/src/commit.js';
+    if (/replaceVariables|updateVariablesWith|insertOrAssignVariables/.test(text)) {
+      errors.push(`Phase C 写回防线拦截：${rel} 禁止绕过 MVU 调用底层变量写回 API`);
     }
-    if (/__qhSandboxHelper|quest-helper-studio/.test(text)) {
-      errors.push(`隔离防线拦截：${rel} 不得触碰任务助手私有桥或容器 ID`);
+    if (!isCommitModule && /\breplaceMvuData(?:\s*\?\.)?\s*\(/.test(text)) {
+      errors.push(`Phase C 写回防线拦截：仅允许 frontend/src/commit.js 调用 replaceMvuData（违规文件：${rel}）`);
+    }
+    if (!isCommitModule && /__questHelperCommitQueue/.test(text)) {
+      errors.push(`Phase C 写回防线拦截：仅允许 frontend/src/commit.js 操作共享提交队列（违规文件：${rel}）`);
+    }
+    if (/['"`]主角['"`]\s+in\b/.test(text)) {
+      errors.push(`Phase C 写回防线拦截：${rel} 不得硬编码任务助手专属 '主角' 存在性校验`);
+    }
+    if (/__qhSandboxHelper|quest-helper-studio|__questHelperReplySettle|__questHelperMvuSettle/.test(text)) {
+      errors.push(`隔离防线拦截：${rel} 不得触碰任务助手私有桥、容器 ID 或 settle 键`);
+    }
+    if (/(?:delete\s+[^\n;]*关系列表|关系列表['"`\]\s]*(?:\[[^\]]+\]|\.[A-Za-z0-9_$]+)\s*=(?!=))/.test(text)) {
+      errors.push(`Schema 红线拦截：${rel} 禁止写入 /关系列表`);
     }
     if (/subtree\s*:\s*true/.test(text)) {
       errors.push(`性能防线拦截：${rel} 不得使用 subtree: true 监听`);
@@ -260,4 +274,4 @@ if (errors.length) {
   process.exit(1);
 }
 
-console.log(`[check-repo] 全部通过（世界书 ${VERSION} / 前端 ${FRONTEND_VERSION} / LF 换行 / 双产物同步 / Phase B 只读防线）`);
+console.log(`[check-repo] 全部通过（世界书 ${VERSION} / 前端 ${FRONTEND_VERSION} / LF 换行 / 双产物同步 / Phase C 写回安全防线）`);

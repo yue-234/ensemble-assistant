@@ -1,14 +1,21 @@
-// 群像助手离线前端主入口（Phase B 100% 纯只读）。
+// 群像助手离线前端主入口（Phase C 显式写回版）。
 // 全局暴露 window.EnsembleAssistantApp（open / close / refresh / stop），与任务助手完全隔离。
 
 /* global __EA_PANEL_CSS__, __EA_PANEL_JS__ */
 const PANEL_CSS = typeof __EA_PANEL_CSS__ === 'string' ? __EA_PANEL_CSS__ : '';
 const PANEL_JS = typeof __EA_PANEL_JS__ === 'string' ? __EA_PANEL_JS__ : '';
-import { FRONTEND_VERSION, GLOBAL_APP_KEY, STORAGE_KEYS, createReadOnlyActions } from './config.js';
+import { FRONTEND_VERSION, GLOBAL_APP_KEY, STORAGE_KEYS } from './config.js';
 import * as host from './host.js';
 import { createAvatarResolver } from './avatar.js';
 import { buildEnsembleViewModel } from './reader.js';
 import { createDrawerFrame, mountBookmark, mountWand } from './entry.js';
+import {
+  clearReplySettle,
+  createCommitter,
+  markMvuSettled,
+  markReplyReceived,
+} from './commit.js';
+import { createEnsembleActions } from './actions.js';
 
 let activeApp = null;
 
@@ -64,8 +71,13 @@ export function start() {
     bookmark.setVisible(isBookmarkActive() && !drawer.isOpened());
   };
 
-  let cachedActions = null;
-  let cachedNotify = null;
+  const committer = createCommitter({
+    onAfterCommit: () => {
+      if (!stopped && drawer.isOpened()) drawer.refresh();
+    },
+  });
+  const liveActions = createEnsembleActions({ committer });
+
   const panelBridge = {
     avatarResolver,
     getChatId: host.readChatId,
@@ -85,14 +97,7 @@ export function start() {
       host.writeStorage(STORAGE_KEYS.ENTRY_MODE, entryMode);
       syncEntryMounts();
     },
-    // Phase C 挂载点：替换此工厂为真实写回队列即可
-    getActions: (showCapsule) => {
-      if (!cachedActions || cachedNotify !== showCapsule) {
-        cachedNotify = showCapsule;
-        cachedActions = createReadOnlyActions(showCapsule);
-      }
-      return cachedActions;
-    },
+    getActions: () => liveActions,
     onClose: () => close(),
   };
 
@@ -187,23 +192,39 @@ export function start() {
   };
 
   const onChatChanged = () => {
+    clearReplySettle(win);
     avatarResolver.reset();
     drawer.clearCapsule();
     scheduleRefresh();
   };
-  const onFloorChanged = () => {
+  const onMessageReceived = () => {
+    markReplyReceived(win, host.readChatArray().length, host.readChatId());
     drawer.clearCapsule();
     scheduleRefresh();
   };
+  const onFloorChanged = () => {
+    clearReplySettle(win);
+    drawer.clearCapsule();
+    scheduleRefresh();
+  };
+  const onMvuUpdateEnded = () => {
+    markMvuSettled(win, host.readChatArray().length, host.readChatId());
+    scheduleRefresh();
+  };
+
   bindEvent(stEvents?.CHAT_CHANGED || 'chat_id_changed', onChatChanged);
+  bindEvent(stEvents?.MESSAGE_RECEIVED || 'message_received', onMessageReceived);
   for (const evName of [
-    stEvents?.MESSAGE_RECEIVED || 'message_received',
     stEvents?.MESSAGE_SWIPED || 'message_swiped',
     stEvents?.MESSAGE_DELETED || 'message_deleted',
   ]) {
     bindEvent(evName, onFloorChanged);
   }
-  bindEvent(stEvents?.MESSAGE_EDITED || 'message_edited', scheduleRefresh);
+  bindEvent(stEvents?.MESSAGE_EDITED || 'message_edited', () => {
+    drawer.clearCapsule();
+    scheduleRefresh();
+  });
+  bindEvent(stEvents?.VARIABLE_UPDATE_ENDED || 'mag_variable_update_ended', onMvuUpdateEnded);
 
   let selfFrameObserver = null;
   const selfWin = typeof window !== 'undefined' ? window : null;
@@ -225,6 +246,7 @@ export function start() {
     wand = null;
     bookmark.destroy();
     drawer.destroy();
+    clearReplySettle(win);
     host.removeSandboxHelper(win);
     if (win[GLOBAL_APP_KEY] === app) {
       host.trySafe(() => { delete win[GLOBAL_APP_KEY]; });

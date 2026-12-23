@@ -147,7 +147,7 @@ const RUMOR_HARD_ISOLATED_RE = /(?:卧室|主卧|次卧|客房|套房|房间|浴
 const RUMOR_ISOLATED_EXACT_SEG_RE = /^(?:梦境|虚空|异界|心象)$/;
 const RUMOR_KNOWN_HUB_SEG_RE = /^(?:黑沼镇|第一前哨站|文明哨站|黑色据点|白色据点|边陲之国|比比喇泊|圣都梵尼亚|山脚聚集地|镇海坝|黑方舟|艾瑟嘉德|卢泰西亚|阿兹哈尔|阿勒穆特|拜特·?纳尔|达尔·?苏克|琥珀加德|艾尔文海姆|梵尼亚|巡天王庭|巡天巨兽|潮汐王座|珍珠湾|眠根谷|曙光瞭望|白石修道院|苍籁剧场|凛冬大学)$/;
 const RUMOR_KNOWN_WILD_SEG_RE = /^(?:无尽树海|永寂雷林|无尽地城|生态瓶|恐龙生态瓶|埋骨圣所|龙骨丘陵|真菌洼地|臭鱼窝|诺瓦尔河(?:流域|水域)?|悲鸣沼泽|伯恩·?瑞瑟喃斯|骸响之都|骸骨之都|碎星群岛|落星之岛|永冻冰原|永冻平原(?:北部|南部)|龙脊山脉|龙眠之地|泣歌云海|艾琉德雷姆·?尼尔|泣空遗迹|克摩什(?:大陆)?|龙头大陆|巨龙大陆|绝望之巢|巨龙之井|金蚀荒海|钢脊山脉|无尽风痕草原|低语针叶(?:森林|林带|林)|放逐之地|北部冻海|巨大旋涡|碎冕冰脊|赤金沙海|鹰之山脉|北部边境带|烁露林间|冬帷林海|风泣雪原|月隐谷原|鹿鸣峡湾|诸王陵寝)(?:外围|外层|浅层|中层|深层|边缘|内部|核心区)?$/;
-const RUMOR_HUB_LOC_RE = /(?:城|镇|村|港|堡|关|渡|京|都|营地|驿站|前哨站|哨站|哨所|据点|酒馆|旅馆|旅店|客栈|大厅|大堂|集市|市场|广场|公会|行会|商会|学院|修道院|教堂|神殿|码头|街|坊|店|铺|庄园|府邸|宅邸|府|宫|院)/g;
+const RUMOR_HUB_LOC_RE = /(?:城|镇|村|港|堡|(?:^|[^机])关|渡|京|都|营地|驿站|前哨站|哨站|哨所|据点|酒馆|旅馆|旅店|客栈|大厅|大堂|集市|市场|广场|公会|行会|商会|学院|修道院|教堂|神殿|码头|街|坊|店|铺|庄园|府邸|宅邸|府|宫|院)/g;
 const RUMOR_WILD_LOC_RE = /(?:荒野|荒原|荒漠|沙漠|大漠|戈壁|森林|深林|密林|丛林|树海|林海|雪原|冰原|冰脊|沼泽|沼地|峡谷|山谷|山脉|深山|群山|海域|裂隙|荒郊|郊外|山道|林间|林中|旷野)/g;
 const COMPACT_PREFIX_SKIP_RE = /(?:大陆|大区|帝国|王国|联盟|公国|法环|群岛|省|行省|州|郡|领|自治区|特区|行政区|[东南西北中]部)$/;
 
@@ -764,7 +764,8 @@ export function buildEnsembleViewModel({ statData = {}, chat = [], eventHooks = 
       if (!/^\d+$/.test(turnText)) continue;
       const reqTurn = Number(turnText);
       if (!Number.isSafeInteger(reqTurn)) continue;
-      if (turnIndex <= reqTurn) continue;
+      // 面板处于当前轮 T 视图时，刚写入的 reqTurn === T 待下轮生效须立即高亮；回档（turnIndex < reqTurn）与已推（lastTurn > reqTurn）仍自动失效
+      if (turnIndex < reqTurn) continue;
       if (cur.lastTurn !== null && cur.lastTurn > reqTurn) continue;
       manualAdvanceMap[name] = reqTurn;
       cur.manualAdvance = true;
@@ -1015,6 +1016,7 @@ export function buildEnsembleViewModel({ statData = {}, chat = [], eventHooks = 
       hasImprint: Boolean(imprintMap[r.name]),
       reserveTrack: reserve ? reserve.track : '',
       isStoryBusy,
+      isStoryMuted: Boolean(r.muted || r.upstreamRelease),
       upstreamReason: r.upstreamReason,
       statusCode,
       statusLabel,

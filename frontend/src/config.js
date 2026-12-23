@@ -1,7 +1,7 @@
 // 群像助手离线前端全局配置、常量与 Phase B 只读动作桩。
 // 注意：FRONTEND_VERSION 须与 package.json 的 frontendVersion 保持同源一致。
 
-export const FRONTEND_VERSION = 'v0.1.0-test.5';
+export const FRONTEND_VERSION = 'v0.1.0-test.6';
 
 export const SANDBOX_BRIDGE_KEY = '__eaSandboxHelper';
 export const GLOBAL_APP_KEY = 'EnsembleAssistantApp';

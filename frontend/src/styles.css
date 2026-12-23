@@ -351,6 +351,10 @@ body {
   z-index: 30;
 }
 
+.ea-god-banner.is-visible + .ea-capsule-wrap {
+  top: 122px;
+}
+
 .ea-capsule {
   max-width: 90%;
   padding: 6px 14px;

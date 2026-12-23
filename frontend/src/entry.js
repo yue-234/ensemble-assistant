@@ -356,6 +356,7 @@ export function mountBookmark(doc, win, { onOpen, initialPos = null, onPosChange
 
   const finishDrag = (ev, cancelled = false) => {
     if (pointerId === null) return;
+    if (ev && ev.pointerId !== undefined && ev.pointerId !== pointerId) return;
     const activeId = pointerId;
     pointerId = null;
     try {
@@ -386,7 +387,7 @@ export function mountBookmark(doc, win, { onOpen, initialPos = null, onPosChange
   };
 
   const onPointerUp = (ev) => finishDrag(ev, false);
-  const onPointerCancel = () => finishDrag(null, true);
+  const onPointerCancel = (ev) => finishDrag(ev, true);
   const onClick = () => {
     if (Date.now() < suppressClickUntil) return;
     onOpen?.();
