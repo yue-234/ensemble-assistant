@@ -730,16 +730,17 @@ export function mountPanel(win, doc, bridge = {}) {
     const channelLabel = meta.isOfflineBundle
       ? (meta.selfBooted ? `本地离线版 · 本次预览 ${meta.activeRef}` : '本地离线版')
       : (meta.hasRemoteLoader || meta.selfBooted
-        ? (noticeEval.isTestChannel ? `远程测试通道（${meta.activeRef}）` : `远程通道（${meta.activeRef}）`)
+        ? (noticeEval.isTestChannel ? `手动更新测试版（锁定 ${meta.activeRef}）` : `手动更新版（锁定 ${meta.activeRef}）`)
         : '直链 / 本地脚本');
 
+    const persistTargetRef = state.verDraftText.trim() || meta.activeRef || meta.defaultRef || meta.version || 'main';
     const canPersistHost = Boolean(
       !meta.isOfflineBundle
       && state.hostScriptScan?.found
       && state.hostScriptScan?.writable
+      && state.hostScriptScan.currentRef !== persistTargetRef
       && typeof bridge.persistHostScript === 'function',
     );
-    const persistTargetRef = state.verDraftText.trim() || meta.activeRef || meta.defaultRef || 'main';
     const datalistOptions = [...new Set(['main', 'dev', ...state.remoteTags])];
 
     let remoteSummaryHtml = '';
@@ -1202,7 +1203,12 @@ export function mountPanel(win, doc, bridge = {}) {
           showCapsule(state.verNotice.text);
         } else if (res?.ok) {
           state.verDraftText = '';
-          state.verNotice = { tone: 'ok', text: `已切换至 ${res.version || targetRef}` };
+          state.verNotice = {
+            tone: 'ok',
+            text: res.persisted
+              ? `已更新至 ${res.version || targetRef} 并固定到酒馆脚本（刷新不回退）`
+              : `已切换至 ${res.version || targetRef}`,
+          };
         }
         if (state.opened) render();
       }).catch((err) => {
@@ -1524,9 +1530,9 @@ export function mountPanel(win, doc, bridge = {}) {
   return {
     open(openOpts = null) {
       state.opened = true;
+      if (openOpts?.notice?.text) state.verNotice = openOpts.notice;
       const persisted = bridge.consumePersistNotice?.();
       if (persisted?.text) state.verNotice = persisted;
-      if (openOpts?.notice?.text) state.verNotice = openOpts.notice;
       if (openOpts?.tab === 'settings') {
         state.inSettings = true;
         state.inRoster = false;

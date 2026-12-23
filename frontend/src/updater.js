@@ -155,7 +155,7 @@ export function createScriptUpdater({
     const hasRemoteLoader = Boolean(loader && typeof loader.switchRef === 'function');
     const refKey = resolveRefStorageKey(loader);
     const savedRef = refKey ? normalizeScriptRef(readStorage?.(refKey) || '', '') : '';
-    const defaultRef = normalizeScriptRef(loader?.defaultRef || DEFAULT_SCRIPT_REF, DEFAULT_SCRIPT_REF);
+    const defaultRef = normalizeScriptRef(loader?.defaultRef || currentVersion, currentVersion || DEFAULT_SCRIPT_REF);
     const activeRef = isOfflineBundle
       ? normalizeScriptRef(globalThis[BOOTSTRAPPED_REF_KEY] || currentVersion, currentVersion)
       : normalizeScriptRef(
@@ -333,6 +333,41 @@ export function createScriptUpdater({
     }
   };
 
+  const autoPersistAfterSwitch = async (cleanRef, versionLabel) => {
+    if (isOfflineBundle) return false;
+    const scan = scanHostScript();
+    if (!scan?.found || !scan.writable || scan.currentRef === cleanRef) return false;
+    const res = await persistHostScriptRef({
+      getScriptTrees: helper?.('getScriptTrees'),
+      updateScriptTreesWith: helper?.('updateScriptTreesWith'),
+      ownScriptId: getOwnScriptId(),
+      ownIframeName: getOwnIframeName(),
+      nextRef: cleanRef,
+      onBeforeCommit: ({ ref, scriptName }) => {
+        savePersistNotice(writeStorage, {
+          tone: 'ok',
+          text: `已更新至 ${versionLabel || ref} 并固定到酒馆脚本「${scriptName}」（刷新不回退）`,
+        });
+      },
+    });
+    if (res.ok) {
+      const loader = getRemoteLoader();
+      const refKey = resolveRefStorageKey(loader);
+      if (refKey && readStorage?.(refKey)) {
+        writeStorage?.(refKey, '');
+      }
+      if (loader && typeof loader === 'object') {
+        try { loader.defaultRef = cleanRef; } catch { /* 忽略 */ }
+      }
+      savePersistNotice(writeStorage, {
+        tone: 'ok',
+        text: `已更新至 ${versionLabel || cleanRef} 并固定到酒馆脚本「${res.scriptName}」（刷新不回退）`,
+      });
+      return true;
+    }
+    return false;
+  };
+
   const switchRef = async (nextRef, opts = {}) => {
     if (switchingPromise) {
       return { ok: false, message: '正在切换脚本版本，请稍等片刻' };
@@ -356,13 +391,31 @@ export function createScriptUpdater({
             clearUiHandoff(win);
             return { ok: false, message: res.error || `切换至 ${cleanRef} 失败` };
           }
-          return { ok: true, ref: cleanRef, version: res?.version || cleanRef };
+          const verLabel = res?.version || cleanRef;
+          const persisted = opts.autoPersist !== false
+            ? await autoPersistAfterSwitch(cleanRef, verLabel)
+            : false;
+          if (persisted) {
+            saveUiHandoff(win, {
+              tab: 'settings',
+              notice: {
+                tone: 'ok',
+                text: `已更新至 ${verLabel} 并固定到酒馆脚本（刷新不回退）`,
+              },
+            });
+          }
+          return { ok: true, ref: cleanRef, version: verLabel, persisted };
         } catch (err) {
           clearUiHandoff(win);
           return { ok: false, message: `切换失败：${err?.message || err}` };
         }
       }
-      return switchSelfRef(cleanRef, opts);
+      const res = await switchSelfRef(cleanRef, opts);
+      if (res?.ok && opts.autoPersist !== false) {
+        const persisted = await autoPersistAfterSwitch(cleanRef, res.version || cleanRef);
+        return { ...res, persisted };
+      }
+      return res;
     })();
 
     switchingPromise = run.finally(() => {

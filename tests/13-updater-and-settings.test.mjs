@@ -84,8 +84,10 @@ test('构建产物命名与内容契约（稳定版 / 测试版 / 离线版）',
   const devRemote = buildRemoteScriptJson('v0.3.0-test.5');
   assert.equal(stableRemote.id, REMOTE_STABLE_SCRIPT_ID);
   assert.equal(devRemote.id, REMOTE_DEV_SCRIPT_ID);
-  assert.match(stableRemote.content, /DEFAULT_REF\s*=\s*"main"/);
-  assert.match(devRemote.content, /DEFAULT_REF\s*=\s*"dev"/);
+  assert.match(stableRemote.name, /手动更新版/);
+  assert.equal(stableRemote.name.includes('自动更新'), false);
+  assert.match(stableRemote.content, /DEFAULT_REF\s*=\s*"v0\.3\.0"/, '正式手动更新版必须默认锁定当前版本 Tag，不自动追 main');
+  assert.match(devRemote.content, /DEFAULT_REF\s*=\s*"v0\.3\.0-test\.5"/, '测试手动更新版默认锁定测试版本号');
   assert.match(devRemote.content, /ea_script_ref_v1_dev/);
   assert.ok(stableRemote.content.includes('EnsembleAssistantApp.stop'));
 
@@ -255,9 +257,9 @@ test('酒馆脚本重写、固化与离线版保护（绝不污染正式版锁�
   assert.equal(consumeUiHandoff(fakeWin), null);
 });
 
-test('远程加载器 node:vm 真实执行：boot 404 回退、switchRef 成功/并发锁与 eval 失败回滚', async () => {
+test('远程加载器 node:vm 真实执行：锁版本不偷跑、boot 404 回退、switchRef 并发锁、失败回滚与自动固化不回退', async () => {
   const { buildRemoteLoaderCode } = await import('../build.mjs');
-  const loaderCode = buildRemoteLoaderCode({ defaultRef: 'main', refKey: 'ea_script_ref_v1' });
+  const loaderCode = buildRemoteLoaderCode({ defaultRef: 'v0.3.0', refKey: 'ea_script_ref_v1' });
 
   const store = new Map([['ea_script_ref_v1', 'v0.9.9']]);
   const localStorage = {
@@ -321,9 +323,9 @@ test('远程加载器 node:vm 真实执行：boot 404 回退、switchRef 成功/
   vm.runInNewContext(loaderCode, sandbox);
   await new Promise((r) => setTimeout(r, 30));
 
-  // 1) boot() 对全 404 的自定义旧 ref v0.9.9 应清键并自动回退 main
+  // 1) boot() 对全 404 的自定义旧 ref v0.9.9 应清键并回退默认锁定版本 v0.3.0（绝不偷跑 main）
   assert.equal(store.has('ea_script_ref_v1'), false, '无效 404 固定版本应自动清键');
-  assert.equal(sandbox.__eaRemoteLoader.activeRef, 'main');
+  assert.equal(sandbox.__eaRemoteLoader.activeRef, 'v0.3.0');
   assert.deepEqual(executed, ['v0.3.0']);
 
   // 2) switchRef 并发防重入 + 成功切版先 stop 旧实例
@@ -347,6 +349,46 @@ test('远程加载器 node:vm 真实执行：boot 404 回退、switchRef 成功/
   assert.equal(store.get('ea_script_ref_v1'), 'v0.3.1');
   assert.equal(sandbox.__eaUiHandoff?.tab, 'settings');
   assert.equal(executed[executed.length - 1], 'v0.3.1', '失败后应自动重装回退版本 v0.3.1');
+
+  // 4) updater.switchRef 成功后自动把新版本固化到酒馆脚本 DEFAULT_REF 并清空 ea_script_ref_v1（清缓存/刷新不回退）
+  const stableJson = buildRemoteScriptJson('v0.3.0');
+  let hostTrees = [{ ...stableJson }];
+  const fakeWin2 = {
+    __eaRemoteLoader: {
+      defaultRef: 'v0.3.0',
+      refKey: 'ea_script_ref_v1',
+      activeRef: 'v0.3.0',
+      async switchRef(target) {
+        this.activeRef = target;
+        store.set('ea_script_ref_v1', target);
+        return { ok: true, ref: target, version: target };
+      },
+    },
+  };
+  const updater = createScriptUpdater({
+    win: fakeWin2,
+    currentVersion: 'v0.3.0',
+    isOfflineBundle: false,
+    readStorage: (k) => store.get(k) || '',
+    writeStorage: (k, v) => (v ? store.set(k, v) : store.delete(k)),
+    helper: (name) => ({
+      getScriptTrees: () => hostTrees,
+      updateScriptTreesWith: (fn) => { hostTrees = fn(hostTrees); },
+    }[name] || null),
+  });
+  const prevGetId = globalThis.getScriptId;
+  try {
+    globalThis.getScriptId = () => stableJson.id;
+    const sw = await updater.switchRef('v0.3.1');
+    assert.equal(sw.ok, true);
+    assert.equal(sw.persisted, true);
+    assert.match(hostTrees[0].content, /DEFAULT_REF\s*=\s*"v0\.3\.1"/, '更新成功后应自动固化 DEFAULT_REF 到酒馆脚本');
+    assert.equal(store.has('ea_script_ref_v1'), false, '固化成功后应清空临时覆盖键');
+  } finally {
+    if (prevGetId === undefined) delete globalThis.getScriptId;
+    else globalThis.getScriptId = prevGetId;
+    updater.destroy();
+  }
 });
 
 test('可变 ref 候选节点排序、HTML 拦截与脏缓存回退 raw.githubusercontent.com', async () => {

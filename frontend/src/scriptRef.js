@@ -621,13 +621,24 @@ export function scanHostScriptEntry({ getScriptTrees, ownScriptId = '', ownIfram
   }
 
   if (!matched) {
-    return { supported: true, found: false, writable: false, reason: '未在全局脚本树中定位到当前群像助手脚本' };
+    return { supported: true, found: false, writable: false, currentRef: '', reason: '未在全局脚本树中定位到当前群像助手脚本' };
   }
-  const testRewrite = rewriteImportScriptContent(matched.content || '', DEFAULT_SCRIPT_REF);
+  const src = String(matched.content || '');
+  const testRewrite = rewriteImportScriptContent(src, DEFAULT_SCRIPT_REF);
+  const extractCurrentRef = () => {
+    const loaderMatch = src.match(/const\s+DEFAULT_REF\s*=\s*['"]([^'"]+)['"]/);
+    if (loaderMatch) return normalizeScriptRef(loaderMatch[1], '');
+    const cdnMatch = src.match(new RegExp(`gh/${SCRIPT_REPO.replace('/', '\\/')}@([^/'"]+)/${SCRIPT_ASSET_PATH.replace('.', '\\.')}`));
+    if (cdnMatch) return normalizeScriptRef(cdnMatch[1], '');
+    const rawMatch = src.match(new RegExp(`raw\\.githubusercontent\\.com/${SCRIPT_REPO.replace('/', '\\/')}/([^/'"]+)/${SCRIPT_ASSET_PATH.replace('.', '\\.')}`));
+    if (rawMatch) return normalizeScriptRef(rawMatch[1], '');
+    return '';
+  };
   return {
     supported: true,
     found: true,
     writable: testRewrite.ok,
+    currentRef: extractCurrentRef(),
     scriptId: String(matched.id || ''),
     scriptName: String(matched.name || '命定群像助手前端'),
     mode: testRewrite.mode || '',

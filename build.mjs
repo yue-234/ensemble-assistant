@@ -260,16 +260,16 @@ export function buildFrontendBundle(arg1 = path.join(__dirname, 'frontend', 'src
   return code;
 }
 
-/** 生成 jsDelivr 四节点自动回退、raw 直连兜底与版本热切换的远程加载器脚本源码。 */
+/** 生成 jsDelivr 四节点自动回退、raw 直连兜底与手动版本切换的远程加载器脚本源码（默认锁定当前版本，不自动追分支）。 */
 export function buildRemoteLoaderCode({
-  defaultRef = DEFAULT_SCRIPT_REF,
+  defaultRef = VERSION,
   refKey = SCRIPT_REF_KEY,
 } = {}) {
-  const cleanDefault = String(defaultRef || DEFAULT_SCRIPT_REF).trim() || DEFAULT_SCRIPT_REF;
+  const cleanDefault = String(defaultRef || VERSION).trim() || DEFAULT_SCRIPT_REF;
   const cleanRefKey = String(refKey ?? '');
-  return `// 命定之诗 · 群像助手前端（jsDelivr 远程自动更新加载器）
+  return `// 命定之诗 · 群像助手前端（jsDelivr 手动更新加载器）
 // 项目地址：https://github.com/${SCRIPT_REPO}
-// 默认跟随 ${cleanDefault} 分支最新构建；可在面板「⚙ 设置」中检查更新、一键升级补丁或切换固定版本。
+// 默认锁定 ${cleanDefault} 版本（绝不后台自动追分支更新）；可在面板「⚙ 设置」中手动检查更新或切换版本。
 
 (function () {
   const REPO = ${JSON.stringify(SCRIPT_REPO)};
@@ -581,8 +581,21 @@ export function buildRemoteLoaderCode({
         );
         return;
       }
-      notifyError('远程脚本加载失败（' + saved + ' 与默认 ' + DEFAULT_REF + ' 均不可达）：' + fallback.error);
-      return;
+      res = fallback;
+      target = DEFAULT_REF;
+    }
+    // 仅测试预发布号（含 -test/-dev）在尚未打 Git Tag 全 404 时兜底 dev 分支；正式版严格锁死 Tag，绝不偷跑 main
+    if (!res.ok && res.allNotFound && /-(?:test|dev)(?:\\.\\d+)?$/i.test(DEFAULT_REF)) {
+      const devFallback = await fetchByRef('dev', '');
+      if (devFallback.ok) {
+        loader.activeRef = 'dev';
+        loader.origin = devFallback.origin;
+        loader.loadedVersion = devFallback.version || '';
+        loadedCode = devFallback.code;
+        if (devFallback.origin) writeStorage(ORIGIN_KEY, devFallback.origin);
+        (0, eval)(devFallback.code);
+        return;
+      }
     }
     if (!res.ok) {
       notifyError('远程脚本加载失败（版本 ' + target + '）：' + res.error);
@@ -599,22 +612,22 @@ export function buildRemoteLoaderCode({
 `;
 }
 
-/** 构造远程自动更新版酒馆助手 JSON 脚本（测试版默认跟踪 dev 分支，正式版默认跟踪 main 分支）。 */
+/** 构造手动更新版酒馆助手 JSON 脚本（默认锁定当前版本 Tag，不后台自动追分支；玩家可在设置页手动更新并自动固化）。 */
 export function buildRemoteScriptJson(version = VERSION) {
   const ver = String(version ?? VERSION).trim();
   const isPre = isPrereleaseVersion(ver);
   const wbName = worldbookFilename(ver);
-  const defaultRef = isPre ? 'dev' : DEFAULT_SCRIPT_REF;
+  const defaultRef = ver;
   const refKey = isPre ? `${SCRIPT_REF_KEY}_dev` : SCRIPT_REF_KEY;
   return {
     type: 'script',
     enabled: true,
-    name: isPre ? `命定群像助手·旅团名簿（${ver} 测试版）` : '命定群像助手·旅团名簿（远程自动更新）',
+    name: isPre ? `命定群像助手·旅团名簿（${ver} 手动更新测试版）` : '命定群像助手·旅团名簿（手动更新版）',
     id: isPre ? REMOTE_DEV_SCRIPT_ID : REMOTE_STABLE_SCRIPT_ID,
     content: buildRemoteLoaderCode({ defaultRef, refKey }),
     info: isPre
-      ? `命定群像助手 ${ver} 远程内测版（默认跟随 dev 分支，内置 jsDelivr 四节点自动回退；可在设置页热切换版本）。测试期间请关闭正式版脚本，并配套导入「${wbName}」。`
-      : `命定群像助手远程自动更新版（默认跟随 main 分支最新构建，内置 jsDelivr 四节点自动回退，可在设置页一键更新补丁或固定版本）。请配套导入「${wbName}」。`,
+      ? `命定群像助手 ${ver} 手动更新测试版（默认锁定 ${ver}，绝不后台自动追分支；可在设置页手动检查更新或热切换版本并固化到酒馆脚本）。测试期间请关闭正式版脚本，并配套导入「${wbName}」。`
+      : `命定群像助手手动更新版（默认锁定 ${ver}，绝不后台自动追分支；内置 jsDelivr 四节点回退，可在设置页手动一键更新并永久固定到酒馆脚本）。请配套导入「${wbName}」。`,
     button: {
       enabled: false,
       buttons: [],
@@ -627,7 +640,7 @@ export function buildRemoteScriptJson(version = VERSION) {
   };
 }
 
-/** 构造本地离线版酒馆助手 JSON 脚本（内置完整打包正文，零外网依赖且免疫正式版锁版键）。 */
+/** 构造本地离线版酒馆助手 JSON 脚本（内置完整打包正文，零外网依赖且免疫锁版键，适合本地离线与开发测试）。 */
 export function buildOfflineScriptJson(bundleCode, version = VERSION) {
   const ver = String(version ?? VERSION).trim();
   const isPre = isPrereleaseVersion(ver);
@@ -638,7 +651,7 @@ export function buildOfflineScriptJson(bundleCode, version = VERSION) {
     name: `命定群像助手·旅团名簿（${ver} 本地离线版）`,
     id: isPre ? OFFLINE_DEV_SCRIPT_ID : OFFLINE_STABLE_SCRIPT_ID,
     content: `${OFFLINE_BUNDLE_PRELUDE}${String(bundleCode ?? '')}`,
-    info: `命定群像助手 ${ver} 本地离线版（直接内置完整脚本，无外网与 CDN 缓存依赖且不受正式版版本锁定影响；导入后请暂时关闭远程自动更新版避免重复挂载，并配套导入「${wbName}」）。`,
+    info: `命定群像助手 ${ver} 本地离线版（直接内置完整脚本，适合本地离线与开发测试，零外网依赖且不受版本锁定键影响；导入后请暂时关闭手动更新版避免重复挂载，并配套导入「${wbName}」）。`,
     button: {
       enabled: false,
       buttons: [],
@@ -718,6 +731,6 @@ if (isDirectRun) {
   const kb = (Buffer.byteLength(offlineJson.content, 'utf8') / 1024).toFixed(1);
   console.log(`[build] 已生成 SillyTavern 世界书：${outName}`);
   console.log(`[build] 已生成远程分发构建：dist/ensemble-assistant.js (${kb} KB)`);
-  console.log(`[build] 已生成远程自动更新脚本：${remoteOutName}`);
+  console.log(`[build] 已生成手动更新版脚本：${remoteOutName}`);
   console.log(`[build] 已生成本地离线版脚本：${offlineOutName}`);
 }
