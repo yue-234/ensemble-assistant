@@ -101,7 +101,7 @@ const _rumorTarget = (() => {
   if (!_canTriggerRumor) return null;
   const cands = [];
   for (const e of _activeEntries) {
-    if (e.retiring || e.muted || e.present || e.known || _dueAdvanceNameSet.has(e.name)) continue;
+    if (e.retiring || e.muted || e.present || e.known || _blockedSet.has(e.name) || _dueAdvanceNameSet.has(e.name) || _reserveSwitchNameSet.has(e.name)) continue;
     const isHighFriend = e.rel.contracted || e.rel.affection >= _cfg.rumorPublicAffection;
     const isRival = !e.rel.contracted && e.rel.affection <= -_cfg.rumorPublicAffection;
     let tier = '';
@@ -120,6 +120,10 @@ const _rumorTarget = (() => {
   if (!cands.length) return null;
   cands.sort((a, b) => {
     if (b.stage !== a.stage) return b.stage - a.stage;
+    // 4 阶远征提权至同阶常规 public 之前，防多远征席时 4 阶远征风声被日常来信压死至 28 天无声退池
+    const aExp4 = a.stage >= 4 && a.type === '远征';
+    const bExp4 = b.stage >= 4 && b.type === '远征';
+    if (aExp4 !== bExp4) return aExp4 ? -1 : 1;
     if (a.tier !== b.tier) return a.tier === 'public' ? -1 : 1;
     if (a.rel.contracted !== b.rel.contracted) return a.rel.contracted ? -1 : 1;
     const absDiff = Math.abs(b.rel.affection) - Math.abs(a.rel.affection);

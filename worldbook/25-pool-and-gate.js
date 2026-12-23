@@ -1,3 +1,24 @@
+// 0.9 预约跨轨互斥集（常规 <-> 远征切轨时跳过同轮推进/展露/同步/挂念/传闻，防同路径双写）
+const _reserveSwitchNameSet = new Set();
+if (!_mainEventActive) {
+  for (const { name, track } of _reserveEntries) {
+    const cur = _activeMap[name];
+    const rel = _relMap[name];
+    if (!rel || rel.muted || rel.upstreamRelease || _blockedSet.has(name) || _retireNameSet.has(name)) continue;
+    if (!cur) {
+      if (_canReserveTrackFit(rel, track)) break; // 首个可入池的是非活跃预约，本轮不会轮到后续跨轨
+      continue;
+    }
+    if (cur.retiring) continue;
+    const alreadyOnTarget = track === '远征' ? cur.type === '远征' : cur.type !== '远征';
+    if (alreadyOnTarget) continue;
+    if (_canReserveTrackFit(rel, track)) {
+      _reserveSwitchNameSet.add(name);
+      break;
+    }
+  }
+}
+
 // 1. 重逢自然展露（在场 && 未获知，立即触发，不吃楼层冷却；与 I-8 久别重逢共享前台总上限 2 人防回城扎堆报幕）
 const _sortRevealEntry = (a, b) => {
   if (a.rel.contracted !== b.rel.contracted) return a.rel.contracted ? -1 : 1;
@@ -12,7 +33,7 @@ const _sortRevealEntry = (a, b) => {
 };
 const _revealQuota = Math.max(0, _cfg.maxRevealPerTurn - _unfreezeList.length);
 const _revealList = _activeEntries
-  .filter((e) => !e.retiring && !e.muted && e.present && !e.known)
+  .filter((e) => !e.retiring && !e.muted && !_blockedSet.has(e.name) && !_reserveSwitchNameSet.has(e.name) && e.present && !e.known)
   .sort(_sortRevealEntry)
   .slice(0, _revealQuota);
 const _revealNameSet = new Set(_revealList.map((e) => e.name));
@@ -58,7 +79,7 @@ const _getSameLocPeers = (selfName, loc) => {
   if (!normLoc) return [];
   const peers = [];
   for (const e of _activeEntries) {
-    if (e.retiring || e.muted || e.present || e.name === selfName) continue;
+    if (e.retiring || e.muted || e.present || e.name === selfName || _blockedSet.has(e.name)) continue;
     const peerNorm = _normalizeMainLoc(e.loc);
     if (!peerNorm || peerNorm !== normLoc) continue;
     peers.push(e.goal ? `${e.name}（${e.goal}）` : e.name);
@@ -74,8 +95,17 @@ const _isStatusStalled = (status) => {
   const s = _txt(status).trim();
   return !!s && _passiveStallRe.test(s) && !_concreteActRe.test(s);
 };
-const _resolveAdvanceMode = (e) => {
+const _isManualAdvanceActive = (e) => {
+  const reqTurn = _manualAdvanceMap[e.name];
+  if (reqTurn === undefined) return false;
+  if (_turnIndex <= reqTurn) return false;
+  // 幂等自失效：只要角色在手动推进回合之后已完成推进，即永久静默忽略，无需模型改动 /配置
+  if (e.lastTurn !== null && e.lastTurn > reqTurn) return false;
+  return true;
+};
+const _resolveAdvanceMode = (e, isManual) => {
   if (!e.isClockUnusable && e.elapsed >= e.cycleDays) return 'day';
+  if (isManual) return 'manual';
   if (!e.isClockUnusable && e.elapsed > 0 && e.lastDay !== _currentDay && e.turnsElapsed !== null && e.turnsElapsed >= e.cycleTurns) {
     return 'turn_early';
   }
@@ -85,26 +115,35 @@ const _resolveAdvanceMode = (e) => {
 };
 const _formatAdvanceSpan = (e, mode) => {
   if (mode === 'day') return `已过 ${e.elapsed} 天`;
+  if (mode === 'manual') {
+    if (e.isClockUnusable) return '手动推进｜无可用日期，按局部尺度推进一格';
+    if (e.elapsed === 0) return '手动推进｜同日局部尺度推进一格';
+    return `手动推进｜已过 ${e.elapsed} 天，按实际已过天数与局部尺度推进一格`;
+  }
   if (mode === 'turn_early') return `已过 ${e.elapsed} 天｜高密度回合提前触发（距上次推进 ${e.turnsElapsed} 轮），按实际已过天数适度推进`;
   if (mode === 'turn_only') return `无可用日期｜距上次推进 ${e.turnsElapsed} 轮，按局部尺度推进一格`;
   return '旧存档缺少日期与轮次，按局部尺度推进一格并补齐轮次';
 };
 const _dueAdvanceList = _activeEntries
   .map((e) => {
-    if (e.retiring || e.muted || e.present || e.stage >= 4) return null;
-    const advanceMode = _resolveAdvanceMode(e);
+    if (e.retiring || e.muted || e.present || e.stage >= 4 || _blockedSet.has(e.name) || _reserveSwitchNameSet.has(e.name)) return null;
+    const isManual = _isManualAdvanceActive(e);
+    const advanceMode = _resolveAdvanceMode(e, isManual);
     if (!advanceMode) return null;
     const dayRatio = (!e.isClockUnusable && e.elapsed > 0) ? (e.elapsed / e.cycleDays) : 0;
     const turnRatio = e.turnsElapsed !== null ? (e.turnsElapsed / e.cycleTurns) : 0;
     return {
       ...e,
+      isManualAdvance: isManual,
       advanceMode,
+      nextStage: advanceMode === 'manual' ? Math.min(4, e.stage + 1) : e.nextStage,
       sortRatio: Math.max(dayRatio, turnRatio),
       spanText: _formatAdvanceSpan(e, advanceMode),
     };
   })
   .filter(Boolean)
   .sort((a, b) => {
+    if (a.isManualAdvance !== b.isManualAdvance) return a.isManualAdvance ? -1 : 1;
     if (b.sortRatio !== a.sortRatio) return b.sortRatio - a.sortRatio;
     const aEl = a.isClockUnusable ? -1 : a.elapsed;
     const bEl = b.isClockUnusable ? -1 : b.elapsed;
@@ -165,7 +204,7 @@ function _isNameMentioned(text, fullName, { minCjkShortLen = 2, minLatinShortLen
 }
 
 // 3. 楼层节拍（按全部玩家消息数计算回合，兼容记忆插件隐藏旧楼层，并确保首 roll 与 Swipe 重 roll 100% 一致）
-const _eligiblePresentList = _relList.filter((r) => r.present && !r.muted);
+const _eligiblePresentList = _relList.filter((r) => r.present && !r.muted && !_blockedSet.has(r.name));
 const _presentCount = _eligiblePresentList.length;
 const _beatHit = _turnIndex > 0 && ((_turnIndex - 1) % _cfg.ambientBeatInterval === 0);
 const _beatSlot = _turnIndex > 0 ? Math.floor((_turnIndex - 1) / _cfg.ambientBeatInterval) : 0;
@@ -174,12 +213,12 @@ const _showPostCombatBreather = _postCombatSettleHit && _presentCount > 0;
 
 // 4. 在场目标按需同步（冻结后台走表；并做降频控制：未获知角色仅本轮进入重逢展露时方放行，已获知角色在非战后喘息的节拍轮或末条用户消息点名时同步）
 const _presentSyncList = _activeEntries.filter((e) => {
-  if (e.retiring || e.muted || !e.present || e.stage >= 4) return false;
+  if (e.retiring || e.muted || !e.present || e.stage >= 4 || _blockedSet.has(e.name) || _reserveSwitchNameSet.has(e.name)) return false;
   if (!e.known) return _revealNameSet.has(e.name);
   return (_beatHit && !_showPostCombatBreather) || _isNameMentioned(_lastMsgRaw, e.name);
 });
 
-// 5. 7 人常规池 + 8 席软溢位保护、独立 1 席远征与满池精准腾挪
+// 5. 7 人常规池 + 8 席软溢位保护、独立远征席（1~3 席）与满池精准腾挪
 const _recentBuckets = (() => {
   const buckets = [];
   for (const msg of _recentVisibleMsgs) {
@@ -230,7 +269,6 @@ const _calcRecentMention = (name) => {
 const _relTotal = _relList.length || 1;
 const _tieRotation = Math.floor(_turnIndex / 6) % _relTotal;
 const _rotatedOrder = (idx) => (idx - _tieRotation + _relTotal) % _relTotal;
-const _isFreshCandidate = (r) => !r.contracted && Math.abs(r.affection) < _cfg.freshMaxAffection;
 
 const _sortCandidate = (a, b) => {
   if (a.contracted !== b.contracted) return a.contracted ? -1 : 1;
@@ -250,12 +288,6 @@ const _sortCandidate = (a, b) => {
 };
 
 const _newEnrollList = [];
-const _curActiveCount = _activeEntries.length;
-const _curExpeditionInPool = _activeEntries.filter((e) => e.type === '远征').length;
-const _occupiedNormalCount = (_curActiveCount - _curExpeditionInPool) + _orphanRetireCount;
-const _curPresentInPool = _activeEntries.filter((e) => e.present && e.type !== '远征').length;
-const _curAbsentInPool = _activeEntries.filter((e) => !e.present && e.type !== '远征').length;
-const _curAbsentFreshCount = _activeEntries.filter((e) => !e.present && e.type !== '远征' && _isFreshCandidate(e.rel)).length;
 const _isHeavyUpdateTurn = _dueAdvanceList.length >= _cfg.maxAdvancePerTurn && _retireList.length >= 1;
 
 const _sortExpeditionCandidate = (a, b) => {
@@ -283,6 +315,7 @@ const _getEnrollCandidates = () => {
   const baseEligible = _relList
     .filter((r) => !_activeMap[r.name]
       && !r.muted
+      && !_blockedSet.has(r.name)
       && !_isStoryPostCloseBlocked(r)
       && !_imprintMap[r.name]
       && !_unfreezeCandNameSet.has(r.name)
@@ -317,7 +350,7 @@ const _getEnrollCandidates = () => {
   const absentCands = _curAbsentInPool >= 2
     ? absentCandsRaw.filter((r) => r.passesPasserbyGate)
     : absentCandsRaw;
-  // 独立 1 席远征候选：放行未满 3 季且已过静默期的《任务助手》已完结独行主角，以及自家契约或非明显定居的高好感/强宿敌角色
+  // 独立远征席（1~3 席）候选：放行未满 3 季且已过静默期的《任务助手》已完结独行主角，以及自家契约或非明显定居的高好感/强宿敌角色
   const expeditionCands = baseEligible
     .filter((r) => {
       if (r.present) return false;
@@ -337,71 +370,168 @@ const _getEnrollCandidates = () => {
   return _enrollCandCache;
 };
 
-const _canTryNormalEnroll = _occupiedNormalCount < _cfg.maxSoftActive;
-const _canTryExpeditionEnroll = _curExpeditionInPool < _cfg.maxExpeditionQuota;
-if (!_mainEventActive && !_isHeavyUpdateTurn && (_canTryNormalEnroll || _canTryExpeditionEnroll)) {
-  const { presentCands, absentCands, expeditionCands } = _getEnrollCandidates();
-  const canEnrollPresent1 = _canTryNormalEnroll
-    && !_inPresentTeamGap
-    && presentCands.length > 0
-    && _curPresentInPool === 0;
-  const canEnrollPresent2 = _occupiedNormalCount < _cfg.maxActive
-    && !_inPresentTeamGap
-    && presentCands.length > 0
-    && _curPresentInPool >= 1
-    && _curPresentInPool < _cfg.maxPresentQuota;
-  const canEnrollAbsent = _occupiedNormalCount < _cfg.maxActive
-    && absentCands.length > 0
-    && _curAbsentInPool < _cfg.maxAbsentQuota;
-  const canEnrollExpedition = _canTryExpeditionEnroll && expeditionCands.length > 0;
+const _isSelfExpeditionEligible = (r) => Boolean(
+  r
+  && !r.present
+  && !_storyFrozenSet.has(r.name)
+  && (
+    r.contracted
+    || (r.suggestType !== '定居' && (
+      r.affection >= _cfg.expeditionMinAffection
+      || (r.affection <= -_cfg.expeditionMinAffection && r.hasBg)
+    ))
+  ),
+);
 
-  const _isSelfExpeditionEligible = (r) => Boolean(
-    r
-    && !r.present
-    && !_storyFrozenSet.has(r.name)
-    && (
-      r.contracted
-      || (r.suggestType !== '定居' && (
-        r.affection >= _cfg.expeditionMinAffection
-        || (r.affection <= -_cfg.expeditionMinAffection && r.hasBg)
-      ))
-    ),
-  );
-
-  const pickAbsentCand = () => {
-    if (!absentCands.length) return { cand: null, fromFreshReserve: false };
-    const missingFresh = _cfg.absentFreshReserve - _curAbsentFreshCount;
-    const remainingAbsentSlots = _cfg.maxAbsentQuota - _curAbsentInPool;
-    const needFreshReserve = missingFresh > 0 && remainingAbsentSlots <= missingFresh;
-    if (needFreshReserve) {
-      const freshPool = absentCands.filter((r) => _isFreshCandidate(r) && r.passesPasserbyGate);
-      if (freshPool.length > 0) return { cand: freshPool[0], fromFreshReserve: true };
-    }
-    return { cand: absentCands[0], fromFreshReserve: false };
-  };
-
+const _onlySwitchInHeavy = _isHeavyUpdateTurn && _reserveSwitchNameSet.size > 0;
+if (!_mainEventActive && (!_isHeavyUpdateTurn || _onlySwitchInHeavy) && (_canTryNormalEnroll || _canTryExpeditionEnroll)) {
   let picked = null;
   let pickedAsExpedition = false;
-  // 优先级：在场保底 0→1 > 常规离场 0→5（选中自家远征级核心且远征席空闲时直接升格为独立远征席，保近期提及与保底席优先权）> 独立远征补位（承接满 5 席外核心、强宿敌与已完结剧情主角）> 在场弹性 1→2
-  if (canEnrollPresent1) {
-    picked = presentCands[0];
-  } else if (canEnrollAbsent) {
-    const absPick = pickAbsentCand();
-    picked = absPick.cand;
-    if (picked && _canTryExpeditionEnroll && !absPick.fromFreshReserve && _isSelfExpeditionEligible(picked)) {
-      pickedAsExpedition = true;
+  let pickedByConfig = false;
+  let replaceExisting = false;
+
+  // 优先级 0：玩家手动【预约】（Zero-Model-Clear 按目标轨精确短路；在场约远征保留等待离场；穿透冷却/喘息/印记/剧情冷冻）
+  for (const { name, track } of _reserveEntries) {
+    if (_onlySwitchInHeavy && !_reserveSwitchNameSet.has(name)) continue;
+    const rel = _relMap[name];
+    if (!rel || rel.muted || rel.upstreamRelease || _blockedSet.has(name) || _retireNameSet.has(name)) continue;
+    const cur = _activeMap[name];
+    if (cur) {
+      if (cur.retiring) continue;
+      const alreadyOnTarget = track === '远征' ? cur.type === '远征' : cur.type !== '远征';
+      if (alreadyOnTarget) continue;
+      if (!_canReserveTrackFit(rel, track)) continue;
+      picked = rel;
+      pickedAsExpedition = track === '远征';
+      pickedByConfig = true;
+      replaceExisting = true;
+      break;
     }
-  } else if (canEnrollExpedition) {
-    picked = expeditionCands[0];
-    pickedAsExpedition = true;
-  } else if (canEnrollPresent2) {
-    picked = presentCands[0];
+    if (!_canReserveTrackFit(rel, track)) continue;
+    picked = rel;
+    pickedAsExpedition = track === '远征';
+    pickedByConfig = true;
+    break;
+  }
+
+  // 优先级 0.5：玩家【锁定】自动续演（仅次于手动预约；绕过路人门/好感门/冷却/喘息/印记，仍严守上游礼让、杀青余韵与屏蔽）
+  if (!picked && !_onlySwitchInHeavy && _lockedList.length > 0) {
+    for (const name of _lockedList) {
+      const rel = _relMap[name];
+      if (!rel || _activeMap[name] || rel.muted || rel.upstreamRelease || _blockedSet.has(name) || _retireNameSet.has(name)) continue;
+      if (rel.storyLatestArc && rel.storyLatestArc.inAfterglow) continue;
+      if (rel.present) {
+        if (_canReserveTrackFit(rel, '常规')) {
+          picked = rel;
+          pickedAsExpedition = false;
+          pickedByConfig = true;
+          break;
+        }
+        continue;
+      }
+      const canLockNormalAbsent = _occupiedNormalCount < _cfg.maxActive && _curAbsentInPool < _cfg.maxAbsentQuota;
+      const isLockExpCapable = _isSelfExpeditionEligible(rel)
+        || (_storyFrozenSet.has(rel.name) && Boolean(rel.storyLatestArc && !rel.storyLatestArc.storyRetired));
+      if (canLockNormalAbsent) {
+        picked = rel;
+        pickedAsExpedition = _canTryExpeditionEnroll && isLockExpCapable;
+        pickedByConfig = true;
+        break;
+      }
+      if (_canTryExpeditionEnroll && isLockExpCapable) {
+        picked = rel;
+        pickedAsExpedition = true;
+        pickedByConfig = true;
+        break;
+      }
+    }
+  }
+
+  // 优先级 1~4：自动入池（在场 0→1 > 远征多席预留剧情主角 > 常规离场 0→5 > 远征补位 > 在场 1→2）
+  if (!picked && !_onlySwitchInHeavy) {
+    const { presentCands, absentCands, expeditionCands } = _getEnrollCandidates();
+    const canEnrollPresent1 = _canTryNormalEnroll
+      && !_inPresentTeamGap
+      && presentCands.length > 0
+      && _curPresentInPool === 0;
+    const canEnrollPresent2 = _occupiedNormalCount < _cfg.maxActive
+      && !_inPresentTeamGap
+      && presentCands.length > 0
+      && _curPresentInPool >= 1
+      && _curPresentInPool < _cfg.maxPresentQuota;
+    const canEnrollAbsent = _occupiedNormalCount < _cfg.maxActive
+      && absentCands.length > 0
+      && _curAbsentInPool < _cfg.maxAbsentQuota;
+    const canEnrollExpedition = _canTryExpeditionEnroll && expeditionCands.length > 0;
+    const remainingExpSlots = Math.max(0, _effExpeditionQuota - _curExpeditionInPool);
+    const storyExpCand = canEnrollExpedition
+      ? (expeditionCands.find((r) => r.isStoryExpedition) || null)
+      : null;
+    // 远征扩容（2~3 席）且有剧情主角待位时，预留 1 席防常规核心升级把多个远征席抢光
+    const reserveExpSlotForStory = _effExpeditionQuota > 1 && Boolean(storyExpCand);
+
+    const pickAbsentCand = () => {
+      if (!absentCands.length) return { cand: null, fromFreshReserve: false };
+      const missingFresh = _cfg.absentFreshReserve - _curAbsentFreshCount;
+      const remainingAbsentSlots = _cfg.maxAbsentQuota - _curAbsentInPool;
+      const needFreshReserve = missingFresh > 0 && remainingAbsentSlots <= missingFresh;
+      if (needFreshReserve) {
+        const freshPool = absentCands.filter((r) => _isFreshCandidate(r) && r.passesPasserbyGate);
+        if (freshPool.length > 0) return { cand: freshPool[0], fromFreshReserve: true };
+      }
+      return { cand: absentCands[0], fromFreshReserve: false };
+    };
+
+    if (canEnrollPresent1) {
+      picked = presentCands[0];
+    } else if (reserveExpSlotForStory && remainingExpSlots > 1) {
+      picked = storyExpCand;
+      pickedAsExpedition = true;
+    } else if (canEnrollAbsent) {
+      const absPick = pickAbsentCand();
+      picked = absPick.cand;
+      if (
+        picked
+        && _canTryExpeditionEnroll
+        && !absPick.fromFreshReserve
+        && _isSelfExpeditionEligible(picked)
+        && !(reserveExpSlotForStory && remainingExpSlots <= 1)
+      ) {
+        pickedAsExpedition = true;
+      }
+    } else if (canEnrollExpedition) {
+      picked = expeditionCands[0];
+      pickedAsExpedition = true;
+    } else if (canEnrollPresent2) {
+      picked = presentCands[0];
+    }
   }
 
   if (picked) {
+    // 预约/锁定穿透清理：同步移除旧冷却与旧印记，并提取旧印记作为单轮前情接力
+    let imprintRelay = '';
+    if (pickedByConfig) {
+      const cdRawKey = _cooldownRawKeyMap[picked.name];
+      if (cdRawKey && !_cooldownCleanList.includes(cdRawKey)) {
+        _cooldownCleanList.push(cdRawKey);
+      }
+      const oldImp = _imprintMap[picked.name];
+      if (oldImp) {
+        const relayParts = [];
+        if (oldImp.fact) relayParts.push(`临别结果：${oldImp.fact}`);
+        if (oldImp.direction) relayParts.push(`后续方向：${oldImp.direction}`);
+        imprintRelay = relayParts.join('；');
+        if (!_imprintCleanList.includes(oldImp.rawKey)) {
+          _imprintCleanList.push(oldImp.rawKey);
+        }
+        // 已通过无条件清理腾出 1 席，若恰与满载淘汰键撞名则清空淘汰键防重复 remove
+        if (_imprintEvictKey === oldImp.rawKey) _imprintEvictKey = '';
+      }
+    }
+
     const suggestLoc = picked.present ? _worldLoc : picked.firstAssetLoc;
     const hasUnconsumedStoryArc = Boolean(
-      pickedAsExpedition
+      (pickedAsExpedition || pickedByConfig)
       && picked.storyLatestArc
       && picked.storyLatestArc.id
       && !_consumedStorySet.has(picked.storyLatestArc.id),
@@ -413,10 +543,12 @@ if (!_mainEventActive && !_isHeavyUpdateTurn && (_canTryNormalEnroll || _canTryE
       name: picked.name,
       present: picked.present,
       isExpedition: pickedAsExpedition,
+      replaceExisting,
       suggestType: pickedAsExpedition ? '远征' : picked.suggestType,
       suggestLoc,
       identity: picked.identity,
       hiddenBrief: _buildHiddenBrief(picked),
+      imprintRelay,
       storyArcId: hasUnconsumedStoryArc ? picked.storyLatestArc.id : '',
       storySummary: hasUnconsumedStoryArc && picked.storyLatestArc.ending
         ? (picked.storyLatestArc.title ? `「${picked.storyLatestArc.title}」${picked.storyLatestArc.ending}` : picked.storyLatestArc.ending)
@@ -440,7 +572,7 @@ if (
   const { presentCands } = _getEnrollCandidates();
   if (presentCands.length > 0) {
     const evictBase = _activeEntries.filter(
-      (e) => !e.present && !e.muted && e.type !== '远征' && !_dueAdvanceNameSet.has(e.name),
+      (e) => !e.present && !e.muted && e.type !== '远征' && !_dueAdvanceNameSet.has(e.name) && !_lockedSet.has(e.name),
     );
     const tier1 = evictBase
       .filter((e) => e.stage === 1 && e.known && !e.rel.contracted && Math.abs(e.rel.affection) < _cfg.evictProtectAffection)
@@ -467,7 +599,7 @@ if (
 
 // 在场挂念与重逢/久别演化/战后喘息互斥（A4 + I-7 + I-8；在场 2 席下按 orderIdx 稳定无状态单人轮换，每轮只亮 1 人防刷屏）
 const _presentKnownList = _activeEntries
-  .filter((e) => !e.retiring && !e.muted && e.present && e.known)
+  .filter((e) => !e.retiring && !e.muted && !_blockedSet.has(e.name) && !_reserveSwitchNameSet.has(e.name) && e.present && e.known)
   .sort((a, b) => a.rel.orderIdx - b.rel.orderIdx);
 const _presentGoalBeatTarget = _presentKnownList.length > 0
   ? _presentKnownList[Math.floor(_beatSlot / _cfg.presentGoalBeatFactor) % _presentKnownList.length]
@@ -483,6 +615,7 @@ const _showPresentGoalBeat = _showAmbientBeat
 // 6. 双条目真 +0 Token 门控、已解冻篇章防并发 Patch 与按需瘦身开关
 const _needInitRoot = !_hasRoot;
 const _needInitActive = _hasRoot && !_hasActiveObj;
+const _needInitVersion = _hasRoot && !_hasVersionProp;
 for (const u of _unfreezeList) {
   if (u.source !== 'story') continue;
   if (_needInitRoot) {
@@ -539,6 +672,6 @@ const _hasExpeditionWrite = _newEnrollList.some((c) => c.isExpedition) || _dueAd
 const _hasPresentExpeditionSync = _presentSyncList.some((c) => c.type === '远征');
 const _initPiggybackStoryIds = _needInitRoot
   ? _newEnrollList
-    .filter((c) => c.isExpedition && c.storyArcId && !_consumedStorySet.has(c.storyArcId))
+    .filter((c) => c.storyArcId && !_consumedStorySet.has(c.storyArcId))
     .map((c) => c.storyArcId)
   : [];

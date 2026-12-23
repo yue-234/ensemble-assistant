@@ -39,6 +39,56 @@ const _hasConsumedStoryArr = !!(
   && Array.isArray(_root['已解冻篇章'])
 );
 const _consumedStoryRaw = _hasConsumedStoryArr ? _root['已解冻篇章'] : [];
+const _hasVersionProp = _hasRoot && Object.prototype.hasOwnProperty.call(_root, '版本');
+const _configPropExists = _hasRoot && Object.prototype.hasOwnProperty.call(_root, '配置');
+const _hasConfigObj = !!(
+  _configPropExists
+  && _root['配置']
+  && typeof _root['配置'] === 'object'
+  && !Array.isArray(_root['配置'])
+);
+const _configRaw = _hasConfigObj ? _root['配置'] : {};
+
+// 0.2 解析玩家调度配置（实时过滤已从原卡删除或标为 _隐藏 的角色，不占用硬上限名额；优先级：删隐/上游 > 屏蔽 > 锁定）
+const _blockedSet = new Set();
+if (Array.isArray(_configRaw['屏蔽'])) {
+  for (const raw of _configRaw['屏蔽']) {
+    const name = _txt(raw).trim();
+    if (!name || _unsafeKeys.has(name) || _blockedSet.has(name)) continue;
+    if (_relRawTotal > 0 && !_relMap[name]) continue;
+    _blockedSet.add(name);
+    if (_blockedSet.size >= _cfg.maxBlockedChars) break;
+  }
+}
+
+const _lockedSet = new Set();
+const _lockedList = [];
+if (Array.isArray(_configRaw['锁定'])) {
+  for (const raw of _configRaw['锁定']) {
+    const name = _txt(raw).trim();
+    if (!name || _unsafeKeys.has(name) || _blockedSet.has(name) || _lockedSet.has(name)) continue;
+    if (_relRawTotal > 0 && !_relMap[name]) continue;
+    _lockedSet.add(name);
+    _lockedList.push(name);
+    if (_lockedList.length >= _cfg.maxLockedChars) break;
+  }
+}
+
+const _effExpeditionQuota = (() => {
+  const raw = _configRaw['远征上限'];
+  if (raw === undefined || raw === null || raw === '') return _cfg.maxExpeditionQuota;
+  const s = _txt(raw).trim();
+  if (!/^-?\d+(?:\.\d+)?$/.test(s)) return _cfg.maxExpeditionQuota;
+  return Math.min(_cfg.maxExpeditionQuotaCap, Math.max(1, Math.trunc(Number(s))));
+})();
+
+const _effMaxImprints = (() => {
+  const raw = _configRaw['印记上限'];
+  if (raw === undefined || raw === null || raw === '') return _cfg.maxImprints;
+  const s = _txt(raw).trim();
+  if (!/^-?\d+(?:\.\d+)?$/.test(s)) return _cfg.maxImprints;
+  return Math.min(_cfg.maxImprintsCap, Math.max(_cfg.minImprintsCap, Math.trunc(Number(s))));
+})();
 
 // 全量玩家消息回合计数（兼容记忆插件隐藏旧楼层，且保证首 roll 与 Swipe 重 roll 100% 一致）
 const _turnIndex = _userMsgs.length > 0 ? _userMsgs.length : Math.floor(_nonSysMsgCount / 2);
@@ -57,19 +107,20 @@ for (const [rawKey, rawRec] of Object.entries(_activeRaw)) {
   const name = _txt(rawKey).trim();
   const isDirtyKey = !name || rawKey !== name;
   const isInvalidRec = !rawRec || typeof rawRec !== 'object' || Array.isArray(rawRec);
+  const isRawExpedition = !isInvalidRec && _txt(rawRec['类型']).trim() === '远征';
   if (isDirtyKey || isInvalidRec) {
     _retireList.push(rawKey);
     if (!isDirtyKey && name) _retireNameSet.add(name);
-    _orphanRetireCount += 1;
+    if (!isRawExpedition) _orphanRetireCount += 1;
     continue;
   }
 
   const rel = _relMap[name] || null;
   if (!rel) {
-    // 当原卡关系列表正常存在、而该活跃角色已被删除或标为 _隐藏 时，自动移出释出名额
+    // 当原卡关系列表正常存在、而该活跃角色已被删除或标为 _隐藏 时，自动移出释出名额；远征孤儿不误扣常规席
     if (_relRawTotal > 0) {
       _retireList.push(rawKey);
-      _orphanRetireCount += 1;
+      if (!isRawExpedition) _orphanRetireCount += 1;
     }
     continue;
   }
@@ -155,8 +206,8 @@ for (const [rawKey, rawRec] of Object.entries(_activeRaw)) {
   _activeEntries.push(entry);
   if (isRetireDue) {
     _retireList.push(rawKey);
-    // 远征角色在场重逢收束释槽时不写退池冷却，避免次轮误触发全队在场喘息锁死其他随行队友
-    if (isNormalRetireDue && !(rel.present && type === '远征')) {
+    // 远征在场收束、已屏蔽或【锁定】角色正常结案退池时不写退池冷却（锁定同时免入印记防建删抖动），避免误触发全队喘息或阻碍次轮续演
+    if (isNormalRetireDue && !(rel.present && type === '远征') && !_lockedSet.has(name) && !_blockedSet.has(name)) {
       _cooldownAddList.push(entry);
       if (!rel.present && !known && (type === '远征' || rel.contracted || Math.abs(rel.affection) >= _cfg.imprintMinAffection)) {
         _imprintRawCands.push(entry);
@@ -168,6 +219,7 @@ for (const [rawKey, rawRec] of Object.entries(_activeRaw)) {
 // 0.5 退池冷却判定与惰性清理（离场维持天数或回合双轨；在场按天数且回合双达标+安全阀并计全队喘息期）
 const _cooldownRetiringSet = new Set(_cooldownAddList.map((e) => e.name));
 const _cooldownBlockedSet = new Set();
+const _cooldownRawKeyMap = Object.create(null);
 const _cooldownCleanList = [];
 let _inPresentTeamGap = _cooldownAddList.some((e) => e.present && e.type !== '远征');
 
@@ -219,7 +271,8 @@ for (const [rawKey, rawRec] of Object.entries(_cooldownRaw)) {
       _cooldownCleanList.push(rawKey);
     } else {
       _cooldownBlockedSet.add(name);
-      if (!_isPresentWindowReached(
+      _cooldownRawKeyMap[name] = rawKey;
+      if (!_blockedSet.has(name) && !_isPresentWindowReached(
         daysElapsed,
         turnsElapsed,
         _cfg.presentTeamGapDays,
@@ -240,5 +293,72 @@ for (const [rawKey, rawRec] of Object.entries(_cooldownRaw)) {
     _cooldownCleanList.push(rawKey);
   } else {
     _cooldownBlockedSet.add(name);
+    _cooldownRawKeyMap[name] = rawKey;
+  }
+}
+
+// 0.6 活跃池计数与 Zero-Model-Clear 有效预约/手动推进解析（跳过已达成或已失效旧键，防挤占 2 人硬上限）
+const _isFreshCandidate = (r) => !r.contracted && Math.abs(r.affection) < _cfg.freshMaxAffection;
+const _curActiveCount = _activeEntries.length;
+const _curExpeditionInPool = _activeEntries.filter((e) => e.type === '远征').length;
+const _occupiedNormalCount = (_curActiveCount - _curExpeditionInPool) + _orphanRetireCount;
+const _curPresentInPool = _activeEntries.filter((e) => e.present && e.type !== '远征').length;
+const _curAbsentInPool = _activeEntries.filter((e) => !e.present && e.type !== '远征').length;
+const _curAbsentFreshCount = _activeEntries.filter((e) => !e.present && e.type !== '远征' && _isFreshCandidate(e.rel)).length;
+const _canTryNormalEnroll = _occupiedNormalCount < _cfg.maxSoftActive;
+const _canTryExpeditionEnroll = _curExpeditionInPool < _effExpeditionQuota;
+
+const _canReserveTrackFit = (rel, track) => {
+  if (!rel || rel.muted || rel.upstreamRelease || _blockedSet.has(rel.name)) return false;
+  if (track === '远征') {
+    return !rel.present && _canTryExpeditionEnroll;
+  }
+  if (rel.present) {
+    return _curPresentInPool < _cfg.maxPresentQuota
+      && (_curPresentInPool === 0 ? _canTryNormalEnroll : _occupiedNormalCount < _cfg.maxActive);
+  }
+  return _occupiedNormalCount < _cfg.maxActive && _curAbsentInPool < _cfg.maxAbsentQuota;
+};
+
+const _reserveMap = Object.create(null);
+const _reserveEntries = [];
+if (_configRaw['预约'] && typeof _configRaw['预约'] === 'object' && !Array.isArray(_configRaw['预约'])) {
+  for (const [rawKey, rawTrack] of Object.entries(_configRaw['预约'])) {
+    const name = _txt(rawKey).trim();
+    const track = _txt(rawTrack).trim();
+    if (!name || _unsafeKeys.has(name) || _blockedSet.has(name) || _reserveMap[name]) continue;
+    if (track !== '常规' && track !== '远征') continue;
+    const rel = _relMap[name];
+    if (_relRawTotal > 0 && !rel) continue;
+    if (rel && (rel.muted || rel.upstreamRelease)) continue;
+    const cur = _activeMap[name];
+    if (cur && !cur.retiring) {
+      const alreadyOnTarget = track === '远征' ? cur.type === '远征' : cur.type !== '远征';
+      if (alreadyOnTarget) continue;
+    }
+    _reserveMap[name] = track;
+    _reserveEntries.push({ name, track });
+    if (_reserveEntries.length >= _cfg.maxReserveChars) break;
+  }
+}
+
+const _manualAdvanceMap = Object.create(null);
+let _manualAdvanceCount = 0;
+if (_configRaw['推进'] && typeof _configRaw['推进'] === 'object' && !Array.isArray(_configRaw['推进'])) {
+  for (const [rawKey, rawTurn] of Object.entries(_configRaw['推进'])) {
+    const name = _txt(rawKey).trim();
+    if (!name || _unsafeKeys.has(name) || _blockedSet.has(name) || _manualAdvanceMap[name] !== undefined) continue;
+    const cur = _activeMap[name];
+    if (!cur || cur.retiring || cur.muted || cur.present || cur.stage >= 4) continue;
+    const turnText = _txt(rawTurn).trim();
+    if (!/^\d+$/.test(turnText)) continue;
+    const reqTurn = Number(turnText);
+    if (!Number.isSafeInteger(reqTurn)) continue;
+    // 防删楼/回档连推（_turnIndex <= reqTurn）及幂等自失效（lastTurn > reqTurn）
+    if (_turnIndex <= reqTurn) continue;
+    if (cur.lastTurn !== null && cur.lastTurn > reqTurn) continue;
+    _manualAdvanceMap[name] = reqTurn;
+    _manualAdvanceCount += 1;
+    if (_manualAdvanceCount >= _cfg.maxManualAdvanceChars) break;
   }
 }

@@ -1,10 +1,14 @@
 <%_ if (_hasPlotOutput && _hasUpdateOutput) { %>
 <% } _%><%_ if (_hasUpdateOutput) { _%><群像状态更新协议>
 - `/事件/群像助手` 是 `/事件` 下的独立隐藏节点，本条目属于 `OTHER SPECIFIC REQUIREMENTS`，已获授权直接通过 `<UpdateVariable>` JSON Patch 创建与维护，未出现在 `<status_current_variables>` 时也照常执行，与其他已授权条目的变量更新并行生效、互不覆盖；严禁整块覆写 `/事件`，严禁向 `/关系列表` 写入自定义字段。
-<%_ if (_hasRoot && _hasActiveObj) {
+<%_ if (_hasRoot) {
   const _existingNames = _activeEntries.map((e) => e.name);
 _%>
-- 当前状态：`/事件/群像助手` 与 `/事件/群像助手/活跃` 已存在<% if (_existingNames.length) { %>（已有活跃角色：<%- _existingNames.join('、') %>）<% } %>；严禁再对 `/事件/群像助手` 或 `/事件/群像助手/活跃`<% if (_hasCooldownObj) { %>、`/事件/群像助手/冷却`<% } %><% if (_hasImprintObj && !_imprintRemoveContainer) { %>、`/事件/群像助手/印记`<% } %> 执行整块 `insert` 或 `replace`，只允许按下方指定子路径新增或更新具体角色与字段。
+<%_ if (_hasActiveObj) { _%>
+- 当前状态：`/事件/群像助手` 与 `/事件/群像助手/活跃` 已存在<% if (_existingNames.length) { %>（已有活跃角色：<%- _existingNames.join('、') %>）<% } %>；严禁再对 `/事件/群像助手` 或 `/事件/群像助手/活跃`<% if (_hasCooldownObj) { %>、`/事件/群像助手/冷却`<% } %><% if (_hasImprintObj && !_imprintRemoveContainer) { %>、`/事件/群像助手/印记`<% } %> 执行整块 `insert` 或 `replace`<% if (_configPropExists) { %>，且严禁修改、删除或覆写 `/事件/群像助手/配置`<% } %>，只允许按下方指定子路径新增或更新具体角色与字段。
+<%_ } else { _%>
+- 当前状态：`/事件/群像助手` 已存在；严禁再对 `/事件/群像助手`<% if (_hasCooldownObj) { %>、`/事件/群像助手/冷却`<% } %><% if (_hasImprintObj && !_imprintRemoveContainer) { %>、`/事件/群像助手/印记`<% } %> 执行整块 `insert` 或 `replace`<% if (_configPropExists) { %>，且严禁修改、删除或覆写 `/事件/群像助手/配置`<% } %>，只允许按下方指定子路径补建或更新。
+<%_ } _%>
 <%_ } _%>
 <%_ if (_hasGenOrAdvance) { _%>
 - 演进风格（温和生活感）：聚焦个人成长、手艺或生计推进、日常烦心事、小目标成败以及人际熟络或小摩擦；禁止无故制造突发惨剧、生死危机、反目成仇或永久退场。<% if (_hasExpeditionWrite) { %>类型为 `"远征"` 的角色允许在个人历练、跨区远行、追查要事与阶段波折上呈现更厚重的格局与阻力，但仍必须贴合角色原有实力与条件，禁止实力与地位凭空跃升或无故惨剧。<% } %>NPC 彼此间不发展暧昧或恋爱关系。
@@ -46,13 +50,18 @@ _%>
 _%>
 - 补建活跃容器：用 1 条 `<%- _activePropExists ? 'replace' : 'insert' %>` <% if (_activePropExists) { %>重建<% } else { %>创建<% } %> `/事件/群像助手/活跃`，将下方入池角色一并写入，不另写子路径插入；Patch 模板（替换 `<...>` 占位，<%- _enrollTypeHint %>）：`<%- _fmtPatch({ op: _activePropExists ? 'replace' : 'insert', path: '/事件/群像助手/活跃', value: _initActiveTpl }) %>`。
 <%_ } _%>
-<%_ if (_newEnrollList.length) { _%>
-- 本轮新入池起念（<% if (_needInitRoot) { %>直接并入上方单条 `insert /事件/群像助手` 的 `活跃` 内，不另写子路径 Patch<% } else if (_needInitActive) { %>直接并入上方单条 `<%- _activePropExists ? 'replace' : 'insert' %> /事件/群像助手/活跃` 内，不另写子路径 Patch<% } else { %>按下方各角色对应的子路径 `insert` 模板单独写入，严禁改为整块写入 `/事件/群像助手`<% } %>；对象键固定为 `类型`（<% if (_allEnrollExpedition) { %>已锁定 `"远征"`，不得改为其他类型<% } else { %><% if (_anyEnrollExpedition) { %>远征条目锁定 `"远征"`，其余<% } %>仅填 `"定居"` 或 `"流动"`：在当地拥有固定居所、店铺、工坊或任职机构的填 `"定居"`；外地来客、暂住旅店、随队同行或当前居无定所的都填 `"流动"`<% } %>）、`地点`、`阶段`（固定 `1`）、`目标`、`现状`、`上次推进日`（固定 `"<%- _currentDay || '当前世界日期' %>"`）、`上次推进轮`（固定 `<%- _turnIndex %>`）、`已获知`；起念贴合该角色自身性情与处境，避免泛化雷同）：
+<%_ if (_needInitVersion) { _%>
+- 补建版本键：用 1 条 `insert` 补写 `/事件/群像助手/版本`：`<%- _fmtPatch({ op: 'insert', path: '/事件/群像助手/版本', value: 1 }) %>`。
+<%_ } _%>
+<%_ if (_newEnrollList.length) {
+  const _anyEnrollReplace = _newEnrollList.some((c) => c.replaceExisting);
+_%>
+- 本轮新入池起念（<% if (_needInitRoot) { %>直接并入上方单条 `insert /事件/群像助手` 的 `活跃` 内，不另写子路径 Patch<% } else if (_needInitActive) { %>直接并入上方单条 `<%- _activePropExists ? 'replace' : 'insert' %> /事件/群像助手/活跃` 内，不另写子路径 Patch<% } else { %>按下方各角色对应的子路径 <% if (_anyEnrollReplace) { %>`insert` 或 `replace`<% } else { %>`insert`<% } %> 模板单独写入，严禁改为整块写入 `/事件/群像助手`<% } %>；对象键固定为 `类型`（<% if (_allEnrollExpedition) { %>已锁定 `"远征"`，不得改为其他类型<% } else { %><% if (_anyEnrollExpedition) { %>远征条目锁定 `"远征"`，其余<% } %>仅填 `"定居"` 或 `"流动"`：在当地拥有固定居所、店铺、工坊或任职机构的填 `"定居"`；外地来客、暂住旅店、随队同行或当前居无定所的都填 `"流动"`<% } %>）、`地点`、`阶段`（固定 `1`）、`目标`、`现状`、`上次推进日`（固定 `"<%- _currentDay || '当前世界日期' %>"`）、`上次推进轮`（固定 `<%- _turnIndex %>`）、`已获知`；起念贴合该角色自身性情与处境，避免泛化雷同）：
 <%_ _newEnrollList.forEach((c) => { _%>
 <%_ if (c.isExpedition) { _%>
-  * <%- c.name %>（`类型`：已锁定 `"远征"`｜参考 `地点`：<%- c.suggestLoc || '按上下文记忆填写当前真实地点' %>｜身份：<%- c.identity || '见人设' %><% if (c.hiddenBrief) { %>｜<%- c.hiddenBrief %><% } %><% if (c.storySummary) { %>｜前情底色：<%- c.storySummary %><% } %><% if (c.sameLocPeers && c.sameLocPeers.length) { %>｜同地活跃：<%- c.sameLocPeers.join('、') %><% } %>｜固定 `已获知`: `false`）：定 1 个属于该角色自己的、适合跨半月至数周分阶段推进的个人远行、历练、寻访或要务规划（贴合原有条件与现实能力，严守个人尺度）<% if (!_needInitRoot && !_needInitActive) { %>；Patch 模板（替换 `<...>` 占位，`类型` 已锁定为 `"远征"`，不得改写）：`<%- _fmtPatch({ op: 'insert', path: `/事件/群像助手/活跃/${_escPtr(c.name)}`, value: _buildEnrollRecTpl(c) }) %>`<% } %>。
+  * <%- c.name %>（`类型`：已锁定 `"远征"`｜参考 `地点`：<%- c.suggestLoc || '按上下文记忆填写当前真实地点' %>｜身份：<%- c.identity || '见人设' %><% if (c.hiddenBrief) { %>｜<%- c.hiddenBrief %><% } %><% if (c.storySummary) { %>｜前情底色：<%- c.storySummary %><% } %><% if (c.imprintRelay) { %>｜<%- c.imprintRelay %><% } %><% if (c.sameLocPeers && c.sameLocPeers.length) { %>｜同地活跃：<%- c.sameLocPeers.join('、') %><% } %>｜固定 `已获知`: `false`）：定 1 个属于该角色自己的、适合跨半月至数周分阶段推进的个人远行、历练、寻访或要务规划（贴合原有条件与现实能力，严守个人尺度）<% if (!_needInitRoot && !_needInitActive) { %>；Patch 模板（替换 `<...>` 占位，`类型` 已锁定为 `"远征"`，不得改写）：`<%- _fmtPatch({ op: c.replaceExisting ? 'replace' : 'insert', path: `/事件/群像助手/活跃/${_escPtr(c.name)}`, value: _buildEnrollRecTpl(c) }) %>`<% } %>。
 <%_ } else { _%>
-  * <%- c.name %>（<% if (c.suggestType) { %>参考 `类型`：<%- c.suggestType %>（以实际居住状态为准）<% } else { %>`类型`：按上述标准在 `"定居"` 与 `"流动"` 中二选一<% } %>｜参考 `地点`：<%- c.suggestLoc || '按上下文记忆填写当前真实地点' %>｜身份：<%- c.identity || '见人设' %><% if (c.hiddenBrief) { %>｜<%- c.hiddenBrief %><% } %><% if (c.sameLocPeers && c.sameLocPeers.length) { %>｜同地活跃：<%- c.sameLocPeers.join('、') %><% } %>｜固定 `已获知`: `<%- c.present ? 'true' : 'false' %>`）：定 1 个属于该角色自己的、适合跨数日（流动）或一两周（定居）分阶段展开的个人事务或生计规划，避免选当场或数小时内即可办完的零碎杂事（<% if (c.present) { %>在场同行角色应选可穿插在同行途中或停驻间隙推进的事务，不必刻意制造离队冲突；<% } %>仅写角色自身的手艺、生计、职守、人际或心愿等独立规划，不要用小队当前共同执行的委托、即时日程，或当地正在发生的突发案情与公共悬赏代替；可自然带一句与其他本地 NPC 的日常往来）<% if (!_needInitRoot && !_needInitActive) { %>；Patch 模板（替换 `<...>` 占位，`类型` 仅填 `"定居"` 或 `"流动"`）：`<%- _fmtPatch({ op: 'insert', path: `/事件/群像助手/活跃/${_escPtr(c.name)}`, value: _buildEnrollRecTpl(c) }) %>`<% } %>。
+  * <%- c.name %>（<% if (c.suggestType) { %>参考 `类型`：<%- c.suggestType %>（以实际居住状态为准）<% } else { %>`类型`：按上述标准在 `"定居"` 与 `"流动"` 中二选一<% } %>｜参考 `地点`：<%- c.suggestLoc || '按上下文记忆填写当前真实地点' %>｜身份：<%- c.identity || '见人设' %><% if (c.hiddenBrief) { %>｜<%- c.hiddenBrief %><% } %><% if (c.storySummary) { %>｜前情底色：<%- c.storySummary %><% } %><% if (c.imprintRelay) { %>｜<%- c.imprintRelay %><% } %><% if (c.sameLocPeers && c.sameLocPeers.length) { %>｜同地活跃：<%- c.sameLocPeers.join('、') %><% } %>｜固定 `已获知`: `<%- c.present ? 'true' : 'false' %>`）：定 1 个属于该角色自己的、适合跨数日（流动）或一两周（定居）分阶段展开的个人事务或生计规划，避免选当场或数小时内即可办完的零碎杂事（<% if (c.present) { %>在场同行角色应选可穿插在同行途中或停驻间隙推进的事务，不必刻意制造离队冲突；<% } %>仅写角色自身的手艺、生计、职守、人际或心愿等独立规划，不要用小队当前共同执行的委托、即时日程，或当地正在发生的突发案情与公共悬赏代替；可自然带一句与其他本地 NPC 的日常往来）<% if (!_needInitRoot && !_needInitActive) { %>；Patch 模板（替换 `<...>` 占位，`类型` 仅填 `"定居"` 或 `"流动"`）：`<%- _fmtPatch({ op: c.replaceExisting ? 'replace' : 'insert', path: `/事件/群像助手/活跃/${_escPtr(c.name)}`, value: _buildEnrollRecTpl(c) }) %>`<% } %>。
 <%_ } _%>
 <%_ }); _%>
 <%_ } _%>
@@ -60,12 +69,13 @@ _%>
   const _hasDayAdv = _dueAdvanceList.some((c) => c.advanceMode === 'day');
   const _hasTurnEarlyAdv = _dueAdvanceList.some((c) => c.advanceMode === 'turn_early');
   const _hasNoDateAdv = _dueAdvanceList.some((c) => c.advanceMode === 'turn_only' || c.advanceMode === 'legacy_null');
+  const _hasManualAdv = _dueAdvanceList.some((c) => c.advanceMode === 'manual');
 _%>
-- 本轮离场到期推进（以下离场角色已满周期，即使正文未描写也静默推进，并将 `已获知` 置为 `false`）：
+- 本轮离场到期推进（以下离场角色已满周期<% if (_hasManualAdv) { %>或已指定提前推进<% } %>，即使正文未描写也静默推进，并将 `已获知` 置为 `false`）：
 <%_ if (_hasDayAdv) { _%>
-  · 推进尺度：至少推进至所标阶段，必须符合已过时长与角色身份人脉；仅当已过天数明显超出该事务合理耗时、或核心依赖的公共事态已在正文结束时，才能多进 1 格或直接置为 `4` 结案，否则按所标阶段稳步推进；原本短期内就该有结果的事务不能跨数日仍停在最初动作，应按角色身份与渠道转入后续交涉、处置、结果落定，或沿原目标同一事务脉络深化转折，禁止跳往毫不相干的新事务，已脱离原主线时直接置为 `4` 结案；推进与应对阻力的方式贴合该角色固有性情<% if (_hasTurnEarlyAdv) { %>；高密度回合提前触发项仅推进至所标阶段且不要额外跳阶，进展不超出已过天数<% } %><% if (_hasNoDateAdv) { %>；无可用日期项按局部尺度仅推进至所标阶段<% } %>。
+  · 推进尺度：至少推进至所标阶段，必须符合已过时长与角色身份人脉；仅当已过天数明显超出该事务合理耗时、或核心依赖的公共事态已在正文结束时，才能多进 1 格或直接置为 `4` 结案，否则按所标阶段稳步推进；原本短期内就该有结果的事务不能跨数日仍停在最初动作，应按角色身份与渠道转入后续交涉、处置、结果落定，或沿原目标同一事务脉络深化转折，禁止跳往毫不相干的新事务，已脱离原主线时直接置为 `4` 结案；推进与应对阻力的方式贴合该角色固有性情<% if (_hasTurnEarlyAdv) { %>；高密度回合提前触发项仅推进至所标阶段且不要额外跳阶，进展不超出已过天数<% } %><% if (_hasNoDateAdv) { %>；无可用日期项按局部尺度仅推进至所标阶段<% } %><% if (_hasManualAdv) { %>；手动推进项按实际已过天数或局部尺度仅推进至所标阶段且不要额外跳阶<% } %>。
 <%_ } else { _%>
-  · 推进尺度：按所标阶段稳步推进一格且不要额外跳阶，必须符合实际时长与角色身份、人脉及渠道，推进后续交涉、处置、结果落定或沿原目标同一脉络深化转折，禁止跳往毫不相干的新事务；推进与应对阻力的方式贴合该角色固有性情<% if (_hasTurnEarlyAdv) { %>；高密度回合提前触发项进展不超出已过天数<% } %><% if (_hasNoDateAdv) { %>；无可用日期项按局部尺度推进<% } %>。
+  · 推进尺度：按所标阶段稳步推进一格且不要额外跳阶，必须符合实际时长与角色身份、人脉及渠道，推进后续交涉、处置、结果落定或沿原目标同一脉络深化转折，禁止跳往毫不相干的新事务；推进与应对阻力的方式贴合该角色固有性情<% if (_hasTurnEarlyAdv) { %>；高密度回合提前触发项进展不超出已过天数<% } %><% if (_hasNoDateAdv) { %>；无可用日期项按局部尺度推进<% } %><% if (_hasManualAdv) { %>；手动推进项按实际已过天数或局部尺度推进<% } %>。
 <%_ } _%>
   · 写入方式：对已有标准键按子路径一律用 `replace`（仅当旧存档确实缺失该键时才用 `insert`）更新 `阶段`/`目标`（仅限同一脉络顺延微调，≤20字）/`现状`（跨日阶段结果，≤30字）/`地点`/`上次推进日`/`上次推进轮`（填 `<%- _turnIndex %>`）与 `已获知: false`。
 <%_ _dueAdvanceList.forEach((c) => { _%>

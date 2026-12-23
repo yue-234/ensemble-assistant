@@ -75,8 +75,31 @@ const _storyFrozenSet = new Set();
 const _piggybackConsumeIds = [];
 const _unfreezeCands = [];
 
+// 预约/锁定穿透目标防双写：仅当本轮未受主事件阻断且槽位确实可容纳时，才跳过久别演化改由入池接力承接；槽满时照常放行演化防卡死
+const _isConfigPenetratingEnroll = (rel) => {
+  if (_mainEventActive || !rel || _blockedSet.has(rel.name) || rel.muted || rel.upstreamRelease || _activeMap[rel.name] || _retireNameSet.has(rel.name)) {
+    return false;
+  }
+  const resTrack = _reserveMap[rel.name];
+  if (resTrack && !(rel.present && resTrack === '远征') && _canReserveTrackFit(rel, resTrack)) {
+    return true;
+  }
+  if (_lockedSet.has(rel.name)) {
+    if (rel.storyLatestArc && rel.storyLatestArc.inAfterglow) return false;
+    return _canReserveTrackFit(rel, '常规');
+  }
+  return false;
+};
+
 for (const imp of _imprintEntries) {
-  if (imp.rel && imp.rel.present && !imp.rel.muted && !_activeMap[imp.name]) {
+  if (
+    imp.rel
+    && imp.rel.present
+    && !imp.rel.muted
+    && !_blockedSet.has(imp.name)
+    && !_activeMap[imp.name]
+    && !_isConfigPenetratingEnroll(imp.rel)
+  ) {
     _unfreezeCands.push({
       source: 'imprint',
       rawKey: imp.rawKey,
@@ -116,7 +139,7 @@ for (const r of _relList) {
     ? (arc.days < _cfg.storyUnfreezeMinDays)
     : (arc.hasClosedMsg && arc.msgDelta < _cfg.recentMentionWindow);
   if (reachedSpan) {
-    if (!r.muted) {
+    if (!r.muted && !_blockedSet.has(r.name) && !_isConfigPenetratingEnroll(r)) {
       _unfreezeCands.push({
         source: 'story',
         arcId: arc.id,
@@ -161,9 +184,9 @@ for (const impName of _unfreezeImprintNameSet) {
 
 // 本地 印记 入柜限流、满载淘汰与空壳清理（仅计有效未清理条目）
 const _validImprintCount = _imprintEntries.length;
-const _imprintAddLimit = (!_hasImprintObj || _validImprintCount >= _cfg.maxImprints)
+const _imprintAddLimit = (!_hasImprintObj || _validImprintCount >= _effMaxImprints)
   ? 1
-  : Math.min(2, _cfg.maxImprints - _validImprintCount);
+  : Math.min(2, _effMaxImprints - _validImprintCount);
 const _imprintAddCands = _imprintRawCands
   .slice()
   .sort((a, b) => {
@@ -203,7 +226,7 @@ for (let i = _imprintCleanList.length - 1; i >= 0; i -= 1) {
   if (_imprintAddNameSet.has(_imprintCleanList[i])) _imprintCleanList.splice(i, 1);
 }
 let _imprintEvictKey = '';
-if (_hasImprintObj && _imprintAddCands.length > 0 && _validImprintCount >= _cfg.maxImprints) {
+if (_hasImprintObj && _imprintAddCands.length > 0 && _validImprintCount >= _effMaxImprints) {
   const evictPool = _imprintEntries
     .filter((e) => !_unfreezeImprintNameSet.has(e.name) && !_imprintAddNameSet.has(e.name))
     .sort((a, b) => {

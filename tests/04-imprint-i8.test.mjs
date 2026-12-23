@@ -163,27 +163,31 @@ test('46. I-8 本地印记首次建键限流（!_hasImprintObj）与畸形重建
   assert.deepEqual(Object.keys(pMalformed[0].value), ['高优甲']);
 });
 
-test('47. I-8 本地印记满 10 条淘汰顺位与有效条目计数防脏键误踢', () => {
+test('47. I-8 本地印记默认满 100 条淘汰顺位与有效条目计数防脏键误踢', () => {
   const mkFull = ({ dirtyExtra = false } = {}) => {
     const rels = {
       新入柜甲: { 在场: false, 命定契约: true, 好感度: 80, 身份: '剑圣' },
       新入柜乙: { 在场: false, 好感度: 70, 身份: '炼金师' },
     };
     const imprints = {};
-    const count = dirtyExtra ? 9 : 10;
+    const count = dirtyExtra ? 99 : 100;
     for (let i = 1; i <= count; i += 1) {
       const k = `印记${i}`;
-      // 印记1~8 契约或高好感；印记9 非契约好感 35 日 4月5日；印记10 非契约好感 35 日 4月1日（最旧低优先应被淘汰）
+      // 印记1~98 契约或高好感；印记99 非契约好感 35 日 4月25日；印记100 非契约好感 35 日 1月01日（最旧低优先应被淘汰）
       rels[k] = {
         在场: false,
-        命定契约: i <= 6,
-        好感度: i >= 9 ? 35 : 50 + i,
+        命定契约: i <= 50,
+        好感度: i >= 99 ? 35 : 50 + (i % 40),
         身份: '旅人',
       };
+      const mo = 1 + Math.floor((i - 1) / 25);
+      const dy = 2 + ((i - 1) % 25);
       imprints[k] = {
         事: `完成事${i}`,
         向: `前往向${i}`,
-        日: i === 10 ? '复兴纪元488年-4月-1日' : `复兴纪元488年-4月-${String(i + 2).padStart(2, '0')}日`,
+        日: i === 100
+          ? '复兴纪元488年-1月-01日'
+          : `复兴纪元488年-${mo}月-${String(dy).padStart(2, '0')}日`,
       };
     }
     if (dirtyExtra) imprints['无效脏键'] = null;
@@ -206,17 +210,17 @@ test('47. I-8 本地印记满 10 条淘汰顺位与有效条目计数防脏键�
     });
   };
 
-  // 1) 真实满 10 条：限流 1 人入柜，并精准选出最旧低优先非契约「印记10」附带 remove
+  // 1) 真实满 100 条：限流 1 人入柜，并精准选出最旧低优先非契约「印记100」附带 remove
   const fullPatches = extractJsonPatches(mkFull().update).filter((p) => p.path.startsWith('/事件/群像助手/印记/'));
   assert.ok(fullPatches.some((p) => p.op === 'insert' && p.path === '/事件/群像助手/印记/新入柜甲'));
   assert.ok(!fullPatches.some((p) => p.path === '/事件/群像助手/印记/新入柜乙'));
-  assert.ok(fullPatches.some((p) => p.op === 'remove' && p.path === '/事件/群像助手/印记/印记10'));
+  assert.ok(fullPatches.some((p) => p.op === 'remove' && p.path === '/事件/群像助手/印记/印记100'));
 
-  // 2) 9 条有效 + 1 条脏键：实际有效计数 9 < 10，只清理脏键，绝不误淘汰有效印记
+  // 2) 99 条有效 + 1 条脏键：实际有效计数 99 < 100，只清理脏键，绝不误淘汰有效印记
   const dirtyPatches = extractJsonPatches(mkFull({ dirtyExtra: true }).update).filter((p) => p.path.startsWith('/事件/群像助手/印记/'));
   assert.ok(dirtyPatches.some((p) => p.op === 'insert' && p.path === '/事件/群像助手/印记/新入柜甲'));
   assert.ok(dirtyPatches.some((p) => p.op === 'remove' && p.path === '/事件/群像助手/印记/无效脏键'));
-  assert.ok(!dirtyPatches.some((p) => p.op === 'remove' && p.path === '/事件/群像助手/印记/印记9'));
+  assert.ok(!dirtyPatches.some((p) => p.op === 'remove' && p.path === '/事件/群像助手/印记/印记99'));
 });
 
 test('48. I-8 本地印记冻结屏蔽入池 + 重逢 4 档抽象 spanHint + 前台 2 人共享上限与战斗静默', () => {
