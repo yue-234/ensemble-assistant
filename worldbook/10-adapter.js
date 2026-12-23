@@ -371,6 +371,16 @@ const _buildHiddenBrief = (rel) => {
   return parts.join('｜');
 };
 
+const _buildPeerHiddenBriefs = (peers) => {
+  if (!Array.isArray(peers) || !peers.length) return [];
+  const out = [];
+  for (const p of peers) {
+    const brief = _buildHiddenBrief(p);
+    if (brief) out.push(`${p.name}（${brief}）`);
+  }
+  return out;
+};
+
 const _lastIndexOfAny = (text, tokens) => {
   let maxIdx = -1;
   for (const t of tokens) {

@@ -97,7 +97,89 @@ const _isSameArea = (locA, locB) => {
   return Boolean(regA && regB && regA === regB);
 };
 
-// 前台焦点严格互斥：仅在安全据点闲暇轮亮起，不与重逢/I-8/战后/挂念/主线/100档/战斗/终局/重载更新轮抢戏
+// 组级传信评估器（RT3-3 / W2-8）：严格复用 _cfg.rumorPublicAffection(40)，署名优先契约 > 非敌对最高好感
+const _evalRumorGroup = (e) => {
+  const groupAbsent = [e.rel, ...e.peers].filter((m) => m && !m.present && !m.muted && !m.upstreamRelease);
+  if (!groupAbsent.length) return null;
+  const hasContractedMember = groupAbsent.some((m) => m.contracted);
+  const isHighFriend = hasContractedMember || groupAbsent.some((m) => m.affection >= _cfg.rumorPublicAffection);
+  const isRival = !isHighFriend && groupAbsent.some((m) => !m.contracted && m.affection <= -_cfg.rumorPublicAffection);
+  const maxAbsAffection = groupAbsent.reduce((mx, m) => Math.max(mx, Math.abs(m.affection)), 0);
+  const friendlyPool = groupAbsent.filter((m) => m.contracted || m.affection >= 0);
+  const senderPool = friendlyPool.length ? friendlyPool : groupAbsent;
+  const sortedSenders = senderPool.slice().sort((a, b) => {
+    if (a.contracted !== b.contracted) return a.contracted ? -1 : 1;
+    if (b.affection !== a.affection) return b.affection - a.affection;
+    return a.orderIdx - b.orderIdx;
+  });
+  const mailSender = sortedSenders[0] || e.rel;
+  let tier = '';
+  if (isHighFriend && e.stage >= 3) {
+    tier = 'public';
+  } else if (e.type === '远征' && e.stage >= 3) {
+    tier = 'trace';
+  } else if (isRival && e.stage >= 4) {
+    tier = 'trace';
+  } else if (!isHighFriend && !isRival && e.stage >= 4 && _isSameArea(e.loc, _worldLoc)) {
+    tier = 'trace';
+  }
+  if (!tier) return null;
+  return {
+    ...e,
+    tier,
+    groupAbsent,
+    hasContractedMember,
+    maxAbsAffection,
+    mailSender,
+    peerHiddenBriefs: _buildPeerHiddenBriefs(e.peers),
+    withReunion: false,
+  };
+};
+
+// 期待汇合软信号（无状态 12 轮窗口，maxRendezvousPerTurn = 1；让位于战斗/终局/主线/100档/重逢/同行先返/解冻/战后喘息）
+const _canTriggerReunion = !_inCombat
+  && !_storyClimaxQuiet
+  && !_mainEventActive
+  && !_bondIs100Active
+  && _revealList.length === 0
+  && _peerReturnRevealList.length === 0
+  && _unfreezeList.length === 0
+  && !_showPostCombatBreather;
+
+const _reunionTarget = (() => {
+  if (!_canTriggerReunion) return null;
+  const cands = [];
+  for (const e of _activeEntries) {
+    const reqTurn = _reunionMap[e.name];
+    if (reqTurn === undefined) continue;
+    if (_reserveSwitchNameSet.has(e.name)) continue;
+    // W2-11：同槽已合并发过传信并置 已获知: true 后，在 12 轮窗口内抑制重复催促（严格 > reqTurn，防同轮前置传闻与 0>=0 误杀）
+    if (_hasValidRumorTurn && _parsedLastRumorTurn > reqTurn && e.known) continue;
+    const groupAbsent = [e.rel, ...e.peers].filter((m) => m && !m.present && !m.muted && !m.upstreamRelease);
+    const hasContractedMember = groupAbsent.some((m) => m.contracted);
+    const maxAbsAffection = groupAbsent.reduce((mx, m) => Math.max(mx, Math.abs(m.affection)), 0);
+    cands.push({
+      ...e,
+      reqTurn,
+      hasContractedMember,
+      maxAbsAffection,
+      peerHiddenBriefs: _buildPeerHiddenBriefs(e.peers),
+    });
+  }
+  if (!cands.length) return null;
+  cands.sort((a, b) => {
+    const aHighStage = a.stage >= 3 ? 1 : 0;
+    const bHighStage = b.stage >= 3 ? 1 : 0;
+    if (aHighStage !== bHighStage) return bHighStage - aHighStage;
+    if (a.reqTurn !== b.reqTurn) return a.reqTurn - b.reqTurn;
+    if (a.hasContractedMember !== b.hasContractedMember) return a.hasContractedMember ? -1 : 1;
+    if (b.maxAbsAffection !== a.maxAbsAffection) return b.maxAbsAffection - a.maxAbsAffection;
+    return a.rel.orderIdx - b.rel.orderIdx;
+  });
+  return cands.slice(0, _cfg.maxRendezvousPerTurn)[0] || null;
+})();
+
+// 前台焦点严格互斥：仅在安全据点闲暇轮亮起，不与重逢/同行先返/I-8/战后/挂念/主线/100档/战斗/终局/重载更新轮抢戏
 const _canTriggerRumor = !_inCombat
   && !_storyClimaxQuiet
   && !_mainEventActive
@@ -105,30 +187,46 @@ const _canTriggerRumor = !_inCombat
   && !_isRumorIsolatedLoc
   && !_rumorCooldownBlocked
   && _revealList.length === 0
+  && _peerReturnRevealList.length === 0
   && _unfreezeList.length === 0
   && !_showPostCombatBreather
   && !_showPresentGoalBeat
   && !_isHeavyUpdateTurn;
 
+let _reunionMergedIntoRumor = false;
 const _rumorTarget = (() => {
+  if (_reunionTarget) {
+    // 同一槽同时满足传信条件时合并为 1 条带汇合意向的传信；不同槽则由 _reunionTarget 优先并压制传信
+    if (
+      _canTriggerRumor
+      && !_reunionTarget.known
+      && !_dueAdvanceNameSet.has(_reunionTarget.name)
+      && !_reserveSwitchNameSet.has(_reunionTarget.name)
+    ) {
+      const merged = _evalRumorGroup(_reunionTarget);
+      if (merged) {
+        _reunionMergedIntoRumor = true;
+        return { ...merged, withReunion: true };
+      }
+    }
+    return null;
+  }
   if (!_canTriggerRumor) return null;
   const cands = [];
   for (const e of _activeEntries) {
-    if (e.retiring || e.muted || e.present || e.known || _blockedSet.has(e.name) || _dueAdvanceNameSet.has(e.name) || _reserveSwitchNameSet.has(e.name)) continue;
-    const isHighFriend = e.rel.contracted || e.rel.affection >= _cfg.rumorPublicAffection;
-    const isRival = !e.rel.contracted && e.rel.affection <= -_cfg.rumorPublicAffection;
-    let tier = '';
-    if (isHighFriend && e.stage >= 3) {
-      tier = 'public';
-    } else if (e.type === '远征' && e.stage >= 3) {
-      tier = 'trace';
-    } else if (isRival && e.stage >= 4) {
-      tier = 'trace';
-    } else if (!isHighFriend && !isRival && e.stage >= 4 && _isSameArea(e.loc, _worldLoc)) {
-      tier = 'trace';
-    }
-    if (!tier) continue;
-    cands.push({ ...e, tier });
+    // W2-10：传信准入严格绑定领衔 !_dueAdvanceNameSet / !_reserveSwitchNameSet，防 已获知 相反双写
+    if (
+      e.retiring
+      || e.muted
+      || e.present
+      || e.known
+      || _blockedSet.has(e.name)
+      || _dueAdvanceNameSet.has(e.name)
+      || _reserveSwitchNameSet.has(e.name)
+    ) continue;
+    const evaluated = _evalRumorGroup(e);
+    if (!evaluated) continue;
+    cands.push(evaluated);
   }
   if (!cands.length) return null;
   cands.sort((a, b) => {
@@ -138,9 +236,8 @@ const _rumorTarget = (() => {
     const bExp4 = b.stage >= 4 && b.type === '远征';
     if (aExp4 !== bExp4) return aExp4 ? -1 : 1;
     if (a.tier !== b.tier) return a.tier === 'public' ? -1 : 1;
-    if (a.rel.contracted !== b.rel.contracted) return a.rel.contracted ? -1 : 1;
-    const absDiff = Math.abs(b.rel.affection) - Math.abs(a.rel.affection);
-    if (absDiff !== 0) return absDiff;
+    if (a.hasContractedMember !== b.hasContractedMember) return a.hasContractedMember ? -1 : 1;
+    if (b.maxAbsAffection !== a.maxAbsAffection) return b.maxAbsAffection - a.maxAbsAffection;
     const aEl = a.isClockUnusable ? -1 : a.elapsed;
     const bEl = b.isClockUnusable ? -1 : b.elapsed;
     if (bEl !== aEl) return bEl - aEl;
@@ -163,19 +260,47 @@ const _rumorCooldownPatch = _rumorTarget
   }
   : null;
 
-// 双条目最终真 +0 Token 总闸收口
+// 无状态低频分流拍位（_beatSlot % 4 === 1，每 12 轮 1 次，与在场挂念偶数拍位永不撞车，且全量互斥含重载更新轮）
+const _showSplitBeat = !_inCombat
+  && !_storyClimaxQuiet
+  && !_mainEventActive
+  && !_bondIs100Active
+  && _effSplitThreshold > 0
+  && _presentCount >= _effSplitThreshold
+  && _splittableCount >= 1
+  && _beatHit
+  && (_beatSlot % _cfg.splitBeatMod === _cfg.splitBeatRem)
+  && _revealList.length === 0
+  && _peerReturnRevealList.length === 0
+  && _unfreezeList.length === 0
+  && !_showPostCombatBreather
+  && !_isHeavyUpdateTurn
+  && !_rumorTarget
+  && !_reunionTarget;
+
+const _standaloneReunionTarget = (_reunionTarget && !_reunionMergedIntoRumor) ? _reunionTarget : null;
+// R3 §2.6：_reunionTarget 生效时压制普通群像基调与在场手头挂念，防双节拍并发抢戏
+const _effShowAmbientBeat = _showAmbientBeat && !_reunionTarget;
+const _effShowPresentGoalBeat = _showPresentGoalBeat && !_reunionTarget;
+
+// 双条目最终真 +0 Token 总闸收口（与模板渲染分支 1-to-1 同源，严禁模板内二次过滤输出空壳）
 const _hasPlotOutput = !_inCombat && !_storyClimaxQuiet && _emitPlot && (
   _revealList.length > 0
+  || _peerReturnRevealList.length > 0
   || _unfreezeList.length > 0
-  || _showAmbientBeat
+  || _effShowAmbientBeat
   || _showPostCombatBreather
+  || _showSplitBeat
   || Boolean(_rumorTarget)
+  || Boolean(_standaloneReunionTarget)
 );
 const _hasUpdateOutput = !_inCombat && !_storyClimaxQuiet && _emitUpdate && (
   _newEnrollList.length > 0
   || _dueAdvanceList.length > 0
   || _presentSyncList.length > 0
   || _conditionalRevealList.length > 0
+  || _peerReturnRevealList.length > 0
+  || _peerUncondCleanList.length > 0
   || _retireList.length > 0
   || _imprintAddCands.length > 0
   || _unfreezeList.length > 0

@@ -90,11 +90,20 @@ const _effMaxImprints = (() => {
   return Math.min(_cfg.maxImprintsCap, Math.max(_cfg.minImprintsCap, Math.trunc(Number(s))));
 })();
 
+const _effSplitThreshold = (() => {
+  const raw = _configRaw['随行阈值'];
+  if (typeof raw !== 'number' || !Number.isInteger(raw)) return _cfg.splitThresholdDefault;
+  if (raw === 0 || (raw >= _cfg.splitThresholdMin && raw <= _cfg.splitThresholdMax)) return raw;
+  return _cfg.splitThresholdDefault;
+})();
+
 // 全量玩家消息回合计数（兼容记忆插件隐藏旧楼层，且保证首 roll 与 Swipe 重 roll 100% 一致）
 const _turnIndex = _userMsgs.length > 0 ? _userMsgs.length : Math.floor(_nonSysMsgCount / 2);
 
 const _activeMap = Object.create(null);
 const _activeEntries = [];
+const _peerOwnerMap = Object.create(null);
+const _activeMemberMap = Object.create(null);
 const _retireList = [];
 const _retireNameSet = new Set();
 const _cooldownAddList = [];
@@ -102,6 +111,7 @@ const _imprintRawCands = [];
 let _orphanRetireCount = 0;
 let _legacyNullRetireCount = 0;
 
+// Pass 1：先登记全部合法领衔活跃槽，确保独立活跃槽永远优先于同行挂载
 for (const [rawKey, rawRec] of Object.entries(_activeRaw)) {
   if (_unsafeKeys.has(rawKey)) continue;
   const name = _txt(rawKey).trim();
@@ -154,31 +164,6 @@ for (const [rawKey, rawRec] of Object.entries(_activeRaw)) {
     : 1;
   const nextStage = Math.min(4, stage + advanceSteps);
 
-  const retireStaleDays = type === '远征'
-    ? _cfg.expeditionRetireStaleDays
-    : (rel.contracted
-      ? _cfg.contractedRetireStaleDays
-      : (type === '流动' ? _cfg.mobileRetireStaleDays : _cfg.settledRetireStaleDays));
-  const retireStaleTurns = type === '远征'
-    ? _cfg.expeditionRetireStaleTurns
-    : (rel.contracted
-      ? _cfg.contractedRetireStaleTurns
-      : (type === '流动' ? _cfg.mobileRetireStaleTurns : _cfg.settledRetireStaleTurns));
-  const isUpstreamRelease = rel.upstreamRelease;
-  const isDayRetireDue = !isClockUnusable && elapsed >= retireStaleDays;
-  const isTurnCountRetireDue = isClockUnusable && !rel.present && turnsElapsed !== null && turnsElapsed >= retireStaleTurns;
-  const canLegacyNullRetire = !rel.muted
-    && stage >= 4
-    && !known
-    && isClockUnusable
-    && !rel.present
-    && turnsElapsed === null
-    && _legacyNullRetireCount < _cfg.legacyNullRetirePerTurn;
-  if (canLegacyNullRetire) _legacyNullRetireCount += 1;
-  const isNormalRetireDue = !rel.muted && stage >= 4 && (known || isDayRetireDue || isTurnCountRetireDue || canLegacyNullRetire);
-  const isRetireDue = isUpstreamRelease || isNormalRetireDue;
-  const stalePresent = !rel.muted && !isRetireDue && rel.present && known && stage < 4
-    && !isClockUnusable && elapsed >= _cfg.presentStaleDays;
   const entry = {
     rawKey,
     name,
@@ -199,17 +184,133 @@ for (const [rawKey, rawRec] of Object.entries(_activeRaw)) {
     isClockUnusable,
     known,
     elapsed,
-    retiring: isRetireDue,
-    stalePresent,
+    hasRawPeersProp: Object.prototype.hasOwnProperty.call(rawRec, '同行'),
+    rawPeers: rawRec['同行'],
+    peers: [],
+    peerNames: [],
+    needsUncondPeerClean: false,
+    hasContractedMember: rel.contracted,
+    hasProtectedMember: rel.contracted || Math.abs(rel.affection) >= _cfg.evictProtectAffection,
+    hasImprintQualMember: type === '远征' || rel.contracted || Math.abs(rel.affection) >= _cfg.imprintMinAffection,
+    hasLockedMember: _lockedSet.has(name),
+    maxAbsAffection: Math.abs(rel.affection),
+    retiring: false,
+    stalePresent: false,
+    unbindPeersOnReveal: false,
   };
   _activeMap[name] = entry;
+  _activeMemberMap[name] = entry;
   _activeEntries.push(entry);
+}
+
+// Pass 2：按领衔顺序确定性清洗 同行，派生 _peerOwnerMap / _activeMemberMap 与组级待遇（超期档、保护、印记）
+for (const entry of _activeEntries) {
+  const validPeers = [];
+  const validPeerNames = [];
+  let needsUncondPeerClean = false;
+
+  if (entry.hasRawPeersProp) {
+    if (!Array.isArray(entry.rawPeers)) {
+      needsUncondPeerClean = true;
+    } else {
+      if (entry.rawPeers.length === 0) needsUncondPeerClean = true;
+      for (const rawItem of entry.rawPeers) {
+        if (typeof rawItem !== 'string') {
+          needsUncondPeerClean = true;
+          continue;
+        }
+        const pName = rawItem.trim();
+        if (!pName || rawItem !== pName || _unsafeKeys.has(pName)) {
+          needsUncondPeerClean = true;
+          continue;
+        }
+        if (pName === entry.name || _activeMap[pName] || _peerOwnerMap[pName]) {
+          needsUncondPeerClean = true;
+          continue;
+        }
+        const pRel = _relMap[pName] || null;
+        if ((_relRawTotal > 0 && !pRel) || _blockedSet.has(pName) || (pRel && pRel.upstreamRelease)) {
+          needsUncondPeerClean = true;
+          continue;
+        }
+        if (validPeerNames.length >= _cfg.maxPeersPerSlot) {
+          needsUncondPeerClean = true;
+          continue;
+        }
+        validPeerNames.push(pName);
+        if (pRel) validPeers.push(pRel);
+        _peerOwnerMap[pName] = entry.name;
+        _activeMemberMap[pName] = entry;
+      }
+    }
+  }
+
+  entry.peers = validPeers;
+  entry.peerNames = validPeerNames;
+  entry.needsUncondPeerClean = needsUncondPeerClean;
+  entry.hasContractedMember = Boolean(entry.rel.contracted || validPeers.some((p) => p.contracted));
+  entry.hasProtectedMember = Boolean(
+    entry.hasContractedMember
+    || Math.abs(entry.rel.affection) >= _cfg.evictProtectAffection
+    || validPeers.some((p) => Math.abs(p.affection) >= _cfg.evictProtectAffection),
+  );
+  entry.hasImprintQualMember = Boolean(
+    entry.type === '远征'
+    || entry.hasContractedMember
+    || Math.abs(entry.rel.affection) >= _cfg.imprintMinAffection
+    || validPeers.some((p) => Math.abs(p.affection) >= _cfg.imprintMinAffection),
+  );
+  entry.hasLockedMember = Boolean(_lockedSet.has(entry.name) || validPeerNames.some((n) => _lockedSet.has(n)));
+  entry.maxAbsAffection = validPeers.reduce((mx, p) => Math.max(mx, Math.abs(p.affection)), Math.abs(entry.rel.affection));
+
+  const retireStaleDays = entry.type === '远征'
+    ? _cfg.expeditionRetireStaleDays
+    : (entry.hasContractedMember
+      ? _cfg.contractedRetireStaleDays
+      : (entry.type === '流动' ? _cfg.mobileRetireStaleDays : _cfg.settledRetireStaleDays));
+  const retireStaleTurns = entry.type === '远征'
+    ? _cfg.expeditionRetireStaleTurns
+    : (entry.hasContractedMember
+      ? _cfg.contractedRetireStaleTurns
+      : (entry.type === '流动' ? _cfg.mobileRetireStaleTurns : _cfg.settledRetireStaleTurns));
+  const isUpstreamRelease = entry.rel.upstreamRelease;
+  const isDayRetireDue = !entry.isClockUnusable && entry.elapsed >= retireStaleDays;
+  const isTurnCountRetireDue = entry.isClockUnusable
+    && !entry.rel.present
+    && entry.turnsElapsed !== null
+    && entry.turnsElapsed >= retireStaleTurns;
+  const canLegacyNullRetire = !entry.rel.muted
+    && entry.stage >= 4
+    && !entry.known
+    && entry.isClockUnusable
+    && !entry.rel.present
+    && entry.turnsElapsed === null
+    && _legacyNullRetireCount < _cfg.legacyNullRetirePerTurn;
+  if (canLegacyNullRetire) _legacyNullRetireCount += 1;
+  const isNormalRetireDue = !entry.rel.muted
+    && entry.stage >= 4
+    && (entry.known || isDayRetireDue || isTurnCountRetireDue || canLegacyNullRetire);
+  const isRetireDue = isUpstreamRelease || isNormalRetireDue;
+  const stalePresent = !entry.rel.muted
+    && !isRetireDue
+    && entry.rel.present
+    && entry.known
+    && entry.stage < 4
+    && !entry.isClockUnusable
+    && entry.elapsed >= _cfg.presentStaleDays;
+
+  entry.retiring = isRetireDue;
+  entry.stalePresent = stalePresent;
   if (isRetireDue) {
-    _retireList.push(rawKey);
-    // 远征在场收束、已屏蔽或【锁定】角色正常结案退池时不写退池冷却（锁定同时免入印记防建删抖动），避免误触发全队喘息或阻碍次轮续演
-    if (isNormalRetireDue && !(rel.present && type === '远征') && !_lockedSet.has(name) && !_blockedSet.has(name)) {
+    // 红队修补（TC16）：待退休槽位释放 _peerOwnerMap 占坑，防止抢占后续非退休槽位的合法同行（保留 _activeMemberMap 防同轮双招）
+    for (const pName of validPeerNames) {
+      if (_peerOwnerMap[pName] === entry.name) delete _peerOwnerMap[pName];
+    }
+    _retireList.push(entry.rawKey);
+    // 远征在场收束、已屏蔽或【锁定】领衔正常结案退池时不写退池冷却（锁定同时免入印记防建删抖动）；冷却与印记仅记领衔人
+    if (isNormalRetireDue && !(entry.rel.present && entry.type === '远征') && !_lockedSet.has(entry.name) && !_blockedSet.has(entry.name)) {
       _cooldownAddList.push(entry);
-      if (!rel.present && !known && (type === '远征' || rel.contracted || Math.abs(rel.affection) >= _cfg.imprintMinAffection)) {
+      if (!entry.rel.present && !entry.known && entry.hasImprintQualMember) {
         _imprintRawCands.push(entry);
       }
     }
@@ -244,7 +345,7 @@ for (const [rawKey, rawRec] of Object.entries(_cooldownRaw)) {
     if (!_cooldownRetiringSet.has(rawKey)) _cooldownCleanList.push(rawKey);
     continue;
   }
-  if (_activeMap[name] || (_relRawTotal > 0 && (!_relMap[name] || _relMap[name].upstreamRelease))) {
+  if (_activeMemberMap[name] || (_relRawTotal > 0 && (!_relMap[name] || _relMap[name].upstreamRelease))) {
     if (!_cooldownRetiringSet.has(name)) _cooldownCleanList.push(rawKey);
     continue;
   }
@@ -326,7 +427,7 @@ if (_configRaw['预约'] && typeof _configRaw['预约'] === 'object' && !Array.i
   for (const [rawKey, rawTrack] of Object.entries(_configRaw['预约'])) {
     const name = _txt(rawKey).trim();
     const track = _txt(rawTrack).trim();
-    if (!name || _unsafeKeys.has(name) || _blockedSet.has(name) || _reserveMap[name]) continue;
+    if (!name || _unsafeKeys.has(name) || _blockedSet.has(name) || _reserveMap[name] || _peerOwnerMap[name]) continue;
     if (track !== '常规' && track !== '远征') continue;
     const rel = _relMap[name];
     if (_relRawTotal > 0 && !rel) continue;
@@ -360,5 +461,25 @@ if (_configRaw['推进'] && typeof _configRaw['推进'] === 'object' && !Array.i
     _manualAdvanceMap[name] = reqTurn;
     _manualAdvanceCount += 1;
     if (_manualAdvanceCount >= _cfg.maxManualAdvanceChars) break;
+  }
+}
+
+const _reunionMap = Object.create(null);
+const _reunionSeen = Object.create(null);
+if (_configRaw['汇合'] && typeof _configRaw['汇合'] === 'object' && !Array.isArray(_configRaw['汇合'])) {
+  for (const [rawKey, rawTurn] of Object.entries(_configRaw['汇合'])) {
+    const name = _txt(rawKey).trim();
+    if (!name || _unsafeKeys.has(name) || _blockedSet.has(name) || _reunionSeen[name]) continue;
+    _reunionSeen[name] = true;
+    const cur = _activeMap[name];
+    if (!cur || cur.retiring || cur.muted || cur.present) continue;
+    const turnText = _txt(rawTurn).trim();
+    if (!/^\d+$/.test(turnText)) continue;
+    const reqTurn = Number(turnText);
+    if (!Number.isSafeInteger(reqTurn)) continue;
+    // 严格 0 < diff <= 12：允许 reqTurn === 0，且防同轮 Swipe 误触与超期残留
+    const diff = _turnIndex - reqTurn;
+    if (diff <= 0 || diff > _cfg.reunionTtlTurns) continue;
+    _reunionMap[name] = reqTurn;
   }
 }

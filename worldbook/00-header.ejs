@@ -1,7 +1,7 @@
 <%_ {
 // 群像助手（Ensemble Assistant）双条目 EJS 世界书单源模板
 // 项目地址：https://github.com/yue-234/ensemble-assistant
-// @ea-version v0.3.0-test.3
+// @ea-version v0.3.0-test.4
 // @ea-role all
 const _eaRole = 'all';
 const _emitPlot = _eaRole !== 'update';
@@ -76,4 +76,12 @@ const _cfg = {
   maxBlockedChars: 60,
   maxReserveChars: 2,
   maxManualAdvanceChars: 2,
+  maxPeersPerSlot: 2,
+  splitThresholdDefault: 4,
+  splitThresholdMin: 3,
+  splitThresholdMax: 8,
+  splitBeatMod: 4,
+  splitBeatRem: 1,
+  reunionTtlTurns: 12,
+  maxRendezvousPerTurn: 1,
 };

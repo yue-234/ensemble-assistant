@@ -15,7 +15,10 @@ _%>
 <%_ if (_hasOffstageWrite) { _%>
 - 公共事实一致性：后台离场推演只写角色私人事务、局部往来与可观测进展，严禁凭空发明影响全城、动摇公共政局或破坏既成事实的大变故<% if (_hasExpeditionWrite) { %>，也不得越权介入 `<user>` 当前主线委托<% } %>；如果多名离场角色同处一地，事实仅以客观可见动静彼此相容，不凭空洞悉彼此私下意图。
 <%_ } _%>
-- 每次推进仅按子路径更新既有标准键（`上次推进日` 填 `<%- _currentDay || '当前世界日期' %>`，`上次推进轮` 填 `<%- _turnIndex %>`，严禁新增自定义字段），覆写原值不追加历史（`目标` ≤20字，`现状` ≤30字，省去角色名主语，单句短语写核心结果与动向）；保留原目标与现状中已确立的具体事物与对象名，不要泛化为笼统代称；禁止原地复读日常动作或仅写纯心情变化。
+- 每次推进仅按子路径更新既有标准键（`上次推进日` 填 `<%- _currentDay || '当前世界日期' %>`，`上次推进轮` 填 `<%- _turnIndex %>`，严禁新增自定义字段<% if (_hasPeerRuleNeeded) { %>；`同行` 是标准可选键，无同行时省略<% } %>），覆写原值不追加历史（`目标` ≤20字，`现状` ≤30字，省去角色名主语，单句短语写核心结果与动向）；保留原目标与现状中已确立的具体事物与对象名，不要泛化为笼统代称；禁止原地复读日常动作或仅写纯心情变化。
+<%_ } _%>
+<%_ if (_hasPeerRuleNeeded) { _%>
+- 单槽小队 `同行` 规范：<% if (_hasPeerEnrollCandidate) { %>缺席新入池时，仅当确有其他无活跃槽、无未消费印记且未处于剧情冻结的离场角色与领衔人结伴同行，才在该新槽对象内联可选键 `"同行": ["角色名"]`（1~2 名非空角色名字符串；远征槽不得带入低好感或敌对同行者），独行时严禁写入 `同行` 键或空数组 `[]`；<% } %>不得为 `同行` 成员单开 `/事件/群像助手/活跃/<角色名>` 活跃槽，也不得在领衔人退池时为同行成员写入 `/冷却` 或 `/印记`；常规推进不得改写既有 `同行` 数组，且严禁使用数组下标路径。
 <%_ } _%>
 <%_
   const _buildEnrollRecTpl = (c) => ({
@@ -79,7 +82,7 @@ _%>
 <%_ } _%>
   · 写入方式：对已有标准键按子路径一律用 `replace`（仅当旧存档确实缺失该键时才用 `insert`）更新 `阶段`/`目标`（仅限同一脉络顺延微调，≤20字）/`现状`（跨日阶段结果，≤30字）/`地点`/`上次推进日`/`上次推进轮`（填 `<%- _turnIndex %>`）与 `已获知: false`。
 <%_ _dueAdvanceList.forEach((c) => { _%>
-  * <%- c.name %>（<%- c.type %>｜地点：<%- c.loc %>｜阶段 <%- c.stage %> → <% if (c.advanceMode === 'day' && c.nextStage < 4) { %>至少 <%- c.nextStage %><% } else { %><%- c.nextStage %><% } %>｜目标：<%- c.goal %>｜现状：<%- c.status %>｜<%- c.spanText %><% if (c.rel && !c.rel.contracted && c.rel.personaClip) { %>｜性情：<%- c.rel.personaClip %><% } %><% if (c.sameLocPeers && c.sameLocPeers.length) { %>｜同地活跃：<%- c.sameLocPeers.join('、') %><% } %><% if (c.stalled) { %>｜上轮偏停滞，本轮务必推进并产出具体行动结果<% } %>）
+  * <%- c.name %>（<%- c.type %>｜地点：<%- c.loc %>｜阶段 <%- c.stage %> → <% if (c.advanceMode === 'day' && c.nextStage < 4) { %>至少 <%- c.nextStage %><% } else { %><%- c.nextStage %><% } %>｜目标：<%- c.goal %>｜现状：<%- c.status %>｜<%- c.spanText %><% if (c.peerNames && c.peerNames.length) { %>｜同行：<%- c.peerNames.join('、') %><% } %><% if (c.rel && !c.rel.contracted && c.rel.personaClip) { %>｜性情：<%- c.rel.personaClip %><% } %><% if (c.peerHiddenBriefs && c.peerHiddenBriefs.length) { %>｜同行简档：<%- c.peerHiddenBriefs.join('；') %><% } %><% if (c.sameLocPeers && c.sameLocPeers.length) { %>｜同地活跃：<%- c.sameLocPeers.join('、') %><% } %><% if (c.stalled) { %>｜上轮偏停滞，本轮务必推进并产出具体行动结果<% } %>）
 <%_ }); _%>
 <%_ } _%>
 <%_ if (_presentSyncList.length) { _%>
@@ -93,11 +96,23 @@ _%>
 <%_ if (_conditionalRevealList.length) { _%>
 - `已获知` 条件同步（仅当本轮正文实际已自然展露对应近况时执行，如果场景不便未提及则跳过保留 `false`）：
 <%_ _conditionalRevealList.forEach((c) => { _%>
-  * <%- c.name %>：`<%- _fmtPatch({ op: 'replace', path: `/事件/群像助手/活跃/${_escPtr(c.rawKey)}/已获知`, value: true }) %>`
+  * <%- c.name %>：`<%- _fmtPatch({ op: 'replace', path: `/事件/群像助手/活跃/${_escPtr(c.rawKey)}/已获知`, value: true }) %>`<% if (c.unbindPeersOnReveal) { %>；正文完成本次展露时，一并解除该槽的同行绑定：`<%- _fmtPatch({ op: 'remove', path: `/事件/群像助手/活跃/${_escPtr(c.rawKey)}/同行` }) %>`<% } %>
+<%_ }); _%>
+<%_ } _%>
+<%_ if (_peerReturnRevealList.length) { _%>
+- 同行者先行归队条件移出（仅当本轮正文已写出对应同行者提及同行见闻时执行下方整键 Patch；如果场景紧张未展开，则跳过并保留原 `同行`；严禁修改领衔人的 `已获知` 字段）：
+<%_ _peerReturnRevealList.forEach((pr) => { _%>
+  * <%- pr.pickedNames.join('、') %>（从 <%- pr.ownerName %> 同行中移出）：`<%- _fmtPatch(pr.patchObj) %>`
+<%_ }); _%>
+<%_ } _%>
+<%_ if (_peerUncondCleanList.length) { _%>
+- 同行数组无条件整键维护（领衔人已归队解绑或清理已删/隐藏/屏蔽/上游让位/重复/超额脏项，本轮直接执行下方整键 Patch，严禁改用数组下标路径）：
+<%_ _peerUncondCleanList.forEach((item) => { _%>
+  * <%- item.name %>：`<%- _fmtPatch(item.patchObj) %>`
 <%_ }); _%>
 <%_ } _%>
 <%_ if (_rumorTarget) { _%>
-- 远方传闻 / 来信条件收口（仅当本轮正文实际新送达或带出对应来信、口信或风声时，成对执行下方两条 Patch；<% if (_rumorTarget.rel.contracted) { %>如果前文近期已由其他见闻或茶会消息播报过该近况，无论本轮跳过还是简短带过，都只执行第 1 条标记已获知以静默消音，不刷新全局冷却；<% } %>如果因场景不便跳过未提，两条都跳过不写）：
+- 远方传闻 / 来信条件收口（仅当本轮正文实际新送达或带出对应来信、口信或风声时，成对执行下方两条 Patch；<% if (_rumorTarget.hasContractedMember) { %>如果前文近期已由其他见闻或茶会消息播报过该近况，无论本轮跳过还是简短带过，都只执行第 1 条标记已获知以静默消音，不刷新全局冷却；<% } %>如果因场景不便跳过未提，两条都跳过不写）：
   * <%- _rumorTarget.name %> 标记已获知：`<%- _fmtPatch(_rumorKnownPatch) %>`
   * 刷新全局传闻冷却：`<%- _fmtPatch(_rumorCooldownPatch) %>`
 <%_ } _%>

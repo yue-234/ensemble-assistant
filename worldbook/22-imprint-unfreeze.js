@@ -30,7 +30,7 @@ for (const [rawKey, rawRec] of Object.entries(_imprintRaw)) {
     _imprintCleanList.push(rawKey);
     continue;
   }
-  if (_activeMap[name] || (_relRawTotal > 0 && (!_relMap[name] || _relMap[name].upstreamRelease))) {
+  if (_activeMemberMap[name] || (_relRawTotal > 0 && (!_relMap[name] || _relMap[name].upstreamRelease))) {
     _imprintCleanList.push(rawKey);
     continue;
   }
@@ -77,7 +77,7 @@ const _unfreezeCands = [];
 
 // 预约/锁定穿透目标防双写：仅当本轮未受主事件阻断且槽位确实可容纳时，才跳过久别演化改由入池接力承接；槽满时照常放行演化防卡死
 const _isConfigPenetratingEnroll = (rel) => {
-  if (_mainEventActive || !rel || _blockedSet.has(rel.name) || rel.muted || rel.upstreamRelease || _activeMap[rel.name] || _retireNameSet.has(rel.name)) {
+  if (_mainEventActive || !rel || _blockedSet.has(rel.name) || rel.muted || rel.upstreamRelease || _activeMemberMap[rel.name] || _retireNameSet.has(rel.name)) {
     return false;
   }
   const resTrack = _reserveMap[rel.name];
@@ -97,7 +97,7 @@ for (const imp of _imprintEntries) {
     && imp.rel.present
     && !imp.rel.muted
     && !_blockedSet.has(imp.name)
-    && !_activeMap[imp.name]
+    && !_activeMemberMap[imp.name]
     && !_isConfigPenetratingEnroll(imp.rel)
   ) {
     _unfreezeCands.push({
@@ -117,7 +117,7 @@ for (const imp of _imprintEntries) {
 for (const r of _relList) {
   const arc = r.storyLatestArc;
   if (!arc || !arc.id || !arc.ending || _consumedStorySet.has(arc.id)) continue;
-  if (_activeMap[r.name]) {
+  if (_activeMemberMap[r.name]) {
     _piggybackConsumeIds.push(arc.id);
     continue;
   }
@@ -190,8 +190,8 @@ const _imprintAddLimit = (!_hasImprintObj || _validImprintCount >= _effMaxImprin
 const _imprintAddCands = _imprintRawCands
   .slice()
   .sort((a, b) => {
-    if (a.rel.contracted !== b.rel.contracted) return a.rel.contracted ? -1 : 1;
-    const absDiff = Math.abs(b.rel.affection) - Math.abs(a.rel.affection);
+    if (a.hasContractedMember !== b.hasContractedMember) return a.hasContractedMember ? -1 : 1;
+    const absDiff = b.maxAbsAffection - a.maxAbsAffection;
     if (absDiff !== 0) return absDiff;
     const elDiff = (b.elapsed ?? -1) - (a.elapsed ?? -1);
     if (elDiff !== 0) return elDiff;

@@ -36,8 +36,70 @@ const _revealList = _activeEntries
   .filter((e) => !e.retiring && !e.muted && !_blockedSet.has(e.name) && !_reserveSwitchNameSet.has(e.name) && e.present && !e.known)
   .sort(_sortRevealEntry)
   .slice(0, _revealQuota);
+for (const e of _revealList) {
+  // W2-1：领衔在 stage < 4 先返或双返且本槽无脏数据需无条件清理时，随本次重逢揭晓条件解除 同行 绑定
+  if (e.stage < 4 && e.hasRawPeersProp && !e.needsUncondPeerClean) {
+    e.unbindPeersOnReveal = true;
+  }
+}
 const _revealNameSet = new Set(_revealList.map((e) => e.name));
 const _conditionalRevealList = _revealList;
+
+// RT3-1 & W2-2：同行者半路先返（!A.present && B.present），与领衔展露共享 maxRevealPerTurn = 2；
+// 若父槽存在脏数据待无条件清理（needsUncondPeerClean），本轮临时抑制同行回队展露（不占名额）留待下轮干净再展露
+const _peerRevealQuota = Math.max(0, _revealQuota - _revealList.length);
+const _peerReturnRawCands = [];
+if (_peerRevealQuota > 0) {
+  for (const e of _activeEntries) {
+    if (
+      e.retiring
+      || e.muted
+      || e.present
+      || e.needsUncondPeerClean
+      || _blockedSet.has(e.name)
+      || _reserveSwitchNameSet.has(e.name)
+    ) continue;
+    for (const p of e.peers) {
+      if (!p.present || p.muted || _blockedSet.has(p.name)) continue;
+      _peerReturnRawCands.push({ owner: e, peer: p });
+    }
+  }
+}
+_peerReturnRawCands.sort((a, b) => {
+  if (a.peer.contracted !== b.peer.contracted) return a.peer.contracted ? -1 : 1;
+  const aAbs = Math.abs(a.peer.affection);
+  const bAbs = Math.abs(b.peer.affection);
+  const aHigh = aAbs >= 20;
+  const bHigh = bAbs >= 20;
+  if (aHigh !== bHigh) return aHigh ? -1 : 1;
+  if (aAbs !== bAbs) return bAbs - aAbs;
+  if (a.owner.stage !== b.owner.stage) return b.owner.stage - a.owner.stage;
+  return a.peer.orderIdx - b.peer.orderIdx;
+});
+const _peerReturnByOwner = Object.create(null);
+const _peerReturnRevealList = [];
+for (const item of _peerReturnRawCands.slice(0, _peerRevealQuota)) {
+  const oName = item.owner.name;
+  if (!_peerReturnByOwner[oName]) {
+    _peerReturnByOwner[oName] = { owner: item.owner, pickedNames: [] };
+    _peerReturnRevealList.push(_peerReturnByOwner[oName]);
+  }
+  _peerReturnByOwner[oName].pickedNames.push(item.peer.name);
+}
+for (const group of _peerReturnRevealList) {
+  const pickedSet = new Set(group.pickedNames);
+  const remainingPeerNames = group.owner.peerNames.filter((n) => !pickedSet.has(n));
+  const peerPath = `/事件/群像助手/活跃/${_escPtr(group.owner.rawKey)}/同行`;
+  group.ownerName = group.owner.name;
+  group.loc = group.owner.loc;
+  group.goal = group.owner.goal;
+  group.status = group.owner.status;
+  group.remainingPeerNames = remainingPeerNames;
+  group.patchObj = remainingPeerNames.length > 0
+    ? { op: 'replace', path: peerPath, value: remainingPeerNames }
+    : { op: 'remove', path: peerPath };
+}
+const _peerReturnOwnerSet = new Set(_peerReturnRevealList.map((g) => g.ownerName));
 
 const _regionSuffixRe = /(?:[境域国洲州陆省邦领郡区]|[东南西北中]部)$/;
 const _ownerlessLocSet = new Set([
@@ -82,7 +144,11 @@ const _getSameLocPeers = (selfName, loc) => {
     if (e.retiring || e.muted || e.present || e.name === selfName || _blockedSet.has(e.name)) continue;
     const peerNorm = _normalizeMainLoc(e.loc);
     if (!peerNorm || peerNorm !== normLoc) continue;
-    peers.push(e.goal ? `${e.name}（${e.goal}）` : e.name);
+    const activePeers = e.peers.filter((p) => !p.present && !p.muted);
+    const label = activePeers.length
+      ? `${e.name}与${activePeers.map((p) => p.name).join('、')}`
+      : e.name;
+    peers.push(e.goal ? `${label}（${e.goal}）` : label);
     if (peers.length >= _cfg.sameLocMaxPeers) break;
   }
   return peers;
@@ -158,6 +224,7 @@ const _dueAdvanceList = _activeEntries
     ...e,
     sameLocPeers: _getSameLocPeers(e.name, e.loc),
     stalled: _isStatusStalled(e.status),
+    peerHiddenBriefs: _buildPeerHiddenBriefs(e.peers),
   }));
 
 function _matchShortSegment(text, seg, minCjkLen, minLatinLen) {
@@ -204,8 +271,17 @@ function _isNameMentioned(text, fullName, { minCjkShortLen = 2, minLatinShortLen
 }
 
 // 3. 楼层节拍（按全部玩家消息数计算回合，兼容记忆插件隐藏旧楼层，并确保首 roll 与 Swipe 重 roll 100% 一致）
-const _eligiblePresentList = _relList.filter((r) => r.present && !r.muted && !_blockedSet.has(r.name));
+const _eligiblePresentList = _relList.filter(
+  (r) => r.present && !r.muted && !_blockedSet.has(r.name) && !(_activeMap[r.name] && _activeMap[r.name].retiring),
+);
 const _presentCount = _eligiblePresentList.length;
+// 纠偏 2：可分流人数仅排除《任务助手》在场余韵 inAfterglow，绝不排除星标 _lockedSet；动态收紧最多离队人数，保底留守 2 人
+const _splittableCount = _eligiblePresentList.filter(
+  (r) => !(r.storyLatestArc && r.storyLatestArc.inAfterglow),
+).length;
+const _maxSplit = _splittableCount > 0
+  ? Math.min(2, _splittableCount, Math.max(1, _presentCount - 2))
+  : 0;
 const _beatHit = _turnIndex > 0 && ((_turnIndex - 1) % _cfg.ambientBeatInterval === 0);
 const _beatSlot = _turnIndex > 0 ? Math.floor((_turnIndex - 1) / _cfg.ambientBeatInterval) : 0;
 const _showAmbientBeat = _presentCount > 0 && _beatHit;
@@ -313,7 +389,7 @@ const _getEnrollCandidates = () => {
   if (_enrollCandCache) return _enrollCandCache;
   const requirePresentGate = _occupiedNormalCount > 0 || _hasCooldownObj;
   const baseEligible = _relList
-    .filter((r) => !_activeMap[r.name]
+    .filter((r) => !_activeMemberMap[r.name]
       && !r.muted
       && !_blockedSet.has(r.name)
       && !_isStoryPostCloseBlocked(r)
@@ -418,7 +494,7 @@ if (!_mainEventActive && (!_isHeavyUpdateTurn || _onlySwitchInHeavy) && (_canTry
   if (!picked && !_onlySwitchInHeavy && _lockedList.length > 0) {
     for (const name of _lockedList) {
       const rel = _relMap[name];
-      if (!rel || _activeMap[name] || rel.muted || rel.upstreamRelease || _blockedSet.has(name) || _retireNameSet.has(name)) continue;
+      if (!rel || _activeMemberMap[name] || rel.muted || rel.upstreamRelease || _blockedSet.has(name) || _retireNameSet.has(name)) continue;
       if (rel.storyLatestArc && rel.storyLatestArc.inAfterglow) continue;
       if (rel.present) {
         if (_canReserveTrackFit(rel, '常规')) {
@@ -473,7 +549,7 @@ if (!_mainEventActive && (!_isHeavyUpdateTurn || _onlySwitchInHeavy) && (_canTry
     const pickAbsentCand = () => {
       if (!absentCands.length) return { cand: null, fromFreshReserve: false };
       const missingFresh = _cfg.absentFreshReserve - _curAbsentFreshCount;
-      const remainingAbsentSlots = _cfg.maxAbsentQuota - _curAbsentInPool;
+      const remainingAbsentSlots = Math.max(0, _cfg.maxAbsentQuota - _curAbsentInPool);
       const needFreshReserve = missingFresh > 0 && remainingAbsentSlots <= missingFresh;
       if (needFreshReserve) {
         const freshPool = absentCands.filter((r) => _isFreshCandidate(r) && r.passesPasserbyGate);
@@ -572,21 +648,26 @@ if (
   const { presentCands } = _getEnrollCandidates();
   if (presentCands.length > 0) {
     const evictBase = _activeEntries.filter(
-      (e) => !e.present && !e.muted && e.type !== '远征' && !_dueAdvanceNameSet.has(e.name) && !_lockedSet.has(e.name),
+      (e) => !e.present
+        && !e.muted
+        && e.type !== '远征'
+        && !_dueAdvanceNameSet.has(e.name)
+        && !e.hasLockedMember
+        && !_peerReturnOwnerSet.has(e.name),
     );
     const tier1 = evictBase
-      .filter((e) => e.stage === 1 && e.known && !e.rel.contracted && Math.abs(e.rel.affection) < _cfg.evictProtectAffection)
-      .sort((a, b) => (Math.abs(a.rel.affection) - Math.abs(b.rel.affection))
+      .filter((e) => e.stage === 1 && e.known && !e.hasProtectedMember)
+      .sort((a, b) => (a.maxAbsAffection - b.maxAbsAffection)
         || ((a.elapsed ?? Infinity) - (b.elapsed ?? Infinity))
         || (a.rel.orderIdx - b.rel.orderIdx));
     const tier2 = evictBase
-      .filter((e) => e.stage === 1 && !e.known && !e.rel.contracted && Math.abs(e.rel.affection) < _cfg.evictProtectAffection)
-      .sort((a, b) => (Math.abs(a.rel.affection) - Math.abs(b.rel.affection))
+      .filter((e) => e.stage === 1 && !e.known && !e.hasProtectedMember)
+      .sort((a, b) => (a.maxAbsAffection - b.maxAbsAffection)
         || ((a.elapsed ?? Infinity) - (b.elapsed ?? Infinity))
         || (b.rel.orderIdx - a.rel.orderIdx));
     const tier3 = evictBase
-      .filter((e) => e.stage >= 4 && !e.rel.contracted)
-      .sort((a, b) => (Math.abs(a.rel.affection) - Math.abs(b.rel.affection))
+      .filter((e) => e.stage >= 4 && !e.hasContractedMember)
+      .sort((a, b) => (a.maxAbsAffection - b.maxAbsAffection)
         || ((b.elapsed ?? -1) - (a.elapsed ?? -1))
         || (a.rel.orderIdx - b.rel.orderIdx));
     const evictTarget = tier1[0] || tier2[0] || tier3[0] || null;
@@ -597,7 +678,35 @@ if (
   }
 }
 
-// 在场挂念与重逢/久别演化/战后喘息互斥（A4 + I-7 + I-8；在场 2 席下按 orderIdx 稳定无状态单人轮换，每轮只亮 1 人防刷屏）
+// W2-1 & W2-2：在 5.5 腾挪定盘后生成无条件整键 同行 维护清单（严格父删/跨轨 replace/屏蔽与静默压子，每槽至多 1 条）
+const _peerUncondCleanList = [];
+for (const e of _activeEntries) {
+  if (e.retiring || _reserveSwitchNameSet.has(e.name) || e.muted || _blockedSet.has(e.name)) continue;
+  const peerPath = `/事件/群像助手/活跃/${_escPtr(e.rawKey)}/同行`;
+  // 1) W2-1：领衔在 stage < 4 已在场且已获知（含前轮已展露），直接整键解绑 同行，防同行者永久困死
+  if (e.present && e.stage < 4 && e.known && e.hasRawPeersProp) {
+    _peerUncondCleanList.push({
+      name: e.name,
+      rawKey: e.rawKey,
+      reason: 'leader_returned',
+      patchObj: { op: 'remove', path: peerPath },
+    });
+    continue;
+  }
+  // 2) W2-2：脏数据无条件整键清理（已删/隐藏/屏蔽/upstreamRelease/非数组/空数组/自引用/独立槽优先/跨槽重复/超2人）
+  if (e.needsUncondPeerClean) {
+    _peerUncondCleanList.push({
+      name: e.name,
+      rawKey: e.rawKey,
+      reason: 'sanitize',
+      patchObj: e.peerNames.length > 0
+        ? { op: 'replace', path: peerPath, value: e.peerNames }
+        : { op: 'remove', path: peerPath },
+    });
+  }
+}
+
+// 在场挂念与重逢/同行先返/久别演化/战后喘息互斥（A4 + I-7 + I-8；在场 2 席下按 orderIdx 稳定无状态单人轮换，每轮只亮 1 人防刷屏）
 const _presentKnownList = _activeEntries
   .filter((e) => !e.retiring && !e.muted && !_blockedSet.has(e.name) && !_reserveSwitchNameSet.has(e.name) && e.present && e.known)
   .sort((a, b) => a.rel.orderIdx - b.rel.orderIdx);
@@ -606,6 +715,7 @@ const _presentGoalBeatTarget = _presentKnownList.length > 0
   : null;
 const _showPresentGoalBeat = _showAmbientBeat
   && !_revealList.length
+  && !_peerReturnRevealList.length
   && !_unfreezeList.length
   && !_showPostCombatBreather
   && !_bondIs100Active
@@ -670,6 +780,19 @@ const _hasGenOrAdvance = _newEnrollList.length > 0 || _dueAdvanceList.length > 0
 const _hasOffstageWrite = _dueAdvanceList.length > 0 || _newEnrollList.some((c) => !c.present);
 const _hasExpeditionWrite = _newEnrollList.some((c) => c.isExpedition) || _dueAdvanceList.some((c) => c.type === '远征');
 const _hasPresentExpeditionSync = _presentSyncList.some((c) => c.type === '远征');
+const _hasAbsentNewEnroll = _newEnrollList.some((c) => !c.present);
+const _hasPeerEnrollCandidate = _hasAbsentNewEnroll && _relList.some(
+  (r) => !r.present
+    && !r.muted
+    && !r.upstreamRelease
+    && !_blockedSet.has(r.name)
+    && !_activeMemberMap[r.name]
+    && !_imprintMap[r.name]
+    && !_storyFrozenSet.has(r.name)
+    && !_newEnrollList.some((c) => c.name === r.name),
+);
+const _hasAnyActivePeers = _activeEntries.some((e) => !e.retiring && e.peerNames.length > 0);
+const _hasPeerRuleNeeded = _hasPeerEnrollCandidate || _hasAnyActivePeers;
 const _initPiggybackStoryIds = _needInitRoot
   ? _newEnrollList
     .filter((c) => c.storyArcId && !_consumedStorySet.has(c.storyArcId))

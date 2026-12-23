@@ -1,13 +1,24 @@
 <%_ if (_hasPlotOutput) { _%><群像动态>
 <%_ if (_showPostCombatBreather) { _%>
   战后余波: 刚经历一场交锋，在场角色可按各自人设自然照应伤势、点评刚才的配合或流露脱险后的情绪松弛，保持温和克制与日常衔接感；如果当前仍未脱险、再次陷入交锋或剧情已切入后续时段，则跳过不提。
-<%_ } else if (_showAmbientBeat) { _%>
+<%_ } else if (_effShowAmbientBeat) { _%>
   群像基调: 在场角色各自有独立生活、手头事务与日常往来；整体保持温和生活感，合拍时自然邀约，不合拍时按人设平淡婉拒或各自忙碌，不刻意制造矛盾。<% if (_presentCount >= 2) { %>同场多名角色时，允许角色之间自然搭话照应，避免围绕 <user> 逐个排队表态。<% } %>仅当角色围绕自身目标发起具体行动时，启用领队式交互：由角色直接定下方案与分工，靠具体分工和行动支点留出 <user> 参与或异议空间，不退回请示从属姿态，不替 <user> 决定反应，也不刻意用生硬反问收尾。NPC 彼此间仅发展友情、同僚或邻里等日常往来，不向其他 NPC 或路人发展暧昧或恋爱关系。
+<%_ } _%>
+<%_ if (_showSplitBeat) { _%>
+  随行节奏分流: 当前在场同伴较多，为保持叙事呼吸感与各人独立生活节奏，可顺势让 1<% if (_maxSplit >= 2) { %>~<%- _maxSplit %><% } %> 位有各自事务或去向的在场角色自然提议暂时分头行动（也可结伴同行），其余同伴继续随行；如果正值团聚、共事、危急时刻，或 <user> 表达挽留，则照常留下，不必勉强；如果角色本轮确实离队，正文中必须明确写出告别、离开当前场景与去向。
 <%_ } _%>
 <%_ if (_revealList.length) { _%>
   重逢自然展露（以果代因：以下后台近况仅作幕后动因，在台前折射为角色的注意力偏置、手头事务或自然话头，不得照念状态原文；表达分寸应贴合双方亲疏与立场，熟络亲近的可自然叙旧，点头之交、疏离或敌对的仅通过外在处境、神态细节或旁人视角侧面体现，不突兀主动向 <user> 汇报近况；如果处于战斗、危机或无暇闲聊，则跳过留待后续回合）:
-<%_ _revealList.forEach((c) => { _%>
-    - <%- c.name %>（目标：<%- c.goal %>）：<%- c.status %>
+<%_ _revealList.forEach((c) => {
+  const _sameTurnReturnPeers = c.peers.filter((p) => p.present && !p.muted).map((p) => p.name);
+_%>
+    - <%- c.name %><% if (c.peerNames.length) { %>（同行：<%- c.peerNames.join('、') %><% if (_sameTurnReturnPeers.length) { %>；本轮一同归队：<%- _sameTurnReturnPeers.join('、') %>，一并自然带出同行经历<% } %>｜目标：<%- c.goal %>）<% } else { %>（目标：<%- c.goal %>）<% } %>：<%- c.status %>
+<%_ }); _%>
+<%_ } _%>
+<%_ if (_peerReturnRevealList.length) { _%>
+  同行者先行归队见闻（以下角色之前与领衔人结伴外出，本轮先行归队；仅以本人视角自然聊起沿途见闻或近况，不得提前透露领衔人仍在推进的事务结局；表达分寸贴合双方亲疏与立场，如果处于战斗、危机或无暇闲聊，则跳过留待后续回合）:
+<%_ _peerReturnRevealList.forEach((pr) => { _%>
+    - <%- pr.pickedNames.join('、') %>（之前与 <%- pr.ownerName %> 在<%- pr.loc %>同行｜同行目标：<%- pr.goal %>）：<%- pr.status %>
 <%_ }); _%>
 <%_ } _%>
 <%_ if (_unfreezeList.length) { _%>
@@ -16,20 +27,35 @@
     - <%- u.name %>（<%- u.spanHint %>｜<% if (u.source === 'story') { %><%- u.storyRetired ? '前序长线已收官，终局归宿：' : '前情落定与去向：' %><%- u.summary %><% } else { %>临别结果：<%- u.fact %>｜后续方向：<%- u.direction %><% } %>）<% if (u.source === 'story') { %>（如果该角色自上次篇章落幕后一直与 <user> 同行没有分开，则跳过久别演化，仅在变量更新中完成静默归档）<% } %>
 <%_ }); _%>
 <%_ } _%>
-<%_ if (_showPresentGoalBeat && _presentGoalBeatTarget) {
+<%_ if (_effShowPresentGoalBeat && _presentGoalBeatTarget) {
   const _hasStalePresent = _presentGoalBeatTarget.stalePresent;
 _%>
   在场角色手头挂念（顺势呼应即可；无硬性时效或可顺路兼顾的只顺带提及或顺路推进，不强求约定或暂离；仅当路线或时效确实与 <user> 动向硬冲突时，同轮至多 1 人按亲疏、独立度与缓急温和协商，不争执排队，已约定暂缓的在当前同行事务结束前不重复催促<% if (_hasStalePresent) { %>，但该事务已结束或搁置多日且当下无紧要事务时，可温和重提或改期放下，不无限挂起<% } %>：亲近且不急的先配合并约好事后继续办理；两难的先同行本段再暂离独办；仅非深绑定且独立度高、或到关键节点确实紧急且非危急时，才提前告别并约定另行会合；选择暂离或提前告别应写出实际离开当前场景的去向，已在前文离场独办的不再凭空出声）:
 <%_ const _stageLabels = { 1: '起念筹备', 2: '着手推进', 3: '关键节点', 4: '待收尾' }; _%>
     - <%- _presentGoalBeatTarget.name %>（<%- _stageLabels[_presentGoalBeatTarget.stage] || ('阶段' + _presentGoalBeatTarget.stage) %><% if (_presentGoalBeatTarget.stalePresent) { %>｜已搁置<%- _presentGoalBeatTarget.elapsed %>天<% } %>｜目标：<%- _presentGoalBeatTarget.goal %>）：<%- _presentGoalBeatTarget.status %>
 <%_ } _%>
-<%_ if (_rumorTarget) { _%>
+<%_ if (_rumorTarget) {
+  const _rumorHasPeers = _rumorTarget.peerNames && _rumorTarget.peerNames.length > 0;
+  const _rumorSigner = _rumorTarget.mailSender ? _rumorTarget.mailSender.name : _rumorTarget.name;
+_%>
 <%_ if (_rumorTarget.tier === 'public') { _%>
-  远方来信 / 口信（以果代因：可借当前场景合理的书信、信使递送或熟人转述自然送达以下近况，仅将目标与现状作消息底色，按发信人语气与双方亲疏转译，不得照念状态原文，且必须让 <user> 明确知晓消息出自该角色本人或对方熟人转述，以区别于无名路人风声；<% if (_rumorTarget.rel.contracted) { %>如果前文近期已由其他见闻或茶会消息播报过该近况，则不重复播报，至多简短带过余韵或直接跳过；<% } %>如果处于危急、私密或缺乏合理送达契机的场景，则跳过留待后续回合）:
-    - <%- _rumorTarget.name %>（所在：<%- _rumorTarget.loc %>｜<%- _rumorTarget.stage >= 4 ? '已落定' : '进展至关键节点' %>｜目标：<%- _rumorTarget.goal %>）：<%- _rumorTarget.status %>
+  远方来信 / 口信（以果代因：可借当前场景合理的书信、信使递送或熟人转述自然送达以下近况，仅将目标与现状作消息底色，按发信人语气与双方亲疏转译，不得照念状态原文，且必须让 <user> 明确知晓消息出自该角色本人或对方熟人转述，以区别于无名路人风声；<% if (_rumorTarget.withReunion) { %><%- _rumorTarget.stage >= 4 ? '可顺势交代返程动向或后续碰面节点，留出自然汇合契机（不重开新目标）；' : '可顺势推进收尾并留出具体可碰面的汇合契机；' %><% } else if (_rumorTarget.stage >= 4) { %>已落定来信以报平安与交代近况为主，不要主动许诺立刻赶回 <user> 身边；<% } %><% if (_rumorTarget.hasContractedMember) { %>如果前文近期已由其他见闻或茶会消息播报过该近况，则不重复播报，至多简短带过余韵或直接跳过；<% } %>如果处于危急、私密或缺乏合理送达契机的场景，则跳过留待后续回合）:
+    - <%- _rumorTarget.name %>（<% if (_rumorHasPeers) { %>署名：<%- _rumorSigner %>｜同行：<%- _rumorTarget.peerNames.join('、') %>｜<% } %>所在：<%- _rumorTarget.loc %>｜<%- _rumorTarget.stage >= 4 ? '已落定' : '进展至关键节点' %>｜目标：<%- _rumorTarget.goal %>）：<%- _rumorTarget.status %><% if (_rumorTarget.peerHiddenBriefs && _rumorTarget.peerHiddenBriefs.length) { %>｜同行简档：<%- _rumorTarget.peerHiddenBriefs.join('；') %><% } %>
 <%_ } else { _%>
-  远方风声 / 零散传闻（仅作轻描淡写的环境背景音：可借当前场景的过客交谈、街头议论或旅途见闻自然带出一两句模糊风声，点出大致动静或轮廓即可，严禁以全知视角交代完整内情或让旁人转述对方私密心思；如果当前场景不合适或无闲谈契机，则跳过留待后续回合）:
-    - <%- _rumorTarget.name %>（所在：<%- _rumorTarget.loc %>｜近况风声｜目标：<%- _rumorTarget.goal %>）：<%- _rumorTarget.status %>
+  远方风声 / 零散传闻（仅作轻描淡写的环境背景音：可借当前场景的过客交谈、街头议论或旅途见闻自然带出一两句模糊风声，点出大致动静或轮廓即可，严禁以全知视角交代完整内情或让旁人转述对方私密心思；<% if (_rumorTarget.withReunion) { %><%- _rumorTarget.stage >= 4 ? '可顺势带出对方的返程或落脚动向，留出自然碰面契机（不重开新目标）；' : '可顺势带出对方事务收尾与行踪趋近的线索，留出后续碰面契机；' %><% } %>如果当前场景不合适或无闲谈契机，则跳过留待后续回合）:
+    - <%- _rumorTarget.name %>（<% if (_rumorHasPeers) { %>同行：<%- _rumorTarget.peerNames.join('、') %>｜<% } %>所在：<%- _rumorTarget.loc %>｜近况风声｜目标：<%- _rumorTarget.goal %>）：<%- _rumorTarget.status %><% if (_rumorTarget.peerHiddenBriefs && _rumorTarget.peerHiddenBriefs.length) { %>｜同行简档：<%- _rumorTarget.peerHiddenBriefs.join('；') %><% } %>
 <%_ } _%>
+<%_ } _%>
+<%_ if (_standaloneReunionTarget) {
+  const _rt = _standaloneReunionTarget;
+  const _rtPeers = _rt.peerNames && _rt.peerNames.length > 0;
+  const _rtGuidance = _rt.stage <= 2
+    ? '仅在当前场景自然带出对方消息、沿途线索或远方动向，严禁让角色无铺垫直接现身回队；'
+    : (_rt.stage === 3
+      ? '可自然引出对方事务临近收尾、行踪趋近或可约见碰面的具体节点，顺势创造后续汇合契机；'
+      : '事务已落定，可自然交代返程路线、落脚处或约见碰面的时机，便于顺势汇合，不重开新目标；');
+_%>
+  期待汇合线索（<%- _rtGuidance %>表达分寸贴合双方亲疏与当前场景，如果正值危急或缺乏合理契机，则跳过）:
+    - <%- _rt.name %>（<% if (_rtPeers) { %>同行：<%- _rt.peerNames.join('、') %>｜<% } %>所在：<%- _rt.loc %>｜阶段 <%- _rt.stage %>/4｜目标：<%- _rt.goal %>）：<%- _rt.status %><% if (_rt.peerHiddenBriefs && _rt.peerHiddenBriefs.length) { %>｜同行简档：<%- _rt.peerHiddenBriefs.join('；') %><% } %>
 <%_ } _%>
 </群像动态><%_ } _%>
