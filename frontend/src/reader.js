@@ -992,13 +992,13 @@ export function buildEnsembleViewModel({ statData = {}, chat = [], eventHooks = 
       statusLabel = r.upstreamReason || '专属剧情中';
     } else if (active) {
       statusCode = 'active';
-      statusLabel = active.type === '远征' ? '正在远行' : (r.present ? '身边同行中' : '各地动向中');
+      statusLabel = active.type === '远征' ? '正在远行' : (r.present ? '在场动向中' : '离场动向中');
     } else if (isCooling) {
       statusCode = 'cooldown';
       statusLabel = '休整中';
     } else if (r.present) {
       statusCode = 'present';
-      statusLabel = '在身边';
+      statusLabel = '在场';
     }
     const sortWeight = r.present && !isBlocked && !isStoryBusy
       ? 0

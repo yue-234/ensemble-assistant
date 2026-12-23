@@ -26,6 +26,11 @@
   --shadow-popover: 0 8px 22px rgba(20, 12, 6, 0.22);
   --capsule-bg: rgba(50, 31, 20, 0.95);
   --capsule-text: #f7eedb;
+  --btn-press-bg: #dfd0ae;
+  --btn-active-text: #faf6ee;
+  --btn-absent-bg: #395c78;
+  --btn-expedition-bg: #943428;
+  --btn-brass-bg: #9b6d26;
   --radius-card: 10px;
 }
 
@@ -57,6 +62,11 @@
   --shadow-popover: 0 10px 26px rgba(0, 0, 0, 0.52);
   --capsule-bg: rgba(34, 26, 20, 0.96);
   --capsule-text: #f0e3cc;
+  --btn-press-bg: #2d251e;
+  --btn-active-text: #f2ece0;
+  --btn-absent-bg: #355d7d;
+  --btn-expedition-bg: #9e3b2e;
+  --btn-brass-bg: #9a6d28;
 }
 
 * {
@@ -983,6 +993,20 @@ body {
   text-overflow: ellipsis;
 }
 
+.ea-pill.is-absent {
+  border-color: var(--accent-absent);
+  background: var(--accent-absent-soft);
+  color: var(--accent-absent);
+  font-weight: 600;
+}
+
+.ea-pill.is-expedition {
+  border-color: var(--accent-expedition);
+  background: var(--accent-expedition-soft);
+  color: var(--accent-expedition);
+  font-weight: 600;
+}
+
 /* 往日足迹 */
 .ea-imprint-head {
   display: flex;
@@ -1069,10 +1093,82 @@ body {
   align-items: center;
   justify-content: center;
   gap: 5px;
+  user-select: none;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 90ms ease, box-shadow 140ms ease, opacity 140ms ease;
 }
 
 .ea-btn:hover {
   border-color: var(--border-brass);
+  background: var(--accent-brass-soft);
+}
+
+.ea-btn:active {
+  background: var(--btn-press-bg);
+  border-color: var(--border-brass);
+  transform: translateY(1px) scale(0.97);
+}
+
+.ea-btn.is-pending {
+  border-color: var(--border-brass);
+  background: var(--accent-brass-soft);
+  color: var(--accent-brass);
+  opacity: 0.82;
+}
+
+.ea-btn.is-active-absent {
+  background: var(--btn-absent-bg);
+  border-color: var(--btn-absent-bg);
+  color: var(--btn-active-text);
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(57, 92, 120, 0.24);
+}
+
+.ea-btn.is-active-absent:hover {
+  background: var(--btn-absent-bg);
+  border-color: var(--btn-absent-bg);
+  opacity: 0.9;
+}
+
+.ea-btn.is-active-expedition,
+.ea-btn.is-active-danger {
+  background: var(--btn-expedition-bg);
+  border-color: var(--btn-expedition-bg);
+  color: var(--btn-active-text);
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(148, 52, 40, 0.24);
+}
+
+.ea-btn.is-active-expedition:hover,
+.ea-btn.is-active-danger:hover {
+  background: var(--btn-expedition-bg);
+  border-color: var(--btn-expedition-bg);
+  opacity: 0.9;
+}
+
+.ea-btn.is-active-brass {
+  background: var(--btn-brass-bg);
+  border-color: var(--btn-brass-bg);
+  color: var(--btn-active-text);
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(155, 109, 38, 0.24);
+}
+
+.ea-btn.is-active-brass:hover {
+  background: var(--btn-brass-bg);
+  border-color: var(--btn-brass-bg);
+  opacity: 0.9;
+}
+
+.ea-btn.is-current {
+  border-color: var(--accent-absent);
+  background: var(--accent-absent-soft);
+  color: var(--accent-absent);
+}
+
+.ea-btn.is-current-exp {
+  border-color: var(--accent-expedition);
+  background: var(--accent-expedition-soft);
+  color: var(--accent-expedition);
 }
 
 .ea-btn-link {
@@ -1153,7 +1249,7 @@ body {
   margin-bottom: 8px;
 }
 
-.ea-roster-item.is-muted {
+.ea-roster-item.is-muted .ea-roster-row {
   opacity: 0.66;
 }
 

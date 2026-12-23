@@ -145,11 +145,12 @@ export function mountPanel(win, doc, bridge = {}) {
     }, durationMs);
   };
 
-  const runAction = async (fnOrPromise) => {
+  const runAction = async (fnOrPromise, sourceEl = null) => {
     if (isActionBusy()) return null;
     const myToken = ++pendingToken;
     state.pendingSince = Date.now();
     root.classList.add('is-busy');
+    sourceEl?.classList?.add?.('is-pending');
     try {
       const target = typeof fnOrPromise === 'function' ? fnOrPromise() : fnOrPromise;
       const res = await Promise.resolve(target);
@@ -167,6 +168,7 @@ export function mountPanel(win, doc, bridge = {}) {
       showCapsule(err?.message ? `操作失败：${err.message}` : '操作未能完成');
       return { ok: false, error: err };
     } finally {
+      sourceEl?.classList?.remove?.('is-pending');
       if (pendingToken === myToken) {
         state.pendingSince = 0;
         root.classList.remove('is-busy');
@@ -378,9 +380,9 @@ export function mountPanel(win, doc, bridge = {}) {
     return `
       <div class="ea-summary-bar">
         <div class="ea-summary-stats">
-          <span>身边 <b>${Number(c.present) || 0}/${Number(c.presentMax) || 0}</b></span>
+          <span>在场 <b>${Number(c.present) || 0}/${Number(c.presentMax) || 0}</b></span>
           <span class="ea-summary-sep">·</span>
-          <span>各地 <b>${Number(c.absent) || 0}/${Number(c.absentMax) || 0}</b></span>
+          <span>离场 <b>${Number(c.absent) || 0}/${Number(c.absentMax) || 0}</b></span>
           <span class="ea-summary-sep">·</span>
           <span>关注 <b class="is-brass">${Number(c.locked) || 0}/${Number(c.lockedMax) || 0}</b></span>
         </div>
@@ -393,19 +395,19 @@ export function mountPanel(win, doc, bridge = {}) {
 
       <section class="ea-section">
         <div class="ea-sec-head">
-          <span class="ea-sec-title"><span class="ea-sec-dot is-present"></span>身边的同行者</span>
-          <span class="ea-sec-count">随同行状态自动更新</span>
+          <span class="ea-sec-title"><span class="ea-sec-dot is-present"></span>在场</span>
+          <span class="ea-sec-count">随在场状态自动更新</span>
         </div>
         <div class="ea-card-list">
           ${vm.groups.present.map((e) => renderActivityCard(e, 'is-present')).join('')}
           ${vm.waiting.locked.map((l) => renderLockedWait(l)).join('')}
-          ${vm.groups.present.length === 0 && vm.waiting.locked.length === 0 ? '<div class="ea-empty">身旁的伙伴眼下正安静同行</div>' : ''}
+          ${vm.groups.present.length === 0 && vm.waiting.locked.length === 0 ? '<div class="ea-empty">眼下没有正在进行的在场动向</div>' : ''}
         </div>
       </section>
 
       <section class="ea-section">
         <div class="ea-sec-head">
-          <span class="ea-sec-title"><span class="ea-sec-dot is-absent"></span>散落各地的熟人</span>
+          <span class="ea-sec-title"><span class="ea-sec-dot is-absent"></span>离场</span>
           <span class="ea-sec-count">消息传来前藏于迷雾</span>
         </div>
         <div class="ea-card-list">
@@ -417,7 +419,7 @@ export function mountPanel(win, doc, bridge = {}) {
 
       <section class="ea-section">
         <div class="ea-sec-head">
-          <span class="ea-sec-title"><span class="ea-sec-dot is-expedition"></span>独自踏上远行的冒险者</span>
+          <span class="ea-sec-title"><span class="ea-sec-dot is-expedition"></span>远行</span>
           <span class="ea-sec-count">名额可调 1~3 人</span>
         </div>
         <div class="ea-card-list">
@@ -563,26 +565,43 @@ export function mountPanel(win, doc, bridge = {}) {
     const listHtml = `
       ${slice.length ? slice.map((item) => {
         const expanded = state.rosterExpandedName === item.name;
+        const isResRegular = item.reserveTrack === '常规';
+        const isResExp = item.reserveTrack === '远征';
+        const isActRegular = Boolean(item.activeTrack && item.activeTrack !== '远征');
+        const isActExp = item.activeTrack === '远征';
+        const showReservePill = Boolean(item.reserveTrack && !item.blocked && !item.isStoryBusy && !item.activeTrack);
+        const pillText = showReservePill
+          ? (isResExp ? '已排远行' : '已排日常')
+          : item.statusLabel;
+        const pillClass = showReservePill
+          ? (isResExp ? ' is-expedition' : ' is-absent')
+          : '';
+        const regularBtnClass = isResRegular
+          ? ' is-active-absent'
+          : (isActRegular ? ' is-current' : '');
+        const expBtnClass = isResExp
+          ? ' is-active-expedition'
+          : (isActExp ? ' is-current-exp' : '');
         return `
           <div class="ea-roster-item${item.isStoryBusy || item.blocked ? ' is-muted' : ''}">
             <div class="ea-roster-row" data-action="toggle-roster-item" data-name="${esc(item.name)}">
               <div class="ea-person">
-                ${renderAvatarHtml(item.name)}
+                ${renderAvatarHtml(item.name, { locked: item.locked })}
                 <div class="ea-person-meta">
                   <div class="ea-name">${esc(item.name)}</div>
                   <div class="ea-sub">${esc([item.identity, `好感 ${item.affection}`, item.contracted ? '命定契约' : ''].filter(Boolean).join(' · '))}</div>
                 </div>
               </div>
-              <span class="ea-pill">${esc(item.statusLabel)}</span>
+              <span class="ea-pill${pillClass}">${esc(pillText)}</span>
             </div>
             ${expanded ? `
               <div class="ea-roster-expand">
                 ${item.isStoryBusy ? `<div class="ea-wait-text">当前礼让：${esc(item.upstreamReason || '专属剧情进行中')}</div>` : ''}
                 <div class="ea-roster-btns">
-                  <button type="button" class="ea-btn" data-action="roster-reserve" data-name="${esc(item.name)}" data-track="常规">排入日常</button>
-                  <button type="button" class="ea-btn" data-action="roster-reserve" data-name="${esc(item.name)}" data-track="远征">安排远行</button>
-                  <button type="button" class="ea-btn" data-action="toggle-lock" data-name="${esc(item.name)}" data-locked="${item.locked ? '1' : '0'}">${item.locked ? '取消关注' : '常驻关注'}</button>
-                  <button type="button" class="ea-btn" data-action="toggle-block" data-name="${esc(item.name)}" data-blocked="${item.blocked ? '1' : '0'}">${item.blocked ? '恢复登场' : '暂不登场'}</button>
+                  <button type="button" class="ea-btn${regularBtnClass}" data-action="roster-reserve" data-name="${esc(item.name)}" data-track="常规" data-reserved="${isResRegular ? '1' : '0'}" aria-pressed="${isResRegular ? 'true' : 'false'}" title="${isResRegular ? '点击取消日常预约' : (isActRegular ? '当前已在日常日程中' : '预约下回开启日常动向')}">${isResRegular ? '已排日常' : '排入日常'}</button>
+                  <button type="button" class="ea-btn${expBtnClass}" data-action="roster-reserve" data-name="${esc(item.name)}" data-track="远征" data-reserved="${isResExp ? '1' : '0'}" aria-pressed="${isResExp ? 'true' : 'false'}" title="${isResExp ? '点击取消远行预约' : (isActExp ? '当前正在远行中' : '预约下回踏上独自远行')}">${isResExp ? '已排远行' : '安排远行'}</button>
+                  <button type="button" class="ea-btn${item.locked ? ' is-active-brass' : ''}" data-action="toggle-lock" data-name="${esc(item.name)}" data-locked="${item.locked ? '1' : '0'}" aria-pressed="${item.locked ? 'true' : 'false'}">${item.locked ? '取消关注' : '常驻关注'}</button>
+                  <button type="button" class="ea-btn${item.blocked ? ' is-active-danger' : ''}" data-action="toggle-block" data-name="${esc(item.name)}" data-blocked="${item.blocked ? '1' : '0'}" aria-pressed="${item.blocked ? 'true' : 'false'}">${item.blocked ? '恢复登场' : '暂不登场'}</button>
                 </div>
                 <details class="ea-adv-details">
                   <summary>自拟近况目标（≤20 字）</summary>
@@ -613,7 +632,7 @@ export function mountPanel(win, doc, bridge = {}) {
     const backLabel = state.activeTab === 'journal' ? '返回旅途见闻' : '返回旅伴动向';
     const chips = [
       ['all', '全部'],
-      ['present', '在身边'],
+      ['present', '在场'],
       ['available', '可邀约'],
       ['cooldown', '休整中'],
       ['story', '专属剧情中'],
@@ -815,31 +834,31 @@ export function mountPanel(win, doc, bridge = {}) {
     }
     if (action === 'toggle-lock' && name) {
       const nextLocked = target.getAttribute('data-locked') !== '1';
-      void runAction(() => actions.toggleLock(name, nextLocked));
+      void runAction(() => actions.toggleLock(name, nextLocked), target);
       return;
     }
     if (action === 'toggle-advance' && name) {
       if (target.disabled || target.getAttribute('aria-disabled') === 'true') return;
       const nextAdv = target.getAttribute('data-adv') !== '1';
-      void runAction(() => actions.toggleManualAdvance(name, nextAdv));
+      void runAction(() => actions.toggleManualAdvance(name, nextAdv), target);
       return;
     }
     if (action === 'switch-track' && name) {
       closeMenuDom();
-      void runAction(() => actions.switchTrack(name, target.getAttribute('data-target') || '常规'));
+      void runAction(() => actions.switchTrack(name, target.getAttribute('data-target') || '常规'), target);
       return;
     }
     if (action === 'retire-active' && name) {
       closeMenuDom();
-      void runAction(() => actions.retireActive(name));
+      void runAction(() => actions.retireActive(name), target);
       return;
     }
     if (action === 'clear-reserve' && name) {
-      void runAction(() => actions.clearReserve(name));
+      void runAction(() => actions.clearReserve(name), target);
       return;
     }
     if (action === 'clear-cooldown' && name) {
-      void runAction(() => actions.clearCooldown(name));
+      void runAction(() => actions.clearCooldown(name), target);
       return;
     }
     if (action === 'step-exp') {
@@ -849,7 +868,7 @@ export function mountPanel(win, doc, bridge = {}) {
       if (next === cur) {
         showCapsule(cur <= 1 ? '远行席位最少保留 1 席' : `远行席位最多开放 ${WB_CFG.maxExpeditionQuotaCap} 席`);
       } else {
-        void runAction(() => actions.setExpeditionQuota(next));
+        void runAction(() => actions.setExpeditionQuota(next), target);
       }
       return;
     }
@@ -863,7 +882,7 @@ export function mountPanel(win, doc, bridge = {}) {
       }
       const val = Math.min(WB_CFG.maxImprintsCap, Math.max(WB_CFG.minImprintsCap, Math.trunc(parsed)));
       if (input) input.value = String(val);
-      void runAction(() => actions.setImprintLimit(val)).then((res) => {
+      void runAction(() => actions.setImprintLimit(val), target).then((res) => {
         if (!res?.ok && input) {
           input.value = String(state.vm?.counts?.imprintMax ?? WB_CFG.maxImprints);
         }
@@ -871,7 +890,7 @@ export function mountPanel(win, doc, bridge = {}) {
       return;
     }
     if (action === 'remove-imprint' && name) {
-      void runAction(() => actions.removeImprint(name));
+      void runAction(() => actions.removeImprint(name), target);
       return;
     }
     if (action === 'toggle-imprint-expand') {
@@ -908,7 +927,12 @@ export function mountPanel(win, doc, bridge = {}) {
       return;
     }
     if (action === 'roster-reserve' && name) {
-      void runAction(() => actions.reserveTrack(name, target.getAttribute('data-track') || '常规'));
+      const isAlreadyReserved = target.getAttribute('data-reserved') === '1';
+      if (isAlreadyReserved) {
+        void runAction(() => actions.clearReserve(name), target);
+      } else {
+        void runAction(() => actions.reserveTrack(name, target.getAttribute('data-track') || '常规'), target);
+      }
       return;
     }
     if (action === 'roster-custom-goal' && name) {
@@ -917,12 +941,12 @@ export function mountPanel(win, doc, bridge = {}) {
       const trackSel = row?.querySelector('[data-role="custom-goal-track"]');
       const goal = String(input?.value || '').trim().slice(0, UI_LIMITS.CUSTOM_GOAL_MAX_LEN);
       const track = String(trackSel?.value || '常规') === '远征' ? '远征' : '常规';
-      void runAction(() => actions.directInsertActive(name, track, goal));
+      void runAction(() => actions.directInsertActive(name, track, goal), target);
       return;
     }
     if (action === 'toggle-block' && name) {
       const nextBlocked = target.getAttribute('data-blocked') !== '1';
-      void runAction(() => actions.toggleBlock(name, nextBlocked));
+      void runAction(() => actions.toggleBlock(name, nextBlocked), target);
       return;
     }
     if (action === 'roster-more') {

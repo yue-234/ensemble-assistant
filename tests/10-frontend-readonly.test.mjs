@@ -685,15 +685,17 @@ test('render：轻量 DOM 行为回归（菜单挂载 .ea-card-top、切聊/收�
   const betweenTopAndBody = bodyEl.innerHTML.slice(topStart, fogPos);
   assert.ok(betweenTopAndBody.indexOf('<div class="ea-more-menu"') < betweenTopAndBody.lastIndexOf('</div>'));
 
-  // 2) M3: runAction 异步防重入 + 切聊销毁撤回条防跨聊误撤
+  // 2) M3: runAction 异步防重入 + 切聊销毁撤回条防跨聊误撤 + pending 反馈态
   const lockBtn = makeNode('button', { 'data-action': 'toggle-lock', 'data-name': '艾琳', 'data-locked': '0' });
   rootEl.dispatch('click', { target: lockBtn });
   rootEl.dispatch('click', { target: lockBtn });
   assert.equal(lockCalls, 1, '异步执行期间重复点击必须被重入锁拦截');
   assert.equal(rootEl.classList.contains('is-busy'), true);
+  assert.equal(lockBtn.classList.contains('is-pending'), true, '异步提交期间按钮须展示 is-pending 反馈态');
   releaseLock();
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(rootEl.classList.contains('is-busy'), false);
+  assert.equal(lockBtn.classList.contains('is-pending'), false, '提交结束后按钮须移除 is-pending');
   assert.equal(capsuleEl.classList.contains('has-undo'), true);
 
   chatId = 'chat-2';
@@ -732,6 +734,151 @@ test('render：轻量 DOM 行为回归（菜单挂载 .ea-card-top、切聊/收�
   assert.equal(bodyEl._htmlWrites, writesBeforeFilter, '切筛选不应全量重写 bodyEl 导致搜索框失焦');
   assert.ok(rosterListEl.innerHTML.includes('布兰'));
   assert.equal(rosterListEl.innerHTML.includes('艾琳'), false, '切筛选前应同步未触发防抖的当前搜索值');
+
+  panel.destroy();
+});
+
+test('mountPanel：邀约名册按钮激活变色、状态胶囊同步与已预约再点取消', async () => {
+  const makeClassList = () => {
+    const set = new Set();
+    return {
+      add: (...xs) => xs.forEach((x) => set.add(x)),
+      remove: (...xs) => xs.forEach((x) => set.delete(x)),
+      toggle: (x, force) => (force === undefined ? (set.has(x) ? set.delete(x) : set.add(x)) : (force ? set.add(x) : set.delete(x))),
+      contains: (x) => set.has(x),
+    };
+  };
+  const makeNode = (tag = 'div', attrs = {}) => {
+    const listeners = new Map();
+    const map = new Map(Object.entries(attrs));
+    const node = {
+      tagName: tag.toUpperCase(),
+      className: '',
+      classList: makeClassList(),
+      innerHTML: '',
+      textContent: '',
+      scrollTop: 0,
+      value: '',
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatch(type, ev = {}) {
+        for (const fn of (listeners.get(type) || [])) fn(ev);
+      },
+      setAttribute(k, v) { map.set(k, String(v)); },
+      getAttribute(k) { return map.has(k) ? map.get(k) : null; },
+      closest(sel) {
+        if (sel.includes('[data-action]') && (map.has('data-action') || map.has('data-tab'))) return node;
+        return null;
+      },
+      appendChild() {},
+      remove() {},
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+    return node;
+  };
+
+  let rootEl = null;
+  const rosterListEl = makeNode('div', { 'data-role': 'roster-list' });
+  const rosterCountEl = makeNode('span', { 'data-role': 'roster-count' });
+  const searchInputEl = makeNode('input', { 'data-role': 'roster-search' });
+  const bodyEl = makeNode('main', { 'data-role': 'body' });
+  bodyEl.querySelector = (sel) => ({
+    '[data-role="roster-list"]': rosterListEl,
+    '[data-role="roster-count"]': rosterCountEl,
+    '[data-role="roster-search"]': searchInputEl,
+  }[sel] || null);
+  const capsuleEl = makeNode('div', { 'data-role': 'capsule' });
+
+  const mockDoc = {
+    documentElement: makeNode('html'),
+    body: { appendChild(el) { rootEl = el; } },
+    createElement(tag) {
+      const n = makeNode(tag);
+      if (tag === 'div' && !rootEl) {
+        n.querySelector = (sel) => ({
+          '[data-role="body"]': bodyEl,
+          '[data-role="capsule"]': capsuleEl,
+        }[sel] || null);
+      }
+      return n;
+    },
+  };
+  const mockWin = {
+    setTimeout,
+    clearTimeout,
+    addEventListener() {},
+    matchMedia: () => ({ matches: false }),
+  };
+
+  const vm = buildEnsembleViewModel({
+    statData: {
+      世界: { 时间: '历120年-5月-18日', 地点: '银穗镇' },
+      关系列表: {
+        爱梅斯: { 在场: false, 好感度: 26, 身份: '梦境神' },
+        布兰: { 在场: false, 好感度: 30, 身份: '铁匠' },
+        赛琳: { 在场: false, 好感度: 12, 身份: '学者' },
+      },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {},
+          配置: {
+            锁定: ['爱梅斯'],
+            预约: { 爱梅斯: '常规', 布兰: '远征' },
+            屏蔽: ['赛琳'],
+          },
+        },
+      },
+    },
+    chat: makeChat(6),
+  });
+
+  const reserveCalls = [];
+  const clearReserveCalls = [];
+  const fakeActions = {
+    reserveTrack(name, track) {
+      reserveCalls.push([name, track]);
+      return Promise.resolve({ ok: true, message: `已预约${name}` });
+    },
+    clearReserve(name) {
+      clearReserveCalls.push(name);
+      return Promise.resolve({ ok: true, message: `已取消${name}` });
+    },
+  };
+
+  const panel = mountPanel(mockWin, mockDoc, {
+    getChatId: () => 'chat-roster-feedback',
+    readViewModel: () => vm,
+    getActions: () => fakeActions,
+    readStorage: () => '',
+    writeStorage() {},
+  });
+  panel.open();
+  rootEl.dispatch('click', { target: makeNode('button', { 'data-action': 'toggle-roster' }) });
+
+  // 展开爱梅斯（已排日常 + 常驻关注）
+  rootEl.dispatch('click', { target: makeNode('div', { 'data-action': 'toggle-roster-item', 'data-name': '爱梅斯' }) });
+  assert.ok(rosterListEl.innerHTML.includes('class="ea-pill is-absent">已排日常</span>'), '已排日常角色行胶囊须高亮显示');
+  assert.ok(rosterListEl.innerHTML.includes('class="ea-pill is-expedition">已排远行</span>'), '已排远行角色行胶囊须高亮显示');
+  assert.ok(rosterListEl.innerHTML.includes('class="ea-avatar-star"'), '已关注角色在名册头像须显示星标');
+  assert.ok(rosterListEl.innerHTML.includes('class="ea-btn is-active-absent" data-action="roster-reserve" data-name="爱梅斯" data-track="常规" data-reserved="1"'), '已排日常按钮须呈现高亮变色态');
+  assert.ok(rosterListEl.innerHTML.includes('class="ea-btn is-active-brass" data-action="toggle-lock" data-name="爱梅斯" data-locked="1"'), '已关注按钮须呈现黄铜高亮变色态');
+
+  // 展开赛琳（暂不登场）
+  rootEl.dispatch('click', { target: makeNode('div', { 'data-action': 'toggle-roster-item', 'data-name': '赛琳' }) });
+  assert.ok(rosterListEl.innerHTML.includes('class="ea-btn is-active-danger" data-action="toggle-block" data-name="赛琳" data-blocked="1"'), '已暂不登场按钮须呈现警示高亮变色态');
+
+  // 点击未预约按钮走 reserveTrack，点击已预约按钮走 clearReserve
+  rootEl.dispatch('click', { target: makeNode('button', { 'data-action': 'roster-reserve', 'data-name': '布兰', 'data-track': '常规', 'data-reserved': '0' }) });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(reserveCalls, [['布兰', '常规']]);
+
+  rootEl.dispatch('click', { target: makeNode('button', { 'data-action': 'roster-reserve', 'data-name': '爱梅斯', 'data-track': '常规', 'data-reserved': '1' }) });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(clearReserveCalls, ['爱梅斯']);
 
   panel.destroy();
 });
