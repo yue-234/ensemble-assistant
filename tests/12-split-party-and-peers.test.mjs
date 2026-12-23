@@ -90,9 +90,11 @@ test('I-16-02. 无状态分流拍位（_beatSlot%4===1 与挂念零撞车、随�
     };
   };
 
-  // 1) _turnIndex = 4（nonSysCount = 8）-> _beatSlot = 1（1 % 4 === 1）：4 人默认阈值触发，提示 1~2 位，且不与在场挂念撞车
+  // 1) _turnIndex = 4（nonSysCount = 8）-> _beatSlot = 1（1 % 4 === 1）：4 人默认阈值触发，提示 1~3 位（满编单槽），支持 <user> 主动独行，且不与在场挂念撞车
   const hit4 = renderBoth({ statData: mkParty(4), nonSysCount: 8 });
-  assert.match(hit4.plot, /随行节奏分流:[\s\S]*1~2 位/);
+  assert.match(hit4.plot, /随行节奏分流:[\s\S]*1~3 位/);
+  assert.match(hit4.plot, /如果 <user> 有意独行，也顺势各自安排去向/);
+  assert.doesNotMatch(hit4.plot, /其余同伴继续随行/);
   assert.doesNotMatch(hit4.plot, /在场角色手头挂念/);
   assert.doesNotMatch(hit4.plot, /\/关系列表/);
 
@@ -112,14 +114,31 @@ test('I-16-02. 无状态分流拍位（_beatSlot%4===1 与挂念零撞车、随�
   assert.doesNotMatch(renderBoth({ statData: mkParty(3, { 随行阈值: 2 }), nonSysCount: 8 }).plot, /随行节奏分流/);
   assert.doesNotMatch(renderBoth({ statData: mkParty(4, { 随行阈值: 5 }), nonSysCount: 8 }).plot, /随行节奏分流/);
 
-  // 5) 随行阈值 = 3 且 3 人在场：_maxSplit = Math.min(2, 3, Math.max(1, 3 - 2)) = 1（只允许分 1 位，保底留 2 人）
-  //    且 2 人全部在 锁定 中仍不排除 _lockedSet，照常触发分流
+  // 5) 随行阈值 = 3 且 3 人在场：_maxSplit = Math.min(3, 3, Math.max(1, 3 - 1)) = 2（最多 2 位结伴），
+  //    且 2 人全部在 锁定 中仍不排除 _lockedSet，照常触发分流；仅 1 名可分流时收紧为「让 1 位」
   const hit3Locked = renderBoth({
     statData: mkParty(3, { 随行阈值: 3, 锁定: ['同伴1', '同伴2'] }),
     nonSysCount: 8,
   });
-  assert.match(hit3Locked.plot, /随行节奏分流:[\s\S]*让 1 位/);
-  assert.doesNotMatch(hit3Locked.plot, /1~2 位/);
+  assert.match(hit3Locked.plot, /随行节奏分流:[\s\S]*1~2 位/);
+
+  const hitOnly1Splittable = renderBoth({
+    statData: mkParty(3, { 随行阈值: 3 }, {
+      ev: {
+        任务情报板: {
+          剧情: {
+            已完结: [
+              { id: 'a1', 主角名: '同伴1', 季数: 1, 结局: '落幕', 结案消息数: 6 },
+              { id: 'a2', 主角名: '同伴2', 季数: 1, 结局: '落幕', 结案消息数: 6 },
+            ],
+          },
+        },
+      },
+    }),
+    nonSysCount: 8,
+  });
+  assert.match(hitOnly1Splittable.plot, /随行节奏分流:[\s\S]*让 1 位/);
+  assert.doesNotMatch(hitOnly1Splittable.plot, /1~2 位/);
 
   // 6) 全部在场角色均处于《任务助手》在场余韵 inAfterglow -> _splittableCount === 0，压制分流
   const allAfterglow = renderBoth({

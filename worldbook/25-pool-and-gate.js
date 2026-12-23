@@ -275,12 +275,13 @@ const _eligiblePresentList = _relList.filter(
   (r) => r.present && !r.muted && !_blockedSet.has(r.name) && !(_activeMap[r.name] && _activeMap[r.name].retiring),
 );
 const _presentCount = _eligiblePresentList.length;
-// 纠偏 2：可分流人数仅排除《任务助手》在场余韵 inAfterglow，绝不排除星标 _lockedSet；动态收紧最多离队人数，保底留守 2 人
+// 纠偏 2：可分流人数仅排除《任务助手》在场余韵 inAfterglow，绝不排除星标 _lockedSet；
+// 上限对齐单槽满编 1 + maxPeersPerSlot（3 人），且最多分走 _presentCount - 1 人防自动清空，同时不写死留守（允许 <user> 主动独行）
 const _splittableCount = _eligiblePresentList.filter(
   (r) => !(r.storyLatestArc && r.storyLatestArc.inAfterglow),
 ).length;
 const _maxSplit = _splittableCount > 0
-  ? Math.min(2, _splittableCount, Math.max(1, _presentCount - 2))
+  ? Math.min(1 + _cfg.maxPeersPerSlot, _splittableCount, Math.max(1, _presentCount - 1))
   : 0;
 const _beatHit = _turnIndex > 0 && ((_turnIndex - 1) % _cfg.ambientBeatInterval === 0);
 const _beatSlot = _turnIndex > 0 ? Math.floor((_turnIndex - 1) / _cfg.ambientBeatInterval) : 0;
