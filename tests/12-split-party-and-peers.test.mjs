@@ -568,9 +568,11 @@ test('I-16-08. 汇合软信号全闭环（0<diff<=12 含 reqTurn=0、同轮不�
     },
   });
 
-  // 首轮 reqTurn = 0 在第 1 轮生效（stage 2 -> 轻线索禁瞬移）
+  // 首轮 reqTurn = 0 在第 1 轮生效（stage 2 -> 轻线索禁瞬移），diff = 12 上界仍生效
   const r0t1 = renderBoth({ statData: mkReunionStat(2, 0), nonSysCount: 2 });
   assert.match(r0t1.plot, /期待汇合线索[\s\S]*严禁让角色无铺垫直接现身回队/);
+  const r0t12 = renderBoth({ statData: mkReunionStat(2, 0), nonSysCount: 24 }); // _turnIndex = 12, diff = 12
+  assert.match(r0t12.plot, /期待汇合线索[\s\S]*严禁让角色无铺垫直接现身回队/);
   // 同轮 Swipe（reqTurn === _turnIndex === 10）不误触
   assert.equal(renderBoth({ statData: mkReunionStat(2, 10), nonSysCount: 20 }).plot, '');
   // 跨 12 轮（reqTurn = 0, _turnIndex = 13）自动失效 +0 Token
@@ -584,12 +586,47 @@ test('I-16-08. 汇合软信号全闭环（0<diff<=12 含 reqTurn=0、同轮不�
   assert.match(rStage4.plot, /远方来信 \/ 口信[\s\S]*交代返程动向或后续碰面节点/);
   assert.doesNotMatch(rStage4.plot, /期待汇合线索/);
 
-  // 3) W2-11：合并传信后 lastRumorTurn >= reqTurn && known === true -> 12 轮内抑制重复催促
+  // 3) W2-11：合并传信后 lastRumorTurn > reqTurn && known === true -> 12 轮内抑制重复催促；lastRumorTurn < reqTurn 反例不误抑制
   const rSuppressed = renderBoth({
     statData: mkReunionStat(3, 5, { known: true, lastRumor: { 日: '复兴纪元488年-5月-10日', 轮: 10 } }),
     nonSysCount: 22, // _turnIndex = 11，仍在 5+12 窗口内，但已发信并获知
   });
   assert.equal(rSuppressed.plot, '');
+  const rPriorRumorOk = renderBoth({
+    statData: mkReunionStat(3, 5, { known: true, lastRumor: { 日: '复兴纪元488年-5月-10日', 轮: 4 } }),
+    nonSysCount: 22, // 上次传闻轮 4 < reqTurn 5，不得误抑制新标记的汇合
+  });
+  assert.match(rPriorRumorOk.plot, /期待汇合线索[\s\S]*远方伴/);
+
+  // 3.5) 终审 P1 回归：满池 5.5 腾挪淘汰挂有有效 汇合 标记的未获知离场槽，严禁输出汇合线索或父删子改 replace .../已获知
+  const relsEvictReunion = { 在场新角: { 在场: true, 命定契约: true, 好感度: 80, 身份: '骑士' } };
+  const actEvictReunion = {};
+  for (let i = 1; i <= 8; i += 1) {
+    relsEvictReunion[`满槽${i}`] = { 在场: false, 好感度: i === 1 ? 5 : 50, 身份: '行商' };
+    actEvictReunion[`满槽${i}`] = mkRec({
+      地点: `远城${i}`,
+      阶段: i === 1 ? 1 : 2,
+      已获知: i !== 1,
+    });
+  }
+  const evictReunionOut = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-5月-10日', 地点: '王都·广场' },
+      关系列表: relsEvictReunion,
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: actEvictReunion,
+          配置: { 汇合: { 满槽1: 5 } },
+        },
+      },
+    },
+    nonSysCount: 20, // _turnIndex = 10, diff = 5，5.5 腾挪淘汰 满槽1
+  });
+  assert.doesNotMatch(evictReunionOut.plot, /期待汇合线索/);
+  const pEvReunion = extractJsonPatches(evictReunionOut.update);
+  assert.ok(pEvReunion.some((p) => p.op === 'remove' && p.path === '/事件/群像助手/活跃/满槽1'));
+  assert.ok(!pEvReunion.some((p) => p.path === '/事件/群像助手/活跃/满槽1/已获知'));
 
   // 4) 互斥：汇合压制不同槽的普通传闻，且压制分流拍位
   const rBeatsRumorAndSplit = renderBoth({

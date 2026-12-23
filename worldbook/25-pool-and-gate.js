@@ -789,6 +789,8 @@ const _hasPeerEnrollCandidate = _hasAbsentNewEnroll && _relList.some(
     && !_activeMemberMap[r.name]
     && !_imprintMap[r.name]
     && !_storyFrozenSet.has(r.name)
+    && !_cooldownBlockedSet.has(r.name)
+    && !_retireNameSet.has(r.name)
     && !_newEnrollList.some((c) => c.name === r.name),
 );
 const _hasAnyActivePeers = _activeEntries.some((e) => !e.retiring && e.peerNames.length > 0);

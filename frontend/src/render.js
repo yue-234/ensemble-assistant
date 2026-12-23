@@ -314,7 +314,7 @@ export function mountPanel(win, doc, bridge = {}) {
           ${e.status ? `<div class="ea-status-text">${esc(e.status)}</div>` : ''}
           <div class="ea-foot-line">
             <span class="ea-foot-meta" title="${esc(locTitle)}">${esc(e.compactLoc || e.loc)}${stampSuffix}</span>
-            <span style="display:inline-flex;align-items:center;gap:8px;flex-shrink:0;">
+            <span style="display:inline-flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px 8px;flex-shrink:0;">
               ${e.manualAdvance ? '<span class="ea-advance-inline">✦ 已排入下回推进</span>' : ''}
               ${e.reunionActive ? '<span class="ea-reunion-inline">✦ 期待汇合中</span>' : ''}
               ${isPeeking ? `<button type="button" class="ea-btn-link" data-action="hide-fog" data-name="${esc(cleanName)}">收起</button>` : ''}

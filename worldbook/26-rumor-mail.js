@@ -152,7 +152,7 @@ const _reunionTarget = (() => {
   for (const e of _activeEntries) {
     const reqTurn = _reunionMap[e.name];
     if (reqTurn === undefined) continue;
-    if (_reserveSwitchNameSet.has(e.name)) continue;
+    if (e.retiring || _reserveSwitchNameSet.has(e.name)) continue;
     // W2-11：同槽已合并发过传信并置 已获知: true 后，在 12 轮窗口内抑制重复催促（严格 > reqTurn，防同轮前置传闻与 0>=0 误杀）
     if (_hasValidRumorTurn && _parsedLastRumorTurn > reqTurn && e.known) continue;
     const groupAbsent = [e.rel, ...e.peers].filter((m) => m && !m.present && !m.muted && !m.upstreamRelease);

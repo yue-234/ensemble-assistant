@@ -902,13 +902,18 @@ body {
 }
 
 .ea-fog-left {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+  display: block;
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.ea-fog-left .ea-svg {
+  display: inline-block;
+  vertical-align: -2px;
+  margin-right: 4px;
 }
 
 .ea-fog-action {
