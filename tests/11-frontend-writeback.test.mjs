@@ -166,7 +166,7 @@ test('冷启动补根与结构级写隔离：自动补齐且绝不覆写同级 �
   assert.equal(h.getStat().关系列表.艾琳.好感度, 60, 'mutator 对 ctx.statData 的修改绝不得穿透回写');
 });
 
-test('真 +0 Token：配置 8 键归默认自动删键，随行阈值 0 保留、4 删除，全空时删除整个 配置 节点', async () => {
+test('真 +0 Token：配置 8 键归默认自动删键，随行阈值 0/4 保留、5 删除，全空时删除整个 配置 节点', async () => {
   const h = createMockHarness({ statData: baseStat(), chat: makeChat(6) }); // turnIndex = 3
 
   await h.actions.setExpeditionQuota(3);
@@ -189,7 +189,10 @@ test('真 +0 Token：配置 8 键归默认自动删键，随行阈值 0 保留�
   assert.equal('印记上限' in h.getRoot().配置, false);
 
   await h.actions.setSplitThreshold(4);
-  assert.equal('随行阈值' in h.getRoot().配置, false, '随行阈值归默认 4 必须删键');
+  assert.equal(h.getRoot().配置.随行阈值, 4, '非默认随行阈值 4 必须保留');
+
+  await h.actions.setSplitThreshold(5);
+  assert.equal('随行阈值' in h.getRoot().配置, false, '随行阈值归默认 5 必须删键');
 
   await h.actions.toggleReunion('布兰', false);
   assert.equal('汇合' in h.getRoot().配置, false, '汇合清空后必须删键');
@@ -202,7 +205,7 @@ test('真 +0 Token：配置 8 键归默认自动删键，随行阈值 0 保留�
     活跃: {},
     冷却: {},
     印记: {},
-    配置: { 锁定: [], 屏蔽: [], 预约: {}, 推进: {}, 远征上限: 1, 印记上限: 100, 随行阈值: 4, 汇合: {} },
+    配置: { 锁定: [], 屏蔽: [], 预约: {}, 推进: {}, 远征上限: 1, 印记上限: 100, 随行阈值: 5, 汇合: {} },
   });
   assert.deepEqual(cleaned, { 版本: 1, 活跃: {} });
 
@@ -557,7 +560,7 @@ test('I-16 Slice 2：同行 Layer 1 清洗、防双槽拦截、随行阈值与�
     assert.match(res.message, /随 布兰 同行中/);
   }
 
-  // 3) setSplitThreshold：合法 0 / 3..8 生效，非法值拒绝，冷启动默认 4 短路
+  // 3) setSplitThreshold：合法 0 / 3..8 生效，非法值拒绝，冷启动默认 5 短路
   assert.equal((await h.actions.setSplitThreshold(null)).ok, false);
   assert.equal((await h.actions.setSplitThreshold('')).ok, false);
   assert.equal((await h.actions.setSplitThreshold(false)).ok, false);
@@ -568,7 +571,7 @@ test('I-16 Slice 2：同行 Layer 1 清洗、防双槽拦截、随行阈值与�
   assert.equal(h.getRoot().配置.随行阈值, 6);
   // 写操作顺手 GC 删楼僵尸键（布兰: 99 被清，露娜: 0 保留）
   assert.deepEqual(h.getRoot().配置.汇合, { 露娜: 0 });
-  assert.equal((await h.actions.setSplitThreshold(4)).ok, true);
+  assert.equal((await h.actions.setSplitThreshold(5)).ok, true);
   assert.equal('随行阈值' in h.getRoot().配置, false);
 
   // 4) toggleReunion：明确允许 stage >= 4，幂等开关不返回 undoFn，拒绝在场角色

@@ -893,14 +893,14 @@ export function buildEnsembleViewModel({ statData = {}, chat = [], eventHooks = 
     }
   }
 
-  // 6. 解析有效休整中（冷却）与在场全队喘息
+  // 6. 解析有效休整中（冷却）与在场全队喘息（已设为「暂不登场」的角色不重复计入休整中）
   const cooldownList = [];
   const cooldownSet = new Set();
   for (const [rawKey, rawRec] of Object.entries(cooldownRaw)) {
     if (UNSAFE_KEYS.has(rawKey)) continue;
     const name = txt(rawKey).trim();
     if (!name || rawKey !== name || !rawRec || typeof rawRec !== 'object' || Array.isArray(rawRec)) continue;
-    if (activeMemberMap[name]) continue;
+    if (activeMemberMap[name] || blockedSet.has(name)) continue;
     if (relRawTotal > 0 && (!relMap[name] || relMap[name].upstreamRelease)) continue;
     const cDay = normalizeDay(rawRec['日'] !== undefined ? rawRec['日'] : rawRec['退池日']);
     const cTurnRaw = rawRec['轮'] !== undefined ? rawRec['轮'] : rawRec['退池轮'];

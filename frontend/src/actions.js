@@ -963,7 +963,7 @@ export function createEnsembleActions({ committer }) {
       });
     },
 
-    /** 13. 调整随行人数分流阈值（仅接受 0 或 3..8；设为默认 4 自动删除 配置.随行阈值）。 */
+    /** 13. 调整随行人数分流阈值（仅接受 0 或 3..8；设为默认 5 自动删除 配置.随行阈值）。 */
     setSplitThreshold(rawVal) {
       const val = parseSplitThreshold(rawVal);
       if (val === null) {

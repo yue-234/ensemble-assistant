@@ -505,11 +505,28 @@ test('render：顶栏精简为齿轮入口、迷雾/主题/手记设置迁入设
   const vm = buildEnsembleViewModel({
     statData: {
       世界: { 时间: '历120年-5月-18日', 地点: '银穗镇' },
-      关系列表: { 艾琳: { 在场: false, 好感度: 55, 身份: '游侠' } },
-      事件: { 群像助手: { 版本: 1, 活跃: {} } },
+      关系列表: {
+        艾琳: { 在场: false, 好感度: 55, 身份: '游侠' },
+        提施: { 在场: false, 好感度: 40, 身份: '药师' },
+      },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {},
+          冷却: {
+            艾琳: { 日: '历120年-5月-18日', 轮: 2 },
+            提施: { 日: '历120年-5月-18日', 轮: 2 },
+          },
+          配置: { 屏蔽: ['提施'] },
+        },
+      },
     },
     chat: makeChat(4),
   });
+  assert.equal(vm.counts.cooldownCount, 1, '已设为暂不登场的角色不得重复计入休整中');
+  assert.equal(vm.counts.blockedCount, 1);
+  assert.equal(vm.cooldowns.some((cd) => cd.name === '提施'), false);
+  assert.equal(vm.roster.find((r) => r.name === '提施')?.cooling, false);
 
   const stored = new Map();
   const panel = mountPanel(mockWin, mockDoc, {
@@ -546,18 +563,25 @@ test('render：顶栏精简为齿轮入口、迷雾/主题/手记设置迁入设
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(settingsDotEl.classList.contains('is-visible'), true, '发现同线新补丁 v0.3.1 时齿轮红点应点亮');
 
-  // 2) 旅途见闻 Tab 底部不再出现「手记设置与记录」卡片
+  // 2) 旅途见闻 Tab 底部不再出现「手记设置与记录」卡片，且休整中与暂不登场已拆分为独立小标题且无双横线内联样式
   rootEl.dispatch('click', { target: makeNode('button', { 'data-tab': 'journal' }) });
   assert.equal(bodyEl.innerHTML.includes('手记设置与记录'), false);
   assert.equal(bodyEl.innerHTML.includes('change-entry-mode'), false);
+  assert.equal(bodyEl.innerHTML.includes('与暂不登场'), false);
+  assert.ok(bodyEl.innerHTML.includes('休整中（1）'));
+  assert.ok(bodyEl.innerHTML.includes('暂不登场（1）'));
+  assert.ok(bodyEl.innerHTML.includes('ea-cooldown-row'));
+  assert.ok(bodyEl.innerHTML.includes('ea-panel-subsec'));
 
-  // 3) 点击齿轮切入设置页：收纳迷雾、主题、入口、随行阈值、摘要与版本热更新
+  // 3) 点击齿轮切入设置页：收纳迷雾、主题、入口、随行阈值、摘要与版本热更新，且不再用 label 包裹整行防空白误触
   rootEl.dispatch('click', { target: makeNode('button', { 'data-action': 'toggle-settings' }) });
   assert.equal(settingsBtn.classList.contains('is-active'), true);
+  assert.equal(bodyEl.innerHTML.includes('<label class="ea-setting-row">'), false, '设置行不得用 label 包裹整行，防止点击行内空白展开下拉框');
   assert.ok(bodyEl.innerHTML.includes('远方信息视角'));
   assert.ok(bodyEl.innerHTML.includes('change-theme-pref'));
   assert.ok(bodyEl.innerHTML.includes('change-entry-mode'));
   assert.ok(bodyEl.innerHTML.includes('change-split-threshold'));
+  assert.ok(bodyEl.innerHTML.includes('>5 人（默认）<'));
   assert.ok(bodyEl.innerHTML.includes('copy-diag'));
   assert.ok(bodyEl.innerHTML.includes('一键更新至 v0.3.1'));
 

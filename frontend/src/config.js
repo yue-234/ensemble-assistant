@@ -1,7 +1,7 @@
 // 群像助手前端全局配置、常量与只读动作桩。
 // 注意：APP_VERSION 须与 package.json 的 version 保持同源一致（FRONTEND_VERSION 为兼容别名）。
 
-export const APP_VERSION = 'v0.3.0-test.5';
+export const APP_VERSION = 'v0.3.0';
 export const FRONTEND_VERSION = APP_VERSION;
 
 export const SANDBOX_BRIDGE_KEY = '__eaSandboxHelper';
@@ -74,7 +74,7 @@ export const WB_CFG = Object.freeze({
   maxReserveChars: 2,
   maxManualAdvanceChars: 2,
   maxPeersPerSlot: 2,
-  splitThresholdDefault: 4,
+  splitThresholdDefault: 5,
   splitThresholdMin: 3,
   splitThresholdMax: 8,
   reunionTtlTurns: 12,

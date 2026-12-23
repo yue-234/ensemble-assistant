@@ -90,29 +90,32 @@ test('I-16-02. 无状态分流拍位（_beatSlot%4===1 与挂念零撞车、随�
     };
   };
 
-  // 1) _turnIndex = 4（nonSysCount = 8）-> _beatSlot = 1（1 % 4 === 1）：4 人默认阈值触发，提示 1~3 位（满编单槽），支持 <user> 主动独行，且不与在场挂念撞车
-  const hit4 = renderBoth({ statData: mkParty(4), nonSysCount: 8 });
-  assert.match(hit4.plot, /随行节奏分流:[\s\S]*1~3 位/);
-  assert.match(hit4.plot, /如果 <user> 有意独行，也顺势各自安排去向/);
-  assert.doesNotMatch(hit4.plot, /其余同伴继续随行/);
-  assert.doesNotMatch(hit4.plot, /在场角色手头挂念/);
-  assert.doesNotMatch(hit4.plot, /\/关系列表/);
+  // 1) _turnIndex = 4（nonSysCount = 8）-> _beatSlot = 1（1 % 4 === 1）：默认阈值 5（4 人不触发，5 人触发，提示 1~3 位，支持 <user> 主动独行，且不与在场挂念撞车）
+  const belowDefault4 = renderBoth({ statData: mkParty(4), nonSysCount: 8 });
+  assert.doesNotMatch(belowDefault4.plot, /随行节奏分流/);
+  const hit5 = renderBoth({ statData: mkParty(5), nonSysCount: 8 });
+  assert.match(hit5.plot, /随行节奏分流:[\s\S]*1~3 位/);
+  assert.match(hit5.plot, /如果 <user> 有意独行，也顺势各自安排去向/);
+  assert.doesNotMatch(hit5.plot, /其余同伴继续随行/);
+  assert.doesNotMatch(hit5.plot, /在场角色手头挂念/);
+  assert.doesNotMatch(hit5.plot, /\/关系列表/);
 
   // 2) _turnIndex = 7（nonSysCount = 14）-> _beatSlot = 2（偶数挂念拍位）：不触发分流，正常亮挂念
-  const evenBeat = renderBoth({ statData: mkParty(4), nonSysCount: 14 });
+  const evenBeat = renderBoth({ statData: mkParty(5), nonSysCount: 14 });
   assert.doesNotMatch(evenBeat.plot, /随行节奏分流/);
   assert.match(evenBeat.plot, /在场角色手头挂念/);
 
   // 3) _turnIndex = 10（nonSysCount = 20）-> _beatSlot = 3（3 % 4 === 3）：不触发分流
-  const oddSkip = renderBoth({ statData: mkParty(4), nonSysCount: 20 });
+  const oddSkip = renderBoth({ statData: mkParty(5), nonSysCount: 20 });
   assert.doesNotMatch(oddSkip.plot, /随行节奏分流/);
 
-  // 4) 随行阈值 = 0 显式关闭；非法值（null/2/9/'0'/3.5）回退默认 4
+  // 4) 随行阈值 = 0 显式关闭；非法值（null/2/9/'0'/3.5）回退默认 5
   assert.doesNotMatch(renderBoth({ statData: mkParty(5, { 随行阈值: 0 }), nonSysCount: 8 }).plot, /随行节奏分流/);
-  assert.match(renderBoth({ statData: mkParty(4, { 随行阈值: null }), nonSysCount: 8 }).plot, /随行节奏分流/);
-  assert.match(renderBoth({ statData: mkParty(4, { 随行阈值: '0' }), nonSysCount: 8 }).plot, /随行节奏分流/);
-  assert.doesNotMatch(renderBoth({ statData: mkParty(3, { 随行阈值: 2 }), nonSysCount: 8 }).plot, /随行节奏分流/);
-  assert.doesNotMatch(renderBoth({ statData: mkParty(4, { 随行阈值: 5 }), nonSysCount: 8 }).plot, /随行节奏分流/);
+  assert.match(renderBoth({ statData: mkParty(5, { 随行阈值: null }), nonSysCount: 8 }).plot, /随行节奏分流/);
+  assert.match(renderBoth({ statData: mkParty(5, { 随行阈值: '0' }), nonSysCount: 8 }).plot, /随行节奏分流/);
+  assert.doesNotMatch(renderBoth({ statData: mkParty(4, { 随行阈值: 2 }), nonSysCount: 8 }).plot, /随行节奏分流/);
+  assert.doesNotMatch(renderBoth({ statData: mkParty(5, { 随行阈值: 6 }), nonSysCount: 8 }).plot, /随行节奏分流/);
+  assert.match(renderBoth({ statData: mkParty(4, { 随行阈值: 4 }), nonSysCount: 8 }).plot, /随行节奏分流/);
 
   // 5) 随行阈值 = 3 且 3 人在场：_maxSplit = Math.min(3, 3, Math.max(1, 3 - 1)) = 2（最多 2 位结伴），
   //    且 2 人全部在 锁定 中仍不排除 _lockedSet，照常触发分流；仅 1 名可分流时收紧为「让 1 位」
@@ -160,12 +163,12 @@ test('I-16-02. 无状态分流拍位（_beatSlot%4===1 与挂念零撞车、随�
   assert.doesNotMatch(allAfterglow.plot, /随行节奏分流/);
 
   // 7) 主线事件 / 100档羁绊 / 战后喘息 均互斥压制分流；非节拍轮严格 +0 Token
-  assert.doesNotMatch(renderBoth({ statData: mkParty(4, undefined, { ev: { 开启: true, 结束: false } }), nonSysCount: 8 }).plot, /随行节奏分流/);
+  assert.doesNotMatch(renderBoth({ statData: mkParty(5, undefined, { ev: { 开启: true, 结束: false } }), nonSysCount: 8 }).plot, /随行节奏分流/);
   assert.doesNotMatch(renderBoth({
-    statData: mkParty(4, undefined, { ev: { 任务情报板: { 羁绊: { 进行中: { 角色: '同伴1', 档位: 100 } } } } }),
+    statData: mkParty(5, undefined, { ev: { 任务情报板: { 羁绊: { 进行中: { 角色: '同伴1', 档位: 100 } } } } }),
     nonSysCount: 8,
   }).plot, /随行节奏分流/);
-  const nonBeat = renderBoth({ statData: mkParty(4), nonSysCount: 6 }); // _turnIndex = 3 非节拍
+  const nonBeat = renderBoth({ statData: mkParty(5), nonSysCount: 6 }); // _turnIndex = 3 非节拍
   assert.equal(nonBeat.plot, '');
   assert.equal(nonBeat.update, '');
 });
@@ -656,6 +659,7 @@ test('I-16-08. 汇合软信号全闭环（0<diff<=12 含 reqTurn=0、同轮不�
         在场2: { 在场: true, 好感度: 50, 身份: '法师' },
         在场3: { 在场: true, 好感度: 50, 身份: '牧师' },
         在场4: { 在场: true, 好感度: 50, 身份: '游侠' },
+        在场5: { 在场: true, 好感度: 50, 身份: '诗人' },
       },
       act: {
         他槽传信: mkRec({ 地点: '港城', 阶段: 4, 已获知: false }),

@@ -680,21 +680,24 @@ export function mountPanel(win, doc, bridge = {}) {
 
       <section class="ea-panel-box">
         <div class="ea-sec-head">
-          <span class="ea-sec-title">休整中（${Number(c.cooldownCount) || 0}）与暂不登场（${Number(c.blockedCount) || 0}）</span>
+          <span class="ea-sec-title">休整中（${Number(c.cooldownCount) || 0}）</span>
           ${c.cooldownCount > UI_LIMITS.COOLDOWN_SUMMARY_SHOW ? `<button type="button" class="ea-btn-link is-indigo" data-action="jump-roster" data-filter="cooldown">查看全部 ${Number(c.cooldownCount) || 0} 位</button>` : ''}
         </div>
-        ${visibleCooldowns.length ? visibleCooldowns.map((cd) => `
-          <div class="ea-diag-row" style="padding:5px 0;font-size:12px;border-bottom:1px solid var(--border-soft);">
+        ${visibleCooldowns.length ? `<div class="ea-cooldown-list">${visibleCooldowns.map((cd) => `
+          <div class="ea-diag-row ea-cooldown-row">
             <span>${esc(cd.name)} <span class="ea-sec-count">· ${esc(cd.note)}</span></span>
             <button type="button" class="ea-btn-link is-indigo" data-action="clear-cooldown" data-name="${esc(cd.name)}">结束休整</button>
           </div>
-        `).join('') : '<div style="font-size:12px;color:var(--text-muted);padding:4px 0 8px;">眼下没有正在休整的伙伴</div>'}
+        `).join('')}</div>` : '<div class="ea-subsec-empty">眼下没有正在休整的伙伴</div>'}
 
-        <div class="ea-diag-row" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border-soft);font-size:12px;color:var(--text-sub);">
-          <span>暂不登场：${blockedPreview.length
-            ? `${esc(blockedPreview.join('、'))}${c.blockedCount > blockedPreview.length ? ` 等共 ${Number(c.blockedCount) || 0} 人` : ''}`
-            : '无'}</span>
-          <button type="button" class="ea-btn-link" data-action="jump-roster" data-filter="blocked">管理名单</button>
+        <div class="ea-panel-subsec">
+          <div class="ea-sec-head">
+            <span class="ea-sec-title">暂不登场（${Number(c.blockedCount) || 0}）</span>
+            <button type="button" class="ea-btn-link" data-action="jump-roster" data-filter="blocked">管理名单</button>
+          </div>
+          ${blockedPreview.length
+            ? `<div class="ea-subsec-text">${esc(blockedPreview.join('、'))}${c.blockedCount > blockedPreview.length ? ` 等共 ${Number(c.blockedCount) || 0} 人` : ''}</div>`
+            : '<div class="ea-subsec-empty">眼下没有暂不登场的伙伴</div>'}
         </div>
       </section>
     `;
@@ -708,8 +711,8 @@ export function mountPanel(win, doc, bridge = {}) {
     const splitOptions = [
       [0, '关闭'],
       [3, '3 人'],
-      [4, '4 人（默认）'],
-      [5, '5 人'],
+      [4, '4 人'],
+      [5, '5 人（默认）'],
       [6, '6 人'],
       [7, '7 人'],
       [8, '8 人'],
@@ -780,41 +783,41 @@ export function mountPanel(win, doc, bridge = {}) {
           </div>
           <button type="button" class="ea-btn${state.spoilerAll ? ' is-active-brass' : ''}" data-action="toggle-spoiler">${state.spoilerAll ? `${SVG_ICONS.eye}<span>全览中</span>` : `${SVG_ICONS.fog}<span>迷雾中</span>`}</button>
         </div>
-        <label class="ea-setting-row">
+        <div class="ea-setting-row">
           <div class="ea-setting-meta">
             <div class="ea-setting-label">日夜主题</div>
             <div class="ea-setting-desc">控制名簿面板的纸面亮暗配色</div>
           </div>
-          <select class="ea-select" data-action="change-theme-pref">
+          <select class="ea-select" aria-label="日夜主题" data-action="change-theme-pref">
             <option value="light"${state.themePref === 'light' ? ' selected' : ''}>暖羊皮（亮色）</option>
             <option value="dark"${state.themePref === 'dark' ? ' selected' : ''}>夜烛（暗色）</option>
             <option value="auto"${state.themePref === 'auto' ? ' selected' : ''}>跟随系统</option>
           </select>
-        </label>
-        <label class="ea-setting-row">
+        </div>
+        <div class="ea-setting-row">
           <div class="ea-setting-meta">
             <div class="ea-setting-label">名簿入口方式</div>
             <div class="ea-setting-desc">悬浮书签可按住上下拖动贴边</div>
           </div>
-          <select class="ea-select" data-action="change-entry-mode">
+          <select class="ea-select" aria-label="名簿入口方式" data-action="change-entry-mode">
             <option value="bookmark"${entryMode === 'bookmark' ? ' selected' : ''}>悬浮书签（默认）</option>
             <option value="wand"${entryMode === 'wand' ? ' selected' : ''}>魔杖扩展菜单</option>
             <option value="both"${entryMode === 'both' ? ' selected' : ''}>两者皆开</option>
           </select>
-        </label>
+        </div>
       </section>
 
       <section class="ea-panel-box">
         <div class="ea-sec-head"><span class="ea-sec-title">旅途规则与记录</span></div>
-        <label class="ea-setting-row">
+        <div class="ea-setting-row">
           <div class="ea-setting-meta">
             <div class="ea-setting-label">随行人数分流</div>
             <div class="ea-setting-desc">在场达此人数时偶发自然分流</div>
           </div>
-          <select class="ea-select" data-action="change-split-threshold">
+          <select class="ea-select" aria-label="随行人数分流" data-action="change-split-threshold">
             ${splitOptions.map(([val, label]) => `<option value="${val}"${splitThreshold === val ? ' selected' : ''}>${label}</option>`).join('')}
           </select>
-        </label>
+        </div>
         <div class="ea-setting-row">
           <div class="ea-setting-meta">
             <div class="ea-setting-label">精简手记摘要</div>

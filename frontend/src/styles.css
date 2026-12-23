@@ -1009,6 +1009,38 @@ body {
   white-space: nowrap;
 }
 
+.ea-cooldown-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.ea-cooldown-row {
+  padding: 5px 0;
+  font-size: 12px;
+}
+
+.ea-cooldown-row + .ea-cooldown-row {
+  border-top: 1px solid var(--border-soft);
+}
+
+.ea-panel-subsec {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.ea-subsec-text {
+  font-size: 12px;
+  color: var(--text-sub);
+  line-height: 1.5;
+}
+
+.ea-subsec-empty {
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 2px 0;
+}
+
 .ea-pill {
   padding: 1px 8px;
   border-radius: 999px;
