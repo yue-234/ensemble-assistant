@@ -5,12 +5,18 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  FRONTEND_SCRIPT_ID,
-  FRONTEND_VERSION,
+  DIST_SCRIPT_PATH,
+  OFFLINE_DEV_SCRIPT_ID,
+  OFFLINE_STABLE_SCRIPT_ID,
+  REMOTE_DEV_SCRIPT_ID,
+  REMOTE_STABLE_SCRIPT_ID,
   VERSION,
   buildFrontendBundle,
-  buildFrontendScriptJson,
-  frontendScriptFilename,
+  buildOfflineScriptJson,
+  buildRemoteScriptJson,
+  isPrereleaseVersion,
+  offlineScriptFilename,
+  remoteScriptFilename,
 } from '../build.mjs';
 import { createReadOnlyActions } from '../frontend/src/config.js';
 import {
@@ -587,8 +593,8 @@ test('render：轻量 DOM 行为回归（菜单挂载 .ea-card-top、切聊/收�
 
   const bodyEl = makeNode('main');
   const capsuleEl = makeNode('div');
-  const spoilerBtn = makeNode('button');
-  const themeBtn = makeNode('button');
+  const settingsBtn = makeNode('button');
+  const settingsDotEl = makeNode('span');
   const rosterBtn = makeNode('button');
   const rosterListEl = makeNode('div');
   const rosterCountEl = makeNode('span');
@@ -613,8 +619,8 @@ test('render：轻量 DOM 行为回归（菜单挂载 .ea-card-top、切聊/收�
         n.querySelector = (sel) => ({
           '[data-role="body"]': bodyEl,
           '[data-role="capsule"]': capsuleEl,
-          '[data-role="spoiler-btn"]': spoilerBtn,
-          '[data-role="theme-btn"]': themeBtn,
+          '[data-role="settings-btn"]': settingsBtn,
+          '[data-role="settings-dot"]': settingsDotEl,
           '[data-action="toggle-roster"]': rosterBtn,
         }[sel] || null);
       }
@@ -675,6 +681,7 @@ test('render：轻量 DOM 行为回归（菜单挂载 .ea-card-top、切聊/收�
     getActions: () => fakeActions,
     readStorage: () => '',
     writeStorage() {},
+    queryRemoteTags: async () => ({ ok: true, tags: [], noSupportedReleaseYet: true }),
   });
   panel.open();
 
@@ -857,6 +864,7 @@ test('mountPanel：邀约名册按钮激活变色、状态胶囊同步与已预�
     getActions: () => fakeActions,
     readStorage: () => '',
     writeStorage() {},
+    queryRemoteTags: async () => ({ ok: true, tags: [], noSupportedReleaseYet: true }),
   });
   panel.open();
   rootEl.dispatch('click', { target: makeNode('button', { 'data-action': 'toggle-roster' }) });
@@ -885,7 +893,7 @@ test('mountPanel：邀约名册按钮激活变色、状态胶囊同步与已预�
   panel.destroy();
 });
 
-test('build：前端离线脚本 JSON 产物强断言（全字段同步、无危险转义、Phase C 写回安全与无 subtree: true）', () => {
+test('build：前端四产物强断言（dist / 远程加载器 / 本地离线版同步、无危险转义、Phase C 写回安全与无 subtree: true）', () => {
   const code = buildFrontendBundle();
   assert.equal(/<\/script/i.test(code), false);
   assert.equal(/<!--/.test(code), false);
@@ -897,16 +905,31 @@ test('build：前端离线脚本 JSON 产物强断言（全字段同步、无危
   assert.equal(/replaceMvuData/.test(code), true, 'Phase C 产物须包含唯一 MVU 写回入口');
   assert.equal(/__qhSandboxHelper|quest-helper-studio|__questHelperReplySettle|__questHelperMvuSettle/.test(code), false);
   assert.equal(/subtree\s*:\s*true/.test(code), false);
-  const scriptJson = buildFrontendScriptJson(code, FRONTEND_VERSION, VERSION);
-  assert.equal(scriptJson.type, 'script');
-  assert.equal(scriptJson.enabled, true);
-  assert.equal(scriptJson.id, FRONTEND_SCRIPT_ID);
-  assert.ok(scriptJson.content.includes('EnsembleAssistantApp'));
 
-  const outPath = path.join(ROOT, frontendScriptFilename(FRONTEND_VERSION));
-  assert.equal(fs.existsSync(outPath), true, `缺少落盘前端产物：${outPath}`);
-  const diskJson = JSON.parse(fs.readFileSync(outPath, 'utf8'));
-  assert.deepEqual(diskJson, scriptJson);
+  const isPre = isPrereleaseVersion(VERSION);
+  const remoteJson = buildRemoteScriptJson(VERSION);
+  assert.equal(remoteJson.type, 'script');
+  assert.equal(remoteJson.enabled, true);
+  assert.equal(remoteJson.id, isPre ? REMOTE_DEV_SCRIPT_ID : REMOTE_STABLE_SCRIPT_ID);
+  assert.ok(remoteJson.content.includes('__eaRemoteLoader'));
+
+  const offlineJson = buildOfflineScriptJson(code, VERSION);
+  assert.equal(offlineJson.type, 'script');
+  assert.equal(offlineJson.enabled, true);
+  assert.equal(offlineJson.id, isPre ? OFFLINE_DEV_SCRIPT_ID : OFFLINE_STABLE_SCRIPT_ID);
+  assert.ok(offlineJson.content.includes('__eaOfflineBundle=true'));
+  assert.ok(offlineJson.content.includes('EnsembleAssistantApp'));
+
+  assert.equal(fs.existsSync(DIST_SCRIPT_PATH), true, `缺少远程分发构建产物：${DIST_SCRIPT_PATH}`);
+  assert.equal(fs.readFileSync(DIST_SCRIPT_PATH, 'utf8'), code);
+
+  const remotePath = path.join(ROOT, remoteScriptFilename(VERSION));
+  assert.equal(fs.existsSync(remotePath), true, `缺少落盘远程脚本产物：${remotePath}`);
+  assert.deepEqual(JSON.parse(fs.readFileSync(remotePath, 'utf8')), remoteJson);
+
+  const offlinePath = path.join(ROOT, offlineScriptFilename(VERSION));
+  assert.equal(fs.existsSync(offlinePath), true, `缺少落盘本地离线脚本产物：${offlinePath}`);
+  assert.deepEqual(JSON.parse(fs.readFileSync(offlinePath, 'utf8')), offlineJson);
 });
 
 test('reader & render (I-16 Slice 2)：同行只读清洗防 _隐藏 泄密、名册归类、isReunionActive 边界与 UI 回归', async () => {
@@ -1068,6 +1091,7 @@ test('reader & render (I-16 Slice 2)：同行只读清洗防 _隐藏 泄密、�
     getActions: () => fakeActions,
     readStorage: () => '',
     writeStorage() {},
+    queryRemoteTags: async () => ({ ok: true, tags: [], noSupportedReleaseYet: true }),
   });
   panel.open();
 

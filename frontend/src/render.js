@@ -4,6 +4,12 @@
 import { STORAGE_KEYS, UI_LIMITS, WB_CFG, createReadOnlyActions } from './config.js';
 import { buildInitialBadge } from './avatar.js';
 import { buildSafeDiagnosticSnapshot } from './reader.js';
+import {
+  buildImportSnippet,
+  evaluateSettingsUpdateNotice,
+  queryRemoteTags,
+  worldbookCompatibilityBadge,
+} from './scriptRef.js';
 
 const SVG_ICONS = Object.freeze({
   book: '<svg class="ea-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>',
@@ -23,6 +29,8 @@ const SVG_ICONS = Object.freeze({
   copy: '<svg class="ea-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
   back: '<svg class="ea-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5m7-7-7 7 7 7"/></svg>',
   reunion: '<svg class="ea-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h6m0 0-3-3m3 3-3 3"/><path d="M20 12h-6m0 0 3-3m-3 3 3 3"/></svg>',
+  gear: '<svg class="ea-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+  refresh: '<svg class="ea-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>',
 });
 
 function esc(raw) {
@@ -42,8 +50,10 @@ export function mountPanel(win, doc, bridge = {}) {
   const state = {
     opened: false,
     theme: 'light',
+    themePref: 'auto', // 'light' | 'dark' | 'auto'
     activeTab: 'activity', // 'activity' | 'journal'
     inRoster: false,
+    inSettings: false,
     spoilerAll: false,
     revealedSet: new Set(),
     openMenuName: '',
@@ -59,6 +69,19 @@ export function mountPanel(win, doc, bridge = {}) {
     pendingSince: 0,
     lastChatId: '',
     vm: null,
+    worldbookInfo: null,
+    worldbookState: 'idle', // 'idle' | 'loading' | 'done' | 'error'
+    remoteTags: [],
+    remoteTagState: 'idle', // 'idle' | 'loading' | 'done' | 'error'
+    remoteCheckedAt: 0,
+    noSupportedReleaseYet: false,
+    remoteError: '',
+    hostScriptScan: null,
+    switchingRef: false,
+    persistingHost: false,
+    verAdvancedOpen: false,
+    verDraftText: '',
+    verNotice: null, // { tone: 'ok' | 'warn' | 'err', text: string }
   };
 
   const root = doc.createElement('div');
@@ -76,9 +99,8 @@ export function mountPanel(win, doc, bridge = {}) {
         </div>
         <div class="ea-header-actions">
           <button type="button" class="ea-hbtn ea-hbtn-roster" data-action="toggle-roster">${SVG_ICONS.plus}<span>邀约名册</span></button>
-          <button type="button" class="ea-hbtn" data-action="toggle-spoiler" data-role="spoiler-btn">${SVG_ICONS.fog}<span>迷雾</span></button>
-          <button type="button" class="ea-hbtn ea-hbtn-icon" data-action="toggle-theme" data-role="theme-btn" title="切换日夜主题">${SVG_ICONS.moon}</button>
-          <button type="button" class="ea-hbtn ea-hbtn-icon" data-action="close" title="收起名簿">${SVG_ICONS.close}</button>
+          <button type="button" class="ea-hbtn ea-hbtn-icon ea-hbtn-settings" data-action="toggle-settings" data-role="settings-btn" title="设置与版本更新" aria-label="设置与版本更新">${SVG_ICONS.gear}<span class="ea-settings-dot" data-role="settings-dot"></span></button>
+          <button type="button" class="ea-hbtn ea-hbtn-icon" data-action="close" title="收起名簿" aria-label="收起名簿">${SVG_ICONS.close}</button>
         </div>
       </header>
       <nav class="ea-tabs" role="tablist">
@@ -97,16 +119,21 @@ export function mountPanel(win, doc, bridge = {}) {
 
   const bodyEl = root.querySelector('[data-role="body"]');
   const capsuleEl = root.querySelector('[data-role="capsule"]');
-  const spoilerBtn = root.querySelector('[data-role="spoiler-btn"]');
-  const themeBtn = root.querySelector('[data-role="theme-btn"]');
+  const settingsBtn = root.querySelector('[data-role="settings-btn"]');
+  const settingsDotEl = root.querySelector('[data-role="settings-dot"]');
   const rosterBtn = root.querySelector('[data-action="toggle-roster"]');
   const godBannerEl = root.querySelector('[data-role="god-banner"]');
   const statusDotEl = root.querySelector('[data-role="status-dot"]');
   const statusLabelEl = root.querySelector('[data-role="status-label"]');
 
+  const TAG_CHECK_TTL_MS = 5 * 60 * 1000;
   let pendingUndoFn = null;
   let pendingToken = 0;
   let isComposing = false;
+  let isVerComposing = false;
+  let wbFetchSeq = 0;
+  let tagFetchInFlight = null;
+  let destroyed = false;
   const isActionBusy = () => Boolean(state.pendingSince && Date.now() - state.pendingSince < 8000);
 
   const hideCapsule = () => {
@@ -179,26 +206,63 @@ export function mountPanel(win, doc, bridge = {}) {
 
   const getActions = () => (typeof bridge.getActions === 'function' ? bridge.getActions(showCapsule) : createReadOnlyActions(showCapsule));
 
-  const applyTheme = (nextTheme) => {
-    state.theme = nextTheme === 'dark' ? 'dark' : 'light';
-    doc.documentElement.setAttribute('data-theme', state.theme);
-    if (themeBtn) {
-      themeBtn.innerHTML = state.theme === 'dark' ? SVG_ICONS.sun : SVG_ICONS.moon;
+  const getScriptMetaSafe = () => {
+    const fallback = {
+      version: state.vm?.meta?.frontendVersion || '',
+      activeRef: 'main',
+      savedRef: '',
+      defaultRef: 'main',
+      origin: '',
+      hasRemoteLoader: false,
+      isOfflineBundle: false,
+      selfBooted: false,
+      duplicateDetected: false,
+      versionConflict: false,
+      prevVersion: '',
+    };
+    if (typeof bridge.getScriptMeta !== 'function') return fallback;
+    try {
+      const meta = bridge.getScriptMeta();
+      return meta && typeof meta === 'object' ? { ...fallback, ...meta } : fallback;
+    } catch {
+      return fallback;
     }
   };
 
+  const applyThemePref = (nextPref) => {
+    const norm = nextPref === 'light' || nextPref === 'dark' ? nextPref : 'auto';
+    state.themePref = norm;
+    const resolved = norm === 'auto'
+      ? (win.matchMedia?.('(prefers-color-scheme: dark)')?.matches ? 'dark' : 'light')
+      : norm;
+    state.theme = resolved;
+    doc.documentElement.setAttribute('data-theme', resolved);
+  };
+
   const syncHeaderUi = () => {
-    if (spoilerBtn) {
-      spoilerBtn.classList.toggle('is-active', state.spoilerAll);
-      spoilerBtn.innerHTML = state.spoilerAll
-        ? `${SVG_ICONS.eye}<span>全览</span>`
-        : `${SVG_ICONS.fog}<span>迷雾</span>`;
-    }
     if (godBannerEl) {
       godBannerEl.classList.toggle('is-visible', state.spoilerAll);
     }
     if (rosterBtn) {
       rosterBtn.classList.toggle('is-active', state.inRoster);
+    }
+    const meta = getScriptMetaSafe();
+    const noticeEval = evaluateSettingsUpdateNotice({
+      scriptVersion: meta.version,
+      scriptRef: meta.activeRef,
+      wbInfo: state.worldbookInfo,
+      remoteTags: state.remoteTags,
+      duplicateMeta: meta,
+    });
+    if (settingsBtn) {
+      settingsBtn.classList.toggle('is-active', state.inSettings);
+      settingsBtn.setAttribute(
+        'title',
+        noticeEval.showDot ? '设置与版本更新（有状态提醒）' : '设置与版本更新',
+      );
+    }
+    if (settingsDotEl) {
+      settingsDotEl.classList.toggle('is-visible', Boolean(noticeEval.showDot));
     }
     const d = state.vm?.diagnostics;
     if (d && statusDotEl && statusLabelEl) {
@@ -220,8 +284,98 @@ export function mountPanel(win, doc, bridge = {}) {
     }
     root.querySelectorAll('.ea-tab').forEach((btn) => {
       const tab = btn.getAttribute('data-tab');
-      btn.classList.toggle('is-active', !state.inRoster && tab === state.activeTab);
+      btn.classList.toggle('is-active', !state.inRoster && !state.inSettings && tab === state.activeTab);
     });
+  };
+
+  const refreshSettingsRuntime = async ({ forceRemote = false, notifyResult = false } = {}) => {
+    if (destroyed) return;
+    if (typeof bridge.scanHostScript === 'function') {
+      try {
+        state.hostScriptScan = bridge.scanHostScript();
+      } catch {
+        state.hostScriptScan = null;
+      }
+    }
+    if (typeof bridge.readActiveWorldbookInfo === 'function') {
+      const seq = ++wbFetchSeq;
+      state.worldbookState = 'loading';
+      if (state.opened && state.inSettings) render();
+      try {
+        const info = await bridge.readActiveWorldbookInfo();
+        if (!destroyed && seq === wbFetchSeq) {
+          state.worldbookInfo = info;
+          state.worldbookState = 'done';
+        }
+      } catch {
+        if (!destroyed && seq === wbFetchSeq) {
+          state.worldbookState = 'error';
+        }
+      }
+    }
+
+    const ttl = state.remoteTagState === 'error' ? 15000 : TAG_CHECK_TTL_MS;
+    const needRemote = forceRemote || !state.remoteCheckedAt || (Date.now() - state.remoteCheckedAt >= ttl);
+    if (needRemote) {
+      if (!tagFetchInFlight) {
+        state.remoteTagState = 'loading';
+        state.remoteError = '';
+        if (state.opened && state.inSettings) render();
+        const fetcher = typeof bridge.queryRemoteTags === 'function' ? bridge.queryRemoteTags : queryRemoteTags;
+        tagFetchInFlight = Promise.resolve()
+          .then(() => fetcher())
+          .then((res) => {
+            if (destroyed) return res;
+            state.remoteCheckedAt = Date.now();
+            if (res && res.ok) {
+              state.remoteTags = Array.isArray(res.tags) ? res.tags : [];
+              state.noSupportedReleaseYet = Boolean(res.noSupportedReleaseYet);
+              state.remoteTagState = 'done';
+              state.remoteError = '';
+            } else {
+              state.remoteTagState = 'error';
+              state.remoteError = res?.error || '远端版本服务暂不可达';
+            }
+            return res;
+          })
+          .catch((err) => {
+            if (!destroyed) {
+              state.remoteCheckedAt = Date.now();
+              state.remoteTagState = 'error';
+              state.remoteError = err?.message || '远端版本服务暂不可达';
+            }
+            return { ok: false, tags: [] };
+          })
+          .finally(() => {
+            tagFetchInFlight = null;
+          });
+      }
+      const res = await tagFetchInFlight;
+      if (!destroyed && notifyResult) {
+        if (res?.ok) {
+          const meta = getScriptMetaSafe();
+          const evalRes = evaluateSettingsUpdateNotice({
+            scriptVersion: meta.version,
+            scriptRef: meta.activeRef,
+            wbInfo: state.worldbookInfo,
+            remoteTags: state.remoteTags,
+            duplicateMeta: meta,
+          });
+          if (evalRes.hasPatchUpdate) {
+            showCapsule(`发现兼容新补丁 ${evalRes.latestSameLineTag}`);
+          } else if (state.noSupportedReleaseYet) {
+            showCapsule('远端尚无 v0.3.0+ 正式版 Tag');
+          } else {
+            showCapsule('已完成版本检查，当前已是同线最新');
+          }
+        } else {
+          showCapsule('检查更新失败，请稍后重试');
+        }
+      }
+    }
+    if (destroyed) return;
+    syncHeaderUi();
+    if (state.opened && state.inSettings) render();
   };
 
   const renderAvatarHtml = (name, { small = false, locked = false } = {}) => {
@@ -478,17 +632,6 @@ export function mountPanel(win, doc, bridge = {}) {
 
     const visibleCooldowns = vm.cooldowns.slice(0, UI_LIMITS.COOLDOWN_SUMMARY_SHOW);
     const blockedPreview = vm.blockedNames.slice(0, UI_LIMITS.BLOCKED_SUMMARY_NAMES);
-    const entryMode = bridge.getEntryMode?.() || (bridge.getBookmarkEnabled?.() === false ? 'wand' : 'bookmark');
-    const splitThreshold = Number.isInteger(c.splitThreshold) ? c.splitThreshold : WB_CFG.splitThresholdDefault;
-    const splitOptions = [
-      [0, '关闭'],
-      [3, '3 人'],
-      [4, '4 人（默认）'],
-      [5, '5 人'],
-      [6, '6 人'],
-      [7, '7 人'],
-      [8, '8 人'],
-    ];
 
     return `
       <section class="ea-panel-box">
@@ -553,27 +696,171 @@ export function mountPanel(win, doc, bridge = {}) {
           <button type="button" class="ea-btn-link" data-action="jump-roster" data-filter="blocked">管理名单</button>
         </div>
       </section>
+    `;
+  };
+
+  const renderSettingsView = (vm) => {
+    const backLabel = state.activeTab === 'journal' ? '返回旅途见闻' : '返回旅伴动向';
+    const c = vm.counts;
+    const entryMode = bridge.getEntryMode?.() || (bridge.getBookmarkEnabled?.() === false ? 'wand' : 'bookmark');
+    const splitThreshold = Number.isInteger(c.splitThreshold) ? c.splitThreshold : WB_CFG.splitThresholdDefault;
+    const splitOptions = [
+      [0, '关闭'],
+      [3, '3 人'],
+      [4, '4 人（默认）'],
+      [5, '5 人'],
+      [6, '6 人'],
+      [7, '7 人'],
+      [8, '8 人'],
+    ];
+
+    const meta = getScriptMetaSafe();
+    const noticeEval = evaluateSettingsUpdateNotice({
+      scriptVersion: meta.version,
+      scriptRef: meta.activeRef,
+      wbInfo: state.worldbookInfo,
+      remoteTags: state.remoteTags,
+      duplicateMeta: meta,
+    });
+    const wbBadge = state.worldbookState === 'loading'
+      ? { tone: 'muted', text: '扫描中…' }
+      : worldbookCompatibilityBadge(noticeEval.compat);
+
+    const channelLabel = meta.isOfflineBundle
+      ? (meta.selfBooted ? `本地离线版 · 本次预览 ${meta.activeRef}` : '本地离线版')
+      : (meta.hasRemoteLoader || meta.selfBooted
+        ? (noticeEval.isTestChannel ? `远程测试通道（${meta.activeRef}）` : `远程通道（${meta.activeRef}）`)
+        : '直链 / 本地脚本');
+
+    const canPersistHost = Boolean(
+      !meta.isOfflineBundle
+      && state.hostScriptScan?.found
+      && state.hostScriptScan?.writable
+      && typeof bridge.persistHostScript === 'function',
+    );
+    const persistTargetRef = state.verDraftText.trim() || meta.activeRef || meta.defaultRef || 'main';
+    const datalistOptions = [...new Set(['main', 'dev', ...state.remoteTags])];
+
+    let remoteSummaryHtml = '';
+    if (state.remoteTagState === 'loading') {
+      remoteSummaryHtml = '<div class="ea-ver-note">正在查询远端可用版本…</div>';
+    } else if (state.remoteTagState === 'error') {
+      remoteSummaryHtml = `<div class="ea-ver-note is-warn">${esc(state.remoteError || '远端版本服务暂不可达')}（仍可手动输入 main / dev 切换）</div>`;
+    } else if (state.noSupportedReleaseYet) {
+      remoteSummaryHtml = '<div class="ea-ver-note">远端尚无 v0.3.0+ 正式版 Tag（历史纯世界书旧 Tag 已自动屏蔽）；可继续使用当前版本或切换至 dev / main 分支。</div>';
+    } else if (noticeEval.hasPatchUpdate) {
+      remoteSummaryHtml = `
+        <div class="ea-ver-alert is-ok">
+          <span>发现同线兼容补丁 <b>${esc(noticeEval.latestSameLineTag)}</b>（无需重导世界书）</span>
+          <button type="button" class="ea-btn is-primary" data-action="quick-patch-update" data-ref="${esc(noticeEval.latestSameLineTag)}"${state.switchingRef ? ' disabled' : ''}>${state.switchingRef ? '更新中…' : `一键更新至 ${esc(noticeEval.latestSameLineTag)}`}</button>
+        </div>
+      `;
+    } else if (noticeEval.hasNewerMajorMinor) {
+      remoteSummaryHtml = `<div class="ea-ver-note">远端已有新版 <b>${esc(noticeEval.latestOverallTag)}</b>（跨次版本，请同步导入对应世界书后再升级前端）。</div>`;
+    } else if (state.remoteTagState === 'done') {
+      remoteSummaryHtml = `<div class="ea-ver-note">已是当前兼容线最新版本${noticeEval.latestOverallTag ? `（最新正式版 ${esc(noticeEval.latestOverallTag)}）` : ''}。</div>`;
+    }
+
+    return `
+      <div class="ea-roster-top">
+        <button type="button" class="ea-btn" data-action="exit-settings">${SVG_ICONS.back}<span>${backLabel}</span></button>
+        <span class="ea-sec-count">设置与版本</span>
+      </div>
+
+      ${state.verNotice ? `<div class="ea-ver-alert is-${esc(state.verNotice.tone || 'ok')}"><span>${esc(state.verNotice.text)}</span></div>` : ''}
 
       <section class="ea-panel-box">
-        <div class="ea-sec-head"><span class="ea-sec-title">手记设置与记录</span><span class="ea-sec-count">${esc(vm.meta.frontendVersion)}</span></div>
+        <div class="ea-sec-head"><span class="ea-sec-title">外观与显示</span></div>
+        <div class="ea-setting-row">
+          <div class="ea-setting-meta">
+            <div class="ea-setting-label">远方信息视角</div>
+            <div class="ea-setting-desc">${state.spoilerAll ? '当前全览：已展开全部远方消息（切聊自动恢复迷雾）' : '当前迷雾：远方伙伴消息传来前保持隐藏'}</div>
+          </div>
+          <button type="button" class="ea-btn${state.spoilerAll ? ' is-active-brass' : ''}" data-action="toggle-spoiler">${state.spoilerAll ? `${SVG_ICONS.eye}<span>全览中</span>` : `${SVG_ICONS.fog}<span>迷雾中</span>`}</button>
+        </div>
         <label class="ea-setting-row">
-          <span>随行人数分流（在场达此人数偶发自然分流）</span>
-          <select class="ea-select" data-action="change-split-threshold">
-            ${splitOptions.map(([val, label]) => `<option value="${val}"${splitThreshold === val ? ' selected' : ''}>${label}</option>`).join('')}
+          <div class="ea-setting-meta">
+            <div class="ea-setting-label">日夜主题</div>
+            <div class="ea-setting-desc">控制名簿面板的纸面亮暗配色</div>
+          </div>
+          <select class="ea-select" data-action="change-theme-pref">
+            <option value="light"${state.themePref === 'light' ? ' selected' : ''}>暖羊皮（亮色）</option>
+            <option value="dark"${state.themePref === 'dark' ? ' selected' : ''}>夜烛（暗色）</option>
+            <option value="auto"${state.themePref === 'auto' ? ' selected' : ''}>跟随系统</option>
           </select>
         </label>
         <label class="ea-setting-row">
-          <span>名簿入口方式（悬浮书签可按住拖动贴边）</span>
+          <div class="ea-setting-meta">
+            <div class="ea-setting-label">名簿入口方式</div>
+            <div class="ea-setting-desc">悬浮书签可按住上下拖动贴边</div>
+          </div>
           <select class="ea-select" data-action="change-entry-mode">
             <option value="bookmark"${entryMode === 'bookmark' ? ' selected' : ''}>悬浮书签（默认）</option>
             <option value="wand"${entryMode === 'wand' ? ' selected' : ''}>魔杖扩展菜单</option>
             <option value="both"${entryMode === 'both' ? ' selected' : ''}>两者皆开</option>
           </select>
         </label>
+      </section>
+
+      <section class="ea-panel-box">
+        <div class="ea-sec-head"><span class="ea-sec-title">旅途规则与记录</span></div>
+        <label class="ea-setting-row">
+          <div class="ea-setting-meta">
+            <div class="ea-setting-label">随行人数分流</div>
+            <div class="ea-setting-desc">在场达此人数时偶发自然分流</div>
+          </div>
+          <select class="ea-select" data-action="change-split-threshold">
+            ${splitOptions.map(([val, label]) => `<option value="${val}"${splitThreshold === val ? ' selected' : ''}>${label}</option>`).join('')}
+          </select>
+        </label>
         <div class="ea-setting-row">
-          <span>精简手记摘要（不含剧情正文与隐私）</span>
+          <div class="ea-setting-meta">
+            <div class="ea-setting-label">精简手记摘要</div>
+            <div class="ea-setting-desc">不含剧情正文与隐私，可用于反馈排查</div>
+          </div>
           <button type="button" class="ea-btn" data-action="copy-diag">${SVG_ICONS.copy}<span>复制摘要</span></button>
         </div>
+      </section>
+
+      <section class="ea-panel-box">
+        <div class="ea-sec-head">
+          <span class="ea-sec-title">版本与热更新</span>
+          <button type="button" class="ea-btn-link" data-action="check-updates"${state.remoteTagState === 'loading' ? ' disabled' : ''}>${SVG_ICONS.refresh}<span>${state.remoteTagState === 'loading' ? '检查中…' : '检查更新'}</span></button>
+        </div>
+
+        <div class="ea-ver-grid">
+          <div class="ea-ver-row">
+            <span class="ea-ver-k">当前前端</span>
+            <span class="ea-ver-v"><b>${esc(meta.version)}</b> · ${esc(channelLabel)}</span>
+          </div>
+          <div class="ea-ver-row">
+            <span class="ea-ver-k">生效世界书</span>
+            <span class="ea-ver-v">
+              ${state.worldbookInfo?.version ? `<b>${esc(state.worldbookInfo.version)}</b> ` : ''}
+              <span class="ea-ver-badge is-${esc(wbBadge.tone)}">${esc(wbBadge.text)}</span>
+            </span>
+          </div>
+        </div>
+        ${noticeEval.compat?.detail ? `<div class="ea-ver-note${noticeEval.blockingWb ? ' is-err' : ''}">${esc(noticeEval.compat.detail)}</div>` : ''}
+        ${meta.duplicateDetected ? `<div class="ea-ver-alert is-${meta.versionConflict ? 'err' : 'warn'}"><span>${meta.versionConflict ? `检测到同一酒馆存在多个不同版本群像助手脚本（旧实例 ${esc(meta.prevVersion)}），建议在酒馆脚本管理中只保留一份。` : '检测到重复启用的群像助手脚本实例（已自动替换旧实例），建议关闭多余副本。'}</span></div>` : ''}
+        ${remoteSummaryHtml}
+
+        <details class="ea-adv-details ea-ver-adv"${state.verAdvancedOpen ? ' open' : ''}>
+          <summary data-action="toggle-ver-adv">手动切换指定版本 / 高级工具</summary>
+          <div class="ea-ver-adv-body">
+            <div class="ea-ver-input-row">
+              <input type="text" class="ea-search" style="margin:0;height:30px;" list="ea-ver-datalist" data-role="ver-ref-input" placeholder="输入 v0.3.0 / main / dev" value="${esc(state.verDraftText)}"${state.switchingRef ? ' readonly' : ''}>
+              <datalist id="ea-ver-datalist">
+                ${datalistOptions.map((opt) => `<option value="${esc(opt)}"></option>`).join('')}
+              </datalist>
+              <button type="button" class="ea-btn" data-action="switch-script-ref"${state.switchingRef ? ' disabled' : ''}>${state.switchingRef ? '切换中…' : '切换版本'}</button>
+            </div>
+            <div class="ea-ver-adv-ops">
+              ${canPersistHost ? `<button type="button" class="ea-btn" data-action="persist-host-script" data-ref="${esc(persistTargetRef)}"${state.persistingHost || state.switchingRef ? ' disabled' : ''}>${state.persistingHost ? '写入中…' : `将 ${esc(persistTargetRef)} 固定到酒馆脚本`}</button>` : ''}
+              <button type="button" class="ea-btn" data-action="copy-import-snippet" data-ref="${esc(persistTargetRef)}">${SVG_ICONS.copy}<span>复制单行 import</span></button>
+            </div>
+          </div>
+        </details>
       </section>
     `;
   };
@@ -697,11 +984,13 @@ export function mountPanel(win, doc, bridge = {}) {
     const prevTop = bodyEl.scrollTop;
     syncHeaderUi();
     const avatarNames = [];
-    bodyEl.innerHTML = state.inRoster
-      ? renderRosterView(state.vm, avatarNames)
-      : (state.activeTab === 'journal'
-        ? renderJournalTab(state.vm, avatarNames)
-        : renderActivityTab(state.vm, avatarNames));
+    bodyEl.innerHTML = state.inSettings
+      ? renderSettingsView(state.vm)
+      : (state.inRoster
+        ? renderRosterView(state.vm, avatarNames)
+        : (state.activeTab === 'journal'
+          ? renderJournalTab(state.vm, avatarNames)
+          : renderActivityTab(state.vm, avatarNames)));
     bodyEl.scrollTop = prevTop;
     const menuEl = bodyEl.querySelector('.ea-more-menu');
     if (menuEl && bodyEl.getBoundingClientRect) {
@@ -784,6 +1073,7 @@ export function mountPanel(win, doc, bridge = {}) {
     if (tab) {
       state.activeTab = tab;
       state.inRoster = false;
+      state.inSettings = false;
       state.openMenuName = '';
       render();
       return;
@@ -805,6 +1095,7 @@ export function mountPanel(win, doc, bridge = {}) {
     }
     if (action === 'toggle-roster') {
       state.inRoster = !state.inRoster;
+      if (state.inRoster) state.inSettings = false;
       if (!state.inRoster) isComposing = false;
       state.openMenuName = '';
       state.rosterLimit = UI_LIMITS.ROSTER_PAGE_SIZE;
@@ -817,16 +1108,115 @@ export function mountPanel(win, doc, bridge = {}) {
       render();
       return;
     }
+    if (action === 'toggle-settings') {
+      state.inSettings = !state.inSettings;
+      if (state.inSettings) {
+        state.inRoster = false;
+        isComposing = false;
+        state.openMenuName = '';
+        void refreshSettingsRuntime();
+      }
+      render();
+      return;
+    }
+    if (action === 'exit-settings') {
+      state.inSettings = false;
+      isVerComposing = false;
+      render();
+      return;
+    }
+    if (action === 'check-updates') {
+      void refreshSettingsRuntime({ forceRemote: true, notifyResult: true });
+      return;
+    }
+    if (action === 'toggle-ver-adv') {
+      ev.preventDefault?.();
+      state.verAdvancedOpen = !state.verAdvancedOpen;
+      render();
+      return;
+    }
+    if (action === 'quick-patch-update' || action === 'switch-script-ref') {
+      if (state.switchingRef) return;
+      if (typeof bridge.onScriptRefChange !== 'function') {
+        showCapsule('当前运行环境暂不支持热切换版本');
+        return;
+      }
+      const inputEl = bodyEl.querySelector('[data-role="ver-ref-input"]');
+      if (inputEl) state.verDraftText = String(inputEl.value || '');
+      const targetRef = action === 'quick-patch-update'
+        ? String(target.getAttribute('data-ref') || '').trim()
+        : state.verDraftText.trim();
+      if (!targetRef) {
+        showCapsule('请输入有效的版本号（如 v0.3.0）或分支名（main / dev）');
+        return;
+      }
+      state.switchingRef = true;
+      state.verNotice = { tone: 'ok', text: `正在拉取并切换至 ${targetRef}…` };
+      render();
+      void Promise.resolve(bridge.onScriptRefChange(targetRef)).then((res) => {
+        if (destroyed) return;
+        state.switchingRef = false;
+        if (res && res.ok === false) {
+          state.verNotice = { tone: 'err', text: res.message || `切换至 ${targetRef} 失败` };
+          showCapsule(state.verNotice.text);
+        } else if (res?.ok) {
+          state.verDraftText = '';
+          state.verNotice = { tone: 'ok', text: `已切换至 ${res.version || targetRef}` };
+        }
+        render();
+      }).catch((err) => {
+        if (destroyed) return;
+        state.switchingRef = false;
+        state.verNotice = { tone: 'err', text: `切换失败：${err?.message || err}` };
+        showCapsule(state.verNotice.text);
+        render();
+      });
+      return;
+    }
+    if (action === 'persist-host-script') {
+      if (state.persistingHost || state.switchingRef || typeof bridge.persistHostScript !== 'function') return;
+      const targetRef = String(target.getAttribute('data-ref') || '').trim();
+      if (!targetRef) return;
+      state.persistingHost = true;
+      render();
+      // 写酒馆脚本树可能触发宿主重建当前脚本 iframe，提前收起抽屉防残留遮罩
+      bridge.onClose?.();
+      void Promise.resolve(bridge.persistHostScript(targetRef)).then((res) => {
+        if (destroyed) return;
+        state.persistingHost = false;
+        if (res?.ok) {
+          state.verNotice = { tone: 'ok', text: res.message || `已将 ${targetRef} 固定到酒馆脚本` };
+          bridge.toast?.(state.verNotice.text, 'ok');
+        } else {
+          state.verNotice = { tone: 'err', text: res?.message || '固定到酒馆脚本失败' };
+          bridge.toast?.(state.verNotice.text, 'err');
+        }
+        if (state.opened) render();
+      }).catch((err) => {
+        if (destroyed) return;
+        state.persistingHost = false;
+        state.verNotice = { tone: 'err', text: `固定失败：${err?.message || err}` };
+        bridge.toast?.(state.verNotice.text, 'err');
+        if (state.opened) render();
+      });
+      return;
+    }
+    if (action === 'copy-import-snippet') {
+      const targetRef = String(target.getAttribute('data-ref') || '').trim() || 'main';
+      const snippet = buildImportSnippet(targetRef);
+      void Promise.resolve(bridge.copyText?.(snippet)).then((ok) => {
+        if (destroyed) return;
+        const text = ok ? `已复制 ${targetRef} 的单行 import 代码` : '剪贴板受限，未能复制 import 代码';
+        state.verNotice = { tone: ok ? 'ok' : 'err', text };
+        showCapsule(text);
+        if (state.opened && state.inSettings) render();
+      });
+      return;
+    }
     if (action === 'toggle-spoiler') {
       state.spoilerAll = !state.spoilerAll;
       showCapsule(state.spoilerAll ? '已切换至全览视角' : '已恢复迷雾视角');
       render();
-      return;
-    }
-    if (action === 'toggle-theme') {
-      const next = state.theme === 'dark' ? 'light' : 'dark';
-      applyTheme(next);
-      bridge.writeStorage?.(STORAGE_KEYS.THEME, next);
       return;
     }
     if (action === 'reveal-fog' && name) {
@@ -1005,7 +1395,12 @@ export function mountPanel(win, doc, bridge = {}) {
   root.addEventListener('change', (ev) => {
     const target = ev.target;
     const action = target?.getAttribute?.('data-action');
-    if (action === 'change-entry-mode') {
+    if (action === 'change-theme-pref') {
+      const pref = target.value === 'light' || target.value === 'dark' ? target.value : 'auto';
+      applyThemePref(pref);
+      bridge.writeStorage?.(STORAGE_KEYS.THEME, pref === 'auto' ? '' : pref);
+      showCapsule(pref === 'auto' ? '已跟随系统日夜主题' : (pref === 'dark' ? '已切换至夜烛暗色主题' : '已切换至暖羊皮亮色主题'));
+    } else if (action === 'change-entry-mode') {
       const mode = target.value === 'wand' || target.value === 'both' ? target.value : 'bookmark';
       bridge.onEntryModeChange?.(mode);
       const label = mode === 'wand'
@@ -1035,11 +1430,19 @@ export function mountPanel(win, doc, bridge = {}) {
   };
 
   root.addEventListener('compositionstart', (ev) => {
-    if (ev.target?.getAttribute?.('data-role') === 'roster-search') isComposing = true;
+    const role = ev.target?.getAttribute?.('data-role');
+    if (role === 'roster-search') isComposing = true;
+    else if (role === 'ver-ref-input') isVerComposing = true;
   });
 
   root.addEventListener('compositionend', (ev) => {
-    if (ev.target?.getAttribute?.('data-role') !== 'roster-search') return;
+    const role = ev.target?.getAttribute?.('data-role');
+    if (role === 'ver-ref-input') {
+      isVerComposing = false;
+      state.verDraftText = String(ev.target.value || '');
+      return;
+    }
+    if (role !== 'roster-search') return;
     isComposing = false;
     if (state.searchTimer) {
       win.clearTimeout(state.searchTimer);
@@ -1050,7 +1453,12 @@ export function mountPanel(win, doc, bridge = {}) {
 
   root.addEventListener('input', (ev) => {
     const target = ev.target;
-    if (target?.getAttribute?.('data-role') !== 'roster-search' || isComposing) return;
+    const role = target?.getAttribute?.('data-role');
+    if (role === 'ver-ref-input') {
+      if (!isVerComposing) state.verDraftText = String(target.value || '');
+      return;
+    }
+    if (role !== 'roster-search' || isComposing) return;
     const val = String(target.value || '');
     if (state.searchTimer) win.clearTimeout(state.searchTimer);
     state.searchTimer = win.setTimeout(() => {
@@ -1066,18 +1474,27 @@ export function mountPanel(win, doc, bridge = {}) {
   });
 
   const savedTheme = bridge.readStorage?.(STORAGE_KEYS.THEME);
-  applyTheme(savedTheme || (win.matchMedia?.('(prefers-color-scheme: dark)')?.matches ? 'dark' : 'light'));
+  applyThemePref(savedTheme === 'light' || savedTheme === 'dark' ? savedTheme : 'auto');
 
   return {
-    open() {
+    open(openOpts = null) {
       state.opened = true;
+      const persisted = bridge.consumePersistNotice?.();
+      if (persisted?.text) state.verNotice = persisted;
+      if (openOpts?.notice?.text) state.verNotice = openOpts.notice;
+      if (openOpts?.tab === 'settings') {
+        state.inSettings = true;
+        state.inRoster = false;
+      }
       refresh();
       root.classList.add('is-open');
+      void refreshSettingsRuntime();
     },
     hide() {
       state.opened = false;
       state.openMenuName = '';
       isComposing = false;
+      isVerComposing = false;
       hideCapsule();
       root.classList.remove('is-open');
     },
@@ -1085,9 +1502,11 @@ export function mountPanel(win, doc, bridge = {}) {
     showCapsule,
     hideCapsule,
     destroy() {
+      destroyed = true;
       if (state.highlightTimer) win.clearTimeout(state.highlightTimer);
       if (state.searchTimer) win.clearTimeout(state.searchTimer);
       isComposing = false;
+      isVerComposing = false;
       hideCapsule();
       root.remove();
     },

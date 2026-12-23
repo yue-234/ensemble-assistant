@@ -562,7 +562,7 @@ export function createDrawerFrame(win, doc, { panelCss, panelJs, panelBridge, on
   win.visualViewport?.addEventListener?.('scroll', onViewportChange);
 
   return {
-    async open() {
+    async open(openOpts = null) {
       if (destroyed) return;
       const seq = ++openSeq;
       const el = ensureFrame();
@@ -592,7 +592,7 @@ export function createDrawerFrame(win, doc, { panelCss, panelJs, panelBridge, on
       win.requestAnimationFrame?.(() => {
         if (opened && !destroyed && frame === el) syncFrameBox(win, doc, el);
       });
-      panel.open();
+      panel.open(openOpts);
     },
     close() {
       openSeq += 1;

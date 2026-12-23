@@ -1,0 +1,408 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import {
+  BASELINE_SCRIPT_TAG,
+  CDN_ORIGINS,
+  SCRIPT_ASSET_PATH,
+  SCRIPT_REPO,
+} from '../shared/cdn.js';
+import {
+  DIST_SCRIPT_PATH,
+  OFFLINE_DEV_SCRIPT_ID,
+  OFFLINE_STABLE_SCRIPT_ID,
+  REMOTE_DEV_SCRIPT_ID,
+  REMOTE_STABLE_SCRIPT_ID,
+  VERSION,
+  buildFrontendBundle,
+  buildOfflineScriptJson,
+  buildRemoteScriptJson,
+  offlineScriptFilename,
+  remoteScriptFilename,
+} from '../build.mjs';
+import {
+  buildCandidateScriptOrigins,
+  buildImportSnippet,
+  checkWorldbookCompatibility,
+  compareSemverTags,
+  detectScriptMetaConflict,
+  evaluateSettingsUpdateNotice,
+  extractScriptHeaderVersion,
+  fetchScriptByRef,
+  inspectWorldbookEntries,
+  isEnsembleAssistantEntry,
+  isTagAtLeastBaseline,
+  normalizeScriptRef,
+  persistHostScriptRef,
+  queryRemoteTags,
+  resetGithubRateLimitForTest,
+  rewriteImportScriptContent,
+  scanHostScriptEntry,
+  summarizeWorldbookReleaseCompatibility,
+} from '../frontend/src/scriptRef.js';
+import {
+  OFFLINE_BUNDLE_KEY,
+  consumeUiHandoff,
+  createScriptUpdater,
+  saveUiHandoff,
+} from '../frontend/src/updater.js';
+import { buildEnsembleViewModel } from '../frontend/src/reader.js';
+import { mountPanel } from '../frontend/src/render.js';
+import { makeChat } from './helpers.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, '..');
+
+test('四产物 UUID 互不冲突且与任务助手完全隔离', () => {
+  const eaIds = [
+    REMOTE_STABLE_SCRIPT_ID,
+    REMOTE_DEV_SCRIPT_ID,
+    OFFLINE_STABLE_SCRIPT_ID,
+    OFFLINE_DEV_SCRIPT_ID,
+  ];
+  assert.equal(new Set(eaIds).size, 4);
+  const qhIds = new Set([
+    '9f6e4c12-260d-4e5a-b7c8-1a2b3c4d5e60',
+    '4e2a8d7c-91b4-4a62-8c53-7d9e1f0a2b34',
+    '7b4d2a91-63e0-4c8f-9a12-5e8b7c6d4f31',
+    '6c3e9f82-54a1-4b7d-8e21-3a9c5b4d2f18',
+  ]);
+  for (const id of eaIds) assert.equal(qhIds.has(id), false);
+});
+
+test('构建产物命名与内容契约（稳定版 / 测试版 / 离线版）', () => {
+  assert.equal(remoteScriptFilename('v0.3.0'), '命定群像助手前端.json');
+  assert.equal(remoteScriptFilename('v0.3.0-test.5'), '命定群像助手前端-v0.3.0-test.5.json');
+  assert.equal(offlineScriptFilename('v0.3.0'), '命定群像助手前端-本地版-v0.3.0.json');
+  assert.equal(offlineScriptFilename('v0.3.0-test.5'), '命定群像助手前端-本地版-v0.3.0-test.5.json');
+
+  const stableRemote = buildRemoteScriptJson('v0.3.0');
+  const devRemote = buildRemoteScriptJson('v0.3.0-test.5');
+  assert.equal(stableRemote.id, REMOTE_STABLE_SCRIPT_ID);
+  assert.equal(devRemote.id, REMOTE_DEV_SCRIPT_ID);
+  assert.match(stableRemote.content, /DEFAULT_REF\s*=\s*"main"/);
+  assert.match(devRemote.content, /DEFAULT_REF\s*=\s*"dev"/);
+  assert.match(devRemote.content, /ea_script_ref_v1_dev/);
+  assert.ok(stableRemote.content.includes('EnsembleAssistantApp.stop'));
+
+  const bundle = buildFrontendBundle(VERSION);
+  assert.equal(extractScriptHeaderVersion(bundle), VERSION);
+  const offline = buildOfflineScriptJson(bundle, VERSION);
+  assert.match(offline.content, /__eaOfflineBundle=true/);
+  assert.equal(fs.existsSync(DIST_SCRIPT_PATH), true);
+});
+
+test('历史老 Tag 基线过滤与无 v0.3.0 Tag 时的降级表现', async () => {
+  assert.equal(BASELINE_SCRIPT_TAG, 'v0.3.0');
+  for (const oldTag of ['v0.1.0', 'v0.1.1', 'v0.2.0', 'v0.2.1']) {
+    assert.equal(isTagAtLeastBaseline(oldTag), false);
+  }
+  for (const okTag of ['v0.3.0-test.5', 'v0.3.0', 'v0.3.1', 'v0.4.0']) {
+    assert.equal(isTagAtLeastBaseline(okTag), true);
+  }
+  assert.ok(compareSemverTags('v0.3.1', 'v0.3.0') < 0);
+  assert.ok(compareSemverTags('v0.3.0', 'v0.3.0-test.5') < 0);
+
+  resetGithubRateLimitForTest();
+  // 模拟 GitHub 仅存在历史老 Tag（尚无 v0.3.0 正式 Tag）
+  const mockFetchOldOnly = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => [{ name: 'v0.2.1' }, { name: 'v0.2.0' }, { name: 'v0.1.1' }, { name: 'v0.1.0' }],
+  });
+  const res = await queryRemoteTags({ fetchImpl: mockFetchOldOnly });
+  assert.equal(res.ok, true);
+  assert.deepEqual(res.tags, []);
+  assert.equal(res.noSupportedReleaseYet, true);
+  assert.equal(res.filteredOutCount, 4);
+
+  // 测试通道下无 v0.3.0 Tag 且世界书一致时，不亮红点
+  const wbInfo = inspectWorldbookEntries([
+    { comment: '[mvu_plot]群像助手-剧情引导v0.3.0-test.5', enabled: true, content: '// @ea-version v0.3.0-test.5\n// @ea-role plot' },
+    { comment: '[mvu_plot]群像助手-变量更新v0.3.0-test.5', enabled: true, content: '// @ea-version v0.3.0-test.5\n// @ea-role update' },
+  ]);
+  const notice = evaluateSettingsUpdateNotice({
+    scriptVersion: 'v0.3.0-test.5',
+    scriptRef: 'dev',
+    wbInfo,
+    remoteTags: res.tags,
+  });
+  assert.equal(notice.showDot, false);
+  assert.equal(notice.compat.status, 'exact');
+
+  // 宿主不支持世界书扫描时不误报红点
+  const unsupportedWb = inspectWorldbookEntries([], { supported: false });
+  const unsupportedNotice = evaluateSettingsUpdateNotice({
+    scriptVersion: 'v0.3.0-test.5',
+    scriptRef: 'dev',
+    wbInfo: unsupportedWb,
+    remoteTags: [],
+  });
+  assert.equal(unsupportedNotice.compat.status, 'unsupported');
+  assert.equal(unsupportedNotice.showDot, false);
+});
+
+test('世界书扫描识别、零误报任务助手条目与同线补丁判断', () => {
+  assert.equal(isEnsembleAssistantEntry({ comment: '[mvu_plot]任务助手-剧情引导', content: '// @version v3.18.0' }), false);
+  assert.equal(isEnsembleAssistantEntry({ comment: '[mvu_plot]群像助手-剧情引导v0.3.0', content: '// @ea-version v0.3.0\n// @ea-role plot' }), true);
+
+  const partial = inspectWorldbookEntries([
+    { comment: '[mvu_plot]群像助手-剧情引导v0.3.0', enabled: true, content: '// @ea-version v0.3.0\n// @ea-role plot' },
+  ]);
+  assert.equal(checkWorldbookCompatibility('v0.3.0', partial).status, 'partial');
+
+  const okWb = inspectWorldbookEntries([
+    { comment: '[mvu_plot]群像助手-剧情引导v0.3.0', enabled: true, content: '// @ea-version v0.3.0\n// @ea-role plot' },
+    { comment: '[mvu_plot]群像助手-变量更新v0.3.0', enabled: true, content: '// @ea-version v0.3.0\n// @ea-role update' },
+  ]);
+  const summary = summarizeWorldbookReleaseCompatibility({
+    scriptVersion: 'v0.3.0',
+    wbInfo: okWb,
+    remoteTags: ['v0.2.1', 'v0.3.0', 'v0.3.2', 'v0.4.0'],
+  });
+  assert.equal(summary.latestSameLineTag, 'v0.3.2');
+  assert.equal(summary.hasSameLinePatchUpdate, true);
+  assert.equal(summary.hasNewerMajorMinor, true);
+
+  const notice = evaluateSettingsUpdateNotice({
+    scriptVersion: 'v0.3.0',
+    scriptRef: 'main',
+    wbInfo: okWb,
+    remoteTags: ['v0.2.1', 'v0.3.0', 'v0.3.2'],
+  });
+  assert.equal(notice.showDot, true);
+  assert.equal(notice.hasPatchUpdate, true);
+});
+
+test('酒馆脚本重写、固化与离线版保护（绝不污染正式版锁版键）', async () => {
+  const remoteJson = buildRemoteScriptJson('v0.3.0');
+  const rw = rewriteImportScriptContent(remoteJson.content, 'v0.3.1');
+  assert.equal(rw.ok, true);
+  assert.match(rw.content, /DEFAULT_REF\s*=\s*"v0\.3\.1"/);
+
+  const snippet = buildImportSnippet('v0.3.1', CDN_ORIGINS[0]);
+  assert.equal(snippet, `import('${CDN_ORIGINS[0]}/gh/${SCRIPT_REPO}@v0.3.1/${SCRIPT_ASSET_PATH}');`);
+  assert.equal(rewriteImportScriptContent(snippet, 'v0.3.2').content.includes('@v0.3.2/'), true);
+
+  let trees = [{ ...remoteJson }];
+  const scan = scanHostScriptEntry({ getScriptTrees: () => trees, ownScriptId: remoteJson.id });
+  assert.equal(scan.found, true);
+  assert.equal(scan.writable, true);
+
+  const persisted = await persistHostScriptRef({
+    getScriptTrees: () => trees,
+    updateScriptTreesWith: (fn) => { trees = fn(trees); },
+    ownScriptId: remoteJson.id,
+    nextRef: 'v0.3.2',
+  });
+  assert.equal(persisted.ok, true);
+  assert.match(trees[0].content, /DEFAULT_REF\s*=\s*"v0\.3\.2"/);
+
+  // 离线版 bootstrapOverride 免疫 + persistHostScript 拒绝 + 切版本不写 ea_script_ref_v1
+  const fakeWin = {};
+  const storage = new Map();
+  storage.set('ea_script_ref_v1', 'v0.3.0');
+  const updater = createScriptUpdater({
+    win: fakeWin,
+    currentVersion: 'v0.3.0-test.5',
+    isOfflineBundle: true,
+    readStorage: (k) => storage.get(k) || '',
+    writeStorage: (k, v) => (v ? storage.set(k, v) : storage.delete(k)),
+    helper: () => null,
+  });
+  assert.equal(updater.getScriptMeta().savedRef, '', '离线版不得受正式版锁版键污染');
+  assert.equal(await updater.bootstrapOverride(), false);
+  const offPersist = await updater.persistHostScript('v0.3.0');
+  assert.equal(offPersist.ok, false);
+  updater.destroy();
+
+  // UI Handoff 存取与单次消费
+  saveUiHandoff(fakeWin, { tab: 'settings', notice: { tone: 'ok', text: 'ok' } });
+  assert.equal(consumeUiHandoff(fakeWin)?.tab, 'settings');
+  assert.equal(consumeUiHandoff(fakeWin), null);
+});
+
+test('可变 ref 候选节点排序、HTML 拦截与脏缓存回退 raw.githubusercontent.com', async () => {
+  assert.equal(normalizeScriptRef('bad ref!'), 'main');
+  assert.equal(normalizeScriptRef(' @v0.3.1 '), 'v0.3.1');
+  const origins = buildCandidateScriptOrigins('main', 'https://gcore.jsdelivr.net');
+  assert.equal(origins[0], 'https://fastly.jsdelivr.net');
+  assert.equal(origins[origins.length - 1], 'https://raw.githubusercontent.com');
+
+  const fetched = await fetchScriptByRef('main', {
+    minVersion: 'v0.3.2',
+    fetchImpl: async (url) => ({
+      ok: true,
+      status: 200,
+      text: async () => url.includes('raw.githubusercontent.com')
+        ? `// @version v0.3.2\n${'x'.repeat(240)}`
+        : (url.includes('fastly') ? '<!DOCTYPE html><html><body>blocked</body></html>' : `// @version v0.3.0\n${'x'.repeat(240)}`),
+    }),
+  });
+  assert.equal(fetched.ok, true);
+  assert.equal(fetched.origin, 'https://raw.githubusercontent.com');
+  assert.equal(fetched.version, 'v0.3.2');
+
+  const conflict = detectScriptMetaConflict({
+    duplicateDetected: true,
+    currentVersion: 'v0.3.1',
+    prevVersion: 'v0.3.0',
+  });
+  assert.equal(conflict.versionConflict, true);
+  assert.equal(typeof OFFLINE_BUNDLE_KEY, 'string');
+  assert.equal(fs.existsSync(path.join(ROOT, 'tools', 'purge-cdn.mjs')), true);
+});
+
+test('render：顶栏精简为齿轮入口、迷雾/主题/手记设置迁入设置页、旅途见闻无重复与红点联动', async () => {
+  const makeClassList = () => {
+    const set = new Set();
+    return {
+      add: (...xs) => xs.forEach((x) => set.add(x)),
+      remove: (...xs) => xs.forEach((x) => set.delete(x)),
+      toggle: (x, force) => {
+        const next = force === undefined ? !set.has(x) : Boolean(force);
+        if (next) set.add(x); else set.delete(x);
+        return next;
+      },
+      contains: (x) => set.has(x),
+    };
+  };
+  const makeNode = (tag = 'div', attrs = {}) => {
+    const listeners = new Map();
+    const map = new Map(Object.entries(attrs));
+    const node = {
+      tagName: tag.toUpperCase(),
+      className: '',
+      classList: makeClassList(),
+      innerHTML: '',
+      textContent: '',
+      scrollTop: 0,
+      value: '',
+      disabled: false,
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatch(type, ev = {}) {
+        for (const fn of (listeners.get(type) || [])) fn(ev);
+      },
+      setAttribute(k, v) { map.set(k, String(v)); },
+      getAttribute(k) { return map.has(k) ? map.get(k) : null; },
+      closest(sel) {
+        if (sel.includes('[data-action]') && (map.has('data-action') || map.has('data-tab'))) return node;
+        return null;
+      },
+      appendChild() {},
+      remove() {},
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+    return node;
+  };
+
+  let rootEl = null;
+  const bodyEl = makeNode('main');
+  const capsuleEl = makeNode('div');
+  const settingsBtn = makeNode('button');
+  const settingsDotEl = makeNode('span');
+  const rosterBtn = makeNode('button');
+  const godBannerEl = makeNode('div');
+
+  const mockDoc = {
+    documentElement: makeNode('html'),
+    body: { appendChild(el) { rootEl = el; } },
+    createElement(tag) {
+      const n = makeNode(tag);
+      if (tag === 'div' && !rootEl) {
+        n.querySelector = (sel) => ({
+          '[data-role="body"]': bodyEl,
+          '[data-role="capsule"]': capsuleEl,
+          '[data-role="settings-btn"]': settingsBtn,
+          '[data-role="settings-dot"]': settingsDotEl,
+          '[data-action="toggle-roster"]': rosterBtn,
+          '[data-role="god-banner"]': godBannerEl,
+        }[sel] || null);
+      }
+      return n;
+    },
+  };
+  const mockWin = {
+    setTimeout,
+    clearTimeout,
+    addEventListener() {},
+    matchMedia: () => ({ matches: false }),
+  };
+
+  const vm = buildEnsembleViewModel({
+    statData: {
+      世界: { 时间: '历120年-5月-18日', 地点: '银穗镇' },
+      关系列表: { 艾琳: { 在场: false, 好感度: 55, 身份: '游侠' } },
+      事件: { 群像助手: { 版本: 1, 活跃: {} } },
+    },
+    chat: makeChat(4),
+  });
+
+  const stored = new Map();
+  const panel = mountPanel(mockWin, mockDoc, {
+    getChatId: () => 'chat-settings',
+    readViewModel: () => vm,
+    readStorage: (k) => stored.get(k) || '',
+    writeStorage: (k, v) => (v ? stored.set(k, v) : stored.delete(k)),
+    getScriptMeta: () => ({
+      version: 'v0.3.0',
+      activeRef: 'main',
+      defaultRef: 'main',
+      hasRemoteLoader: true,
+      isOfflineBundle: false,
+      duplicateDetected: false,
+      versionConflict: false,
+    }),
+    readActiveWorldbookInfo: async () => inspectWorldbookEntries([
+      { comment: '[mvu_plot]群像助手-剧情引导v0.3.0', enabled: true, content: '// @ea-version v0.3.0\n// @ea-role plot' },
+      { comment: '[mvu_plot]群像助手-变量更新v0.3.0', enabled: true, content: '// @ea-version v0.3.0\n// @ea-role update' },
+    ]),
+    queryRemoteTags: async () => ({
+      ok: true,
+      tags: ['v0.3.1', 'v0.3.0'],
+      noSupportedReleaseYet: false,
+    }),
+  });
+
+  // 1) Header 已移除旧迷雾/主题按钮，改用齿轮设置按钮
+  assert.equal(rootEl.innerHTML.includes('data-role="spoiler-btn"'), false);
+  assert.equal(rootEl.innerHTML.includes('data-role="theme-btn"'), false);
+  assert.equal(rootEl.innerHTML.includes('data-action="toggle-settings"'), true);
+
+  panel.open();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(settingsDotEl.classList.contains('is-visible'), true, '发现同线新补丁 v0.3.1 时齿轮红点应点亮');
+
+  // 2) 旅途见闻 Tab 底部不再出现「手记设置与记录」卡片
+  rootEl.dispatch('click', { target: makeNode('button', { 'data-tab': 'journal' }) });
+  assert.equal(bodyEl.innerHTML.includes('手记设置与记录'), false);
+  assert.equal(bodyEl.innerHTML.includes('change-entry-mode'), false);
+
+  // 3) 点击齿轮切入设置页：收纳迷雾、主题、入口、随行阈值、摘要与版本热更新
+  rootEl.dispatch('click', { target: makeNode('button', { 'data-action': 'toggle-settings' }) });
+  assert.equal(settingsBtn.classList.contains('is-active'), true);
+  assert.ok(bodyEl.innerHTML.includes('远方信息视角'));
+  assert.ok(bodyEl.innerHTML.includes('change-theme-pref'));
+  assert.ok(bodyEl.innerHTML.includes('change-entry-mode'));
+  assert.ok(bodyEl.innerHTML.includes('change-split-threshold'));
+  assert.ok(bodyEl.innerHTML.includes('copy-diag'));
+  assert.ok(bodyEl.innerHTML.includes('一键更新至 v0.3.1'));
+
+  // 4) 设置页内切换迷雾与主题立刻生效
+  rootEl.dispatch('click', { target: makeNode('button', { 'data-action': 'toggle-spoiler' }) });
+  assert.equal(godBannerEl.classList.contains('is-visible'), true);
+  const themeSel = makeNode('select', { 'data-action': 'change-theme-pref' });
+  themeSel.value = 'dark';
+  rootEl.dispatch('change', { target: themeSel });
+  assert.equal(mockDoc.documentElement.getAttribute('data-theme'), 'dark');
+  assert.equal(stored.get('ea_ui_theme_v1'), 'dark');
+
+  panel.destroy();
+});

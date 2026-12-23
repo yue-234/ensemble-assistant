@@ -1,6 +1,7 @@
 # 依赖与构建临时产物
 node_modules/
-dist/
+dist/*
+!dist/ensemble-assistant.js
 coverage/
 
 # 系统与编辑器缓存

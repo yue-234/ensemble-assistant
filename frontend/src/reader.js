@@ -1190,8 +1190,10 @@ export function buildSafeDiagnosticSnapshot(vm) {
   const m = vm?.meta || {};
   const c = vm?.counts || {};
   const d = vm?.diagnostics || {};
+  const ver = String(m.frontendVersion || FRONTEND_VERSION);
   return {
-    frontendVersion: String(m.frontendVersion || FRONTEND_VERSION),
+    version: ver,
+    frontendVersion: ver,
     schemaVersion: Number(m.schemaVersion || 0),
     hasEnsembleRoot: Boolean(m.hasRoot),
     turnIndex: Number(m.turnIndex || 0),

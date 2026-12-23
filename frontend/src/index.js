@@ -1,10 +1,10 @@
-// 群像助手离线前端主入口（Phase C 显式写回版）。
-// 全局暴露 window.EnsembleAssistantApp（open / close / refresh / stop），与任务助手完全隔离。
+// 群像助手前端主入口（Phase C 显式写回 + 远程热更新自举版）。
+// 全局暴露 window.EnsembleAssistantApp（open / close / refresh / stop / getScriptMeta），与任务助手完全隔离。
 
 /* global __EA_PANEL_CSS__, __EA_PANEL_JS__ */
 const PANEL_CSS = typeof __EA_PANEL_CSS__ === 'string' ? __EA_PANEL_CSS__ : '';
 const PANEL_JS = typeof __EA_PANEL_JS__ === 'string' ? __EA_PANEL_JS__ : '';
-import { FRONTEND_VERSION, GLOBAL_APP_KEY, STORAGE_KEYS } from './config.js';
+import { APP_VERSION, GLOBAL_APP_KEY, STORAGE_KEYS } from './config.js';
 import * as host from './host.js';
 import { createAvatarResolver } from './avatar.js';
 import { buildEnsembleViewModel } from './reader.js';
@@ -16,6 +16,13 @@ import {
   markReplyReceived,
 } from './commit.js';
 import { createEnsembleActions } from './actions.js';
+import { detectScriptMetaConflict } from './scriptRef.js';
+import {
+  OFFLINE_BUNDLE_KEY,
+  consumePersistNotice,
+  consumeUiHandoff,
+  createScriptUpdater,
+} from './updater.js';
 
 let activeApp = null;
 
@@ -26,10 +33,18 @@ export function start() {
   const doc = win?.document;
   if (!win || !doc) return null;
 
-  // 若重复加载旧实例，先干净卸载
-  if (win[GLOBAL_APP_KEY] && typeof win[GLOBAL_APP_KEY].stop === 'function') {
-    host.trySafe(() => win[GLOBAL_APP_KEY].stop());
+  // 检测重复启用脚本并干净卸载旧实例
+  const prevApp = win[GLOBAL_APP_KEY];
+  const duplicateMeta = detectScriptMetaConflict({
+    duplicateDetected: Boolean(prevApp && typeof prevApp.stop === 'function'),
+    currentVersion: APP_VERSION,
+    prevVersion: prevApp?.version || '',
+  });
+  if (prevApp && typeof prevApp.stop === 'function') {
+    host.trySafe(() => prevApp.stop());
   }
+
+  const hasOwnOffline = Boolean(globalThis[OFFLINE_BUNDLE_KEY] || win[OFFLINE_BUNDLE_KEY]);
 
   host.installSandboxHelper(win);
 
@@ -53,6 +68,7 @@ export function start() {
   let refreshTimer = 0;
   let stopped = false;
   let wand = null;
+  let drawer = null;
 
   const readViewModel = () => buildEnsembleViewModel({
     statData: host.readStat(),
@@ -63,20 +79,35 @@ export function start() {
   const syncEntryMounts = () => {
     if (stopped) return;
     if (isWandActive()) {
-      if (!wand) wand = mountWand(doc, win, { onOpen: open });
+      if (!wand) wand = mountWand(doc, win, { onOpen: () => open() });
     } else if (wand) {
       wand.destroy();
       wand = null;
     }
-    bookmark.setVisible(isBookmarkActive() && !drawer.isOpened());
+    bookmark.setVisible(isBookmarkActive() && !drawer?.isOpened());
   };
 
   const committer = createCommitter({
     onAfterCommit: () => {
-      if (!stopped && drawer.isOpened()) drawer.refresh();
+      if (!stopped && drawer?.isOpened()) drawer.refresh();
     },
   });
   const liveActions = createEnsembleActions({ committer });
+
+  const updater = createScriptUpdater({
+    win,
+    currentVersion: APP_VERSION,
+    isOfflineBundle: hasOwnOffline,
+    duplicateMeta,
+    readStorage: host.readStorage,
+    writeStorage: host.writeStorage,
+    helper: host.helper,
+    isHostGenerating: () => host.isHostGenerating(win),
+    isDrawerOpened: () => Boolean(drawer?.isOpened()),
+    stopCurrentApp: (opts) => stop(opts),
+    restartCurrentApp: () => start(),
+    toast: host.toast,
+  });
 
   const panelBridge = {
     avatarResolver,
@@ -98,10 +129,17 @@ export function start() {
       syncEntryMounts();
     },
     getActions: () => liveActions,
+    getScriptMeta: () => updater.getScriptMeta(),
+    scanHostScript: () => updater.scanHostScript(),
+    persistHostScript: (ref) => updater.persistHostScript(ref),
+    onScriptRefChange: (ref, opts) => updater.switchRef(ref, opts),
+    readActiveWorldbookInfo: () => host.readActiveWorldbookInfo(),
+    consumePersistNotice: () => consumePersistNotice(host.readStorage, host.writeStorage),
+    toast: (msg, kind) => host.toast(msg, kind),
     onClose: () => close(),
   };
 
-  const drawer = createDrawerFrame(win, doc, {
+  drawer = createDrawerFrame(win, doc, {
     panelCss: PANEL_CSS,
     panelJs: PANEL_JS,
     panelBridge,
@@ -111,15 +149,16 @@ export function start() {
         host.safeFocus(lastFocus);
       }
       lastFocus = null;
+      updater.schedulePendingBoot();
     },
   });
 
-  const open = async () => {
+  const open = async (openOpts = null) => {
     if (stopped) return;
     lastFocus = doc.activeElement;
     bookmark.setVisible(false);
     try {
-      await drawer.open();
+      await drawer.open(openOpts);
     } catch (err) {
       if (stopped) return;
       bookmark.setVisible(isBookmarkActive());
@@ -133,7 +172,7 @@ export function start() {
   };
 
   const bookmark = mountBookmark(doc, win, {
-    onOpen: open,
+    onOpen: () => open(),
     initialPos: savedBookmarkPos,
     onPosChange: (pos) => {
       host.writeStorage(STORAGE_KEYS.BOOKMARK_POS, JSON.stringify(pos));
@@ -210,6 +249,7 @@ export function start() {
   const onMvuUpdateEnded = () => {
     markMvuSettled(win, host.readChatArray().length, host.readChatId());
     scheduleRefresh();
+    updater.schedulePendingBoot();
   };
 
   bindEvent(stEvents?.CHAT_CHANGED || 'chat_id_changed', onChatChanged);
@@ -228,13 +268,15 @@ export function start() {
 
   let selfFrameObserver = null;
   const selfWin = typeof window !== 'undefined' ? window : null;
+  const onPageHide = () => stop();
 
-  const stop = () => {
+  const stop = ({ preserveOfflineFlag = false } = {}) => {
     if (stopped) return;
     stopped = true;
+    updater.destroy();
     if (refreshTimer) win.clearTimeout(refreshTimer);
     if (selfWin && typeof selfWin.removeEventListener === 'function') {
-      host.trySafe(() => selfWin.removeEventListener('pagehide', stop));
+      host.trySafe(() => selfWin.removeEventListener('pagehide', onPageHide));
     }
     if (selfFrameObserver) {
       host.trySafe(() => selfFrameObserver.disconnect());
@@ -250,13 +292,16 @@ export function start() {
     host.removeSandboxHelper(win);
     if (win[GLOBAL_APP_KEY] === app) {
       host.trySafe(() => { delete win[GLOBAL_APP_KEY]; });
+      if (!preserveOfflineFlag && hasOwnOffline && win[OFFLINE_BUNDLE_KEY]) {
+        host.trySafe(() => { delete win[OFFLINE_BUNDLE_KEY]; });
+      }
     }
     activeApp = null;
   };
 
   // 自卸载防线：脚本 iframe 被宿主重建或卸载时自动释放顶层抽屉与事件监听（窄祖先链 childList，零 subtree）
   if (selfWin && typeof selfWin.addEventListener === 'function') {
-    host.trySafe(() => selfWin.addEventListener('pagehide', stop, { once: true }));
+    host.trySafe(() => selfWin.addEventListener('pagehide', onPageHide, { once: true }));
     const selfFrame = host.trySafe(() => selfWin.frameElement, null);
     const ObserverCtor = win?.MutationObserver || globalThis.MutationObserver;
     if (selfFrame && typeof ObserverCtor === 'function') {
@@ -275,15 +320,25 @@ export function start() {
   }
 
   const app = {
-    version: FRONTEND_VERSION,
+    version: APP_VERSION,
     open,
     close,
     refresh: () => drawer.refresh(),
     stop,
+    getScriptMeta: () => updater.getScriptMeta(),
   };
 
   win[GLOBAL_APP_KEY] = app;
   activeApp = app;
+
+  const handoff = consumeUiHandoff(win);
+  if (handoff) {
+    win.setTimeout(() => {
+      if (!stopped) void open(handoff);
+    }, 60);
+  }
+  void updater.bootstrapOverride();
+
   return app;
 }
 

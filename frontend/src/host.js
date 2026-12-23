@@ -2,6 +2,7 @@
 // 绝不触碰任务助手的私有宿主桥与 settle 键。
 
 import { SANDBOX_BRIDGE_KEY } from './config.js';
+import { inspectWorldbookEntries } from './scriptRef.js';
 
 export function trySafe(fn, fallback = null) {
   try {
@@ -395,4 +396,78 @@ export function safeFocus(target) {
       return true;
     }, false);
   }
+}
+
+async function trySafeAsync(fn, fallback = null) {
+  try {
+    return await Promise.resolve(fn());
+  } catch {
+    return fallback;
+  }
+}
+
+/** 只读扫描当前活跃世界书中的全部条目（角色绑定 / 聊天绑定 / 全局启用），不支持时静默降级。 */
+export async function readActiveWorldbookEntries() {
+  const getWorldbook = helper('getWorldbook') || helper('getLorebookEntries');
+  if (typeof getWorldbook !== 'function') {
+    return { supported: false, entries: [] };
+  }
+
+  const bookNames = new Set();
+  const addName = (raw) => {
+    const s = String(raw || '').trim();
+    if (s) bookNames.add(s);
+  };
+
+  // 1) 角色卡绑定世界书
+  const getCharBooks = helper('getCharWorldbookNames') || helper('getCharLorebooks');
+  if (typeof getCharBooks === 'function') {
+    const charBooks = await trySafeAsync(() => getCharBooks('current'), null);
+    if (charBooks && typeof charBooks === 'object') {
+      addName(charBooks.primary);
+      if (Array.isArray(charBooks.additional)) charBooks.additional.forEach(addName);
+    }
+  }
+
+  // 2) 聊天绑定世界书
+  const getChatBook = helper('getChatWorldbookName') || helper('getChatLorebook');
+  if (typeof getChatBook === 'function') {
+    addName(await trySafeAsync(() => getChatBook('current'), ''));
+  }
+
+  // 3) 全局启用世界书
+  const getGlobalBooks = helper('getGlobalWorldbookNames');
+  if (typeof getGlobalBooks === 'function') {
+    const globals = await trySafeAsync(() => getGlobalBooks(), []);
+    if (Array.isArray(globals)) globals.forEach(addName);
+  } else {
+    const getSettings = helper('getLorebookSettings');
+    if (typeof getSettings === 'function') {
+      const st = await trySafeAsync(() => getSettings(), null);
+      if (Array.isArray(st?.selected_global_lorebooks)) {
+        st.selected_global_lorebooks.forEach(addName);
+      }
+    }
+  }
+
+  const allEntries = [];
+  for (const name of bookNames) {
+    const entries = await trySafeAsync(() => getWorldbook(name), []);
+    if (!Array.isArray(entries)) continue;
+    for (const entry of entries) {
+      if (entry && typeof entry === 'object') {
+        allEntries.push({ ...entry, _bookName: name });
+      }
+    }
+  }
+  return { supported: true, entries: allEntries };
+}
+
+/** 只读检测当前生效的群像助手世界书版本与完整性状态。 */
+export async function readActiveWorldbookInfo() {
+  const { supported, entries } = await readActiveWorldbookEntries();
+  if (!supported) {
+    return inspectWorldbookEntries([], { supported: false });
+  }
+  return inspectWorldbookEntries(entries, { supported: true });
 }

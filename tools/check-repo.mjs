@@ -3,16 +3,22 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ejs from 'ejs';
 import {
-  FRONTEND_SCRIPT_ID,
-  FRONTEND_VERSION,
+  DIST_SCRIPT_PATH,
+  OFFLINE_DEV_SCRIPT_ID,
+  OFFLINE_STABLE_SCRIPT_ID,
   PLOT_ORDER,
+  REMOTE_DEV_SCRIPT_ID,
+  REMOTE_STABLE_SCRIPT_ID,
   UPDATE_ORDER,
   VERSION,
   assembleWorldbookSource,
   buildFrontendBundle,
-  buildFrontendScriptJson,
+  buildOfflineScriptJson,
+  buildRemoteScriptJson,
   buildWorldbookJson,
-  frontendScriptFilename,
+  isPrereleaseVersion,
+  offlineScriptFilename,
+  remoteScriptFilename,
   worldbookFilename,
 } from '../build.mjs';
 
@@ -39,16 +45,22 @@ function walk(dir, out = []) {
 
 const errors = [];
 
-// 1. 全仓库 LF 换行校验
-for (const file of walk(ROOT)) {
+// 1. 全仓库 LF 换行校验（含 dist/ensemble-assistant.js）
+const filesToCheckLf = walk(ROOT);
+if (fs.existsSync(DIST_SCRIPT_PATH)) filesToCheckLf.push(DIST_SCRIPT_PATH);
+for (const file of filesToCheckLf) {
   const buf = fs.readFileSync(file);
   if (buf.includes(0x0d)) {
     errors.push(`发现 CRLF 换行：${path.relative(ROOT, file)}`);
   }
 }
 
-// 2. 版本规范、导出世界书与源码同步校验 + 槽位红线校验
-if (!/^v\d+\.\d+\.\d+(?:-test\.\d+)?$/.test(VERSION)) {
+// 2. 统一版本号规范与四处同源一致校验（package.json / package-lock.json / worldbook/00-header.ejs / frontend/src/config.js）
+const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+if (Object.prototype.hasOwnProperty.call(pkgJson, 'frontendVersion')) {
+  errors.push('package.json 已合轨为单一版本号，请移除废弃的 frontendVersion 字段');
+}
+if (!/^v\d+\.\d+\.\d+(?:-(?:test|dev)\.\d+)?$/.test(VERSION)) {
   errors.push(`版本号格式不符合 SemVer（vX.Y.Z 或 vX.Y.Z-test.N）：${VERSION}`);
 }
 const rawVer = VERSION.replace(/^v/i, '');
@@ -71,27 +83,43 @@ if (fs.existsSync(headerPath)) {
     errors.push(`worldbook/00-header.ejs 的 @ea-version（${m ? m[1] : '缺失'}）与 package.json（${VERSION}）不一致`);
   }
 }
-
-const outName = worldbookFilename(VERSION);
-for (const ent of fs.readdirSync(ROOT, { withFileTypes: true })) {
-  if (ent.isFile() && /^命定群像助手世界书.*\.json$/.test(ent.name) && ent.name !== outName) {
-    errors.push(`根目录残留旧版本世界书导出（应只保留 ${outName}）：${ent.name}`);
+const feCfgPath = path.join(ROOT, 'frontend', 'src', 'config.js');
+if (!fs.existsSync(feCfgPath)) {
+  errors.push('缺少前端配置源码：frontend/src/config.js');
+} else {
+  const feCfgText = fs.readFileSync(feCfgPath, 'utf8');
+  const m = feCfgText.match(/export\s+const\s+APP_VERSION\s*=\s*['"](v[^'"]+)['"]/);
+  if (!m || m[1] !== VERSION) {
+    errors.push(`frontend/src/config.js 的 APP_VERSION（${m ? m[1] : '缺失'}）与 package.json（${VERSION}）不一致`);
   }
 }
-const outPath = path.join(ROOT, outName);
-if (!fs.existsSync(outPath)) {
-  errors.push(`缺少世界书导出产物：${outName}（请先运行 npm run build）`);
+
+// 3. 世界书产物同步与槽位红线校验
+const wbOutName = worldbookFilename(VERSION);
+const remoteOutName = remoteScriptFilename(VERSION);
+const offlineOutName = offlineScriptFilename(VERSION);
+const keepRootJson = new Set([wbOutName, remoteOutName, offlineOutName]);
+
+for (const ent of fs.readdirSync(ROOT, { withFileTypes: true })) {
+  if (ent.isFile() && /^命定群像助手(?:世界书|前端).*\.json$/.test(ent.name) && !keepRootJson.has(ent.name)) {
+    errors.push(`根目录残留旧版本导出（应仅保留 ${[...keepRootJson].join(' / ')}）：${ent.name}`);
+  }
+}
+
+const wbOutPath = path.join(ROOT, wbOutName);
+if (!fs.existsSync(wbOutPath)) {
+  errors.push(`缺少世界书导出产物：${wbOutName}（请先运行 npm run build）`);
 } else {
   const expected = `${JSON.stringify(buildWorldbookJson(assembleWorldbookSource(), VERSION), null, 2)}\n`;
-  const actual = fs.readFileSync(outPath, 'utf8');
+  const actual = fs.readFileSync(wbOutPath, 'utf8');
   if (actual !== expected) {
-    errors.push(`世界书导出产物 ${outName} 与 worldbook/* 源码不同步，请重新运行 npm run build`);
+    errors.push(`世界书导出产物 ${wbOutName} 与 worldbook/* 源码不同步，请重新运行 npm run build`);
   }
   let parsed = null;
   try {
     parsed = JSON.parse(actual);
   } catch (err) {
-    errors.push(`世界书导出产物 ${outName} 不是合法 JSON：${err.message}`);
+    errors.push(`世界书导出产物 ${wbOutName} 不是合法 JSON：${err.message}`);
   }
   const e0 = parsed?.entries?.['0'];
   const e1 = parsed?.entries?.['1'];
@@ -120,7 +148,7 @@ if (!fs.existsSync(outPath)) {
   }
 }
 
-// 3. 模板撰写铁律校验（防白熊具象例子渗入正式模板）
+// 4. 模板撰写铁律校验（防白熊具象例子渗入正式模板）
 const forbiddenTemplateExamples = ['东门', '进面粉', '失火', '封城', '公开暴动', '喝茶'];
 for (const tplFile of ['30-tpl-plot.ejs', '40-tpl-update.ejs']) {
   const tplText = fs.readFileSync(path.join(ROOT, 'worldbook', tplFile), 'utf8');
@@ -131,48 +159,64 @@ for (const tplFile of ['30-tpl-plot.ejs', '40-tpl-update.ejs']) {
   }
 }
 
-// 4. 前端版本号、离线脚本 JSON 同步、旧产物清理与 Phase B 纯只读静态防线
-if (!/^v\d+\.\d+\.\d+(?:-test\.\d+)?$/.test(FRONTEND_VERSION)) {
-  errors.push(`前端版本号格式不符合 SemVer（vX.Y.Z 或 vX.Y.Z-test.N）：${FRONTEND_VERSION}`);
-}
-const feCfgPath = path.join(ROOT, 'frontend', 'src', 'config.js');
-if (!fs.existsSync(feCfgPath)) {
-  errors.push('缺少前端配置源码：frontend/src/config.js');
+// 5. dist/ensemble-assistant.js、远程脚本 JSON 与本地离线版 JSON 三件同步校验
+const expectedBundle = buildFrontendBundle(path.join(ROOT, 'frontend', 'src'), VERSION);
+if (!fs.existsSync(DIST_SCRIPT_PATH)) {
+  errors.push('缺少远程分发构建产物：dist/ensemble-assistant.js（请先运行 npm run build）');
 } else {
-  const feCfgText = fs.readFileSync(feCfgPath, 'utf8');
-  const m = feCfgText.match(/export\s+const\s+FRONTEND_VERSION\s*=\s*['"](v[^'"]+)['"]/);
-  if (!m || m[1] !== FRONTEND_VERSION) {
-    errors.push(`frontend/src/config.js 的 FRONTEND_VERSION（${m ? m[1] : '缺失'}）与 package.json.frontendVersion（${FRONTEND_VERSION}）不一致`);
+  const actualDist = fs.readFileSync(DIST_SCRIPT_PATH, 'utf8');
+  if (actualDist !== expectedBundle) {
+    errors.push('dist/ensemble-assistant.js 与 frontend/src/* 源码不同步，请重新运行 npm run build');
+  }
+  const headVer = actualDist.slice(0, 600).match(/\/\/\s*@version\s+([^\s\r\n]+)/i);
+  if (!headVer || headVer[1] !== VERSION) {
+    errors.push(`dist/ensemble-assistant.js 头部 @version（${headVer ? headVer[1] : '缺失'}）与 ${VERSION} 不一致`);
   }
 }
 
-const feOutName = frontendScriptFilename(FRONTEND_VERSION);
-for (const ent of fs.readdirSync(ROOT, { withFileTypes: true })) {
-  if (ent.isFile() && /^命定群像助手前端.*\.json$/.test(ent.name) && ent.name !== feOutName) {
-    errors.push(`根目录残留旧版本前端导出（应只保留 ${feOutName}）：${ent.name}`);
-  }
-}
-const feOutPath = path.join(ROOT, feOutName);
-if (!fs.existsSync(feOutPath)) {
-  errors.push(`缺少前端离线脚本导出产物：${feOutName}（请先运行 npm run build）`);
+const isPre = isPrereleaseVersion(VERSION);
+const expectRemoteId = isPre ? REMOTE_DEV_SCRIPT_ID : REMOTE_STABLE_SCRIPT_ID;
+const expectOfflineId = isPre ? OFFLINE_DEV_SCRIPT_ID : OFFLINE_STABLE_SCRIPT_ID;
+
+const remoteOutPath = path.join(ROOT, remoteOutName);
+if (!fs.existsSync(remoteOutPath)) {
+  errors.push(`缺少远程自动更新脚本产物：${remoteOutName}（请先运行 npm run build）`);
 } else {
-  const expectedFe = `${JSON.stringify(buildFrontendScriptJson(buildFrontendBundle(), FRONTEND_VERSION, VERSION), null, 2)}\n`;
-  const actualFe = fs.readFileSync(feOutPath, 'utf8');
-  if (actualFe !== expectedFe) {
-    errors.push(`前端离线脚本 ${feOutName} 与 frontend/src/* 源码不同步，请重新运行 npm run build`);
+  const expectedRemote = `${JSON.stringify(buildRemoteScriptJson(VERSION), null, 2)}\n`;
+  const actualRemote = fs.readFileSync(remoteOutPath, 'utf8');
+  if (actualRemote !== expectedRemote) {
+    errors.push(`远程自动更新脚本 ${remoteOutName} 与源码不同步，请重新运行 npm run build`);
   }
   try {
-    const parsedFe = JSON.parse(actualFe);
-    if (parsedFe.type !== 'script' || parsedFe.id !== FRONTEND_SCRIPT_ID || typeof parsedFe.content !== 'string' || !parsedFe.content) {
-      errors.push(`前端离线脚本 ${feOutName} 结构不符合 TavernHelper 标准脚本格式`);
+    const parsed = JSON.parse(actualRemote);
+    if (parsed.type !== 'script' || parsed.id !== expectRemoteId || typeof parsed.content !== 'string' || !parsed.content) {
+      errors.push(`远程自动更新脚本 ${remoteOutName} 结构不符合 TavernHelper 标准脚本格式`);
     }
   } catch (err) {
-    errors.push(`前端离线脚本 ${feOutName} 不是合法 JSON：${err.message}`);
+    errors.push(`远程自动更新脚本 ${remoteOutName} 不是合法 JSON：${err.message}`);
   }
 }
 
-// Phase C 写回安全静态防线（词法跳过字符串/正则字面量后剥离注释，防误杀）：
-// 禁止绕过 MVU 写变量、仅允许 commit.js 调用 replaceMvuData 与共享队列、禁止写入 /关系列表、禁止触碰任务助手私有桥/settle 键、禁止全 body subtree 观察
+const offlineOutPath = path.join(ROOT, offlineOutName);
+if (!fs.existsSync(offlineOutPath)) {
+  errors.push(`缺少本地离线版前端脚本产物：${offlineOutName}（请先运行 npm run build）`);
+} else {
+  const expectedOffline = `${JSON.stringify(buildOfflineScriptJson(expectedBundle, VERSION), null, 2)}\n`;
+  const actualOffline = fs.readFileSync(offlineOutPath, 'utf8');
+  if (actualOffline !== expectedOffline) {
+    errors.push(`本地离线版脚本 ${offlineOutName} 与源码不同步，请重新运行 npm run build`);
+  }
+  try {
+    const parsed = JSON.parse(actualOffline);
+    if (parsed.type !== 'script' || parsed.id !== expectOfflineId || typeof parsed.content !== 'string' || !parsed.content) {
+      errors.push(`本地离线版脚本 ${offlineOutName} 结构不符合 TavernHelper 标准脚本格式`);
+    }
+  } catch (err) {
+    errors.push(`本地离线版脚本 ${offlineOutName} 不是合法 JSON：${err.message}`);
+  }
+}
+
+// 6. Phase C 写回安全静态防线（词法跳过字符串/正则字面量后剥离注释，防误杀）
 const feSrcDir = path.join(ROOT, 'frontend', 'src');
 if (fs.existsSync(feSrcDir)) {
   const stripComments = (src) => {
@@ -274,4 +318,4 @@ if (errors.length) {
   process.exit(1);
 }
 
-console.log(`[check-repo] 全部通过（世界书 ${VERSION} / 前端 ${FRONTEND_VERSION} / LF 换行 / 双产物同步 / Phase C 写回安全防线）`);
+console.log(`[check-repo] 全部通过（统一版本 ${VERSION} / LF 换行 / 四产物同步 / Phase C 写回与隔离防线）`);
