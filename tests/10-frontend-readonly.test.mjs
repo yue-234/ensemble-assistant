@@ -1,0 +1,701 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import {
+  FRONTEND_SCRIPT_ID,
+  FRONTEND_VERSION,
+  VERSION,
+  buildFrontendBundle,
+  buildFrontendScriptJson,
+  frontendScriptFilename,
+} from '../build.mjs';
+import { createReadOnlyActions } from '../frontend/src/config.js';
+import {
+  buildEnsembleViewModel,
+  buildSafeDiagnosticSnapshot,
+  isRumorIsolatedLocation,
+  normalizeMainLoc,
+} from '../frontend/src/reader.js';
+import {
+  batchReadIdbPartnerAvatars,
+  createAvatarResolver,
+  readChatPartnerAvatarFromStatus,
+  sanitizeAvatarUrl,
+} from '../frontend/src/avatar.js';
+import { mountPanel } from '../frontend/src/render.js';
+import { makeChat } from './helpers.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, '..');
+
+/** 构造模拟 IndexedDB（可精确验证只读事务次数、关闭次数、查询键、挂起超时与 onupgradeneeded 中止不建库）。 */
+function makeMockIdb({ records = {}, triggerUpgrade = false, hasStore = true, hang = false, delayMs = 0 } = {}) {
+  let openCount = 0;
+  let txCount = 0;
+  let closeCount = 0;
+  let aborted = false;
+  const queriedKeys = [];
+  const schedule = (fn) => (delayMs > 0 ? setTimeout(fn, delayMs) : queueMicrotask(fn));
+  const idb = {
+    open() {
+      openCount += 1;
+      const req = {};
+      if (hang) return req;
+      schedule(() => {
+        if (triggerUpgrade) {
+          req.transaction = { abort() { aborted = true; } };
+          req.onupgradeneeded?.();
+          return;
+        }
+        req.result = {
+          objectStoreNames: { contains: (n) => hasStore && n === 'avatars' },
+          close() { closeCount += 1; },
+          transaction(storeName, mode) {
+            assert.equal(storeName, 'avatars');
+            assert.equal(mode, 'readonly');
+            txCount += 1;
+            return {
+              objectStore() {
+                return {
+                  get(key) {
+                    queriedKeys.push(key);
+                    const getReq = {};
+                    schedule(() => {
+                      getReq.result = Object.prototype.hasOwnProperty.call(records, key) ? records[key] : undefined;
+                      getReq.onsuccess?.();
+                    });
+                    return getReq;
+                  },
+                };
+              },
+            };
+          },
+        };
+        req.onsuccess?.();
+      });
+      return req;
+    },
+  };
+  return {
+    idb,
+    stats: () => ({ openCount, txCount, closeCount, aborted, queriedKeys }),
+  };
+}
+
+test('reader：三组分轨、删隐实时过滤、同地归一化与手动推进态对齐世界书口径', () => {
+  const statData = {
+    世界: { 时间: '历120年-5月-18日', 地点: '银穗镇·旅店大厅' },
+    关系列表: {
+      艾琳: { 在场: true, 好感度: 55, 命定契约: true, 身份: '游侠' },
+      布兰: { 在场: false, 好感度: 30, 身份: '铁匠' },
+      凯尔: { 在场: false, 好感度: 22, 身份: '商队护卫' },
+      露娜: { 在场: false, 好感度: 65, 命定契约: true, 身份: '吟游诗人' },
+      隐身人: { _隐藏: true, 在场: false, 好感度: 80, 身份: '秘客' },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        配置: {
+          锁定: ['艾琳', '已删角色', '隐身人'],
+          屏蔽: ['已删角色'],
+          远征上限: 2,
+          印记上限: 120,
+          推进: { 布兰: 3 },
+          预约: { 凯尔: '远征' },
+        },
+        活跃: {
+          艾琳: { 类型: '流动', 地点: '银穗镇·旅店大厅', 阶段: 2, 目标: '修补旧弓', 现状: '正在打磨弦扣', 上次推进日: '历120年-5月-18日', 上次推进轮: 3, 已获知: true },
+          布兰: { 类型: '定居', 地点: '北方领·白霜城·铁匠铺门口', 阶段: 2, 目标: '打造短剑', 现状: '挑拣矿石', 上次推进日: '历120年-5月-16日', 上次推进轮: 2, 已获知: false },
+          凯尔: { 类型: '流动', 地点: '北方领·白霜城·市场', 阶段: 1, 目标: '护送商队', 现状: '清点货箱', 上次推进日: '历120年-5月-17日', 上次推进轮: 2, 已获知: false },
+          露娜: { 类型: '远征', 地点: '迷雾海峡', 阶段: 3, 目标: '寻访古谱', 现状: '登船北上', 上次推进日: '历120年-5月-15日', 上次推进轮: 2, 已获知: false },
+          已删角色: { 类型: '定居', 地点: '王都', 阶段: 1, 目标: '残留条目', 现状: '应被实时隐藏', 上次推进日: '历120年-5月-18日', 上次推进轮: 3, 已获知: true },
+          隐身人: { 类型: '定居', 地点: '王都', 阶段: 1, 目标: '隐藏条目', 现状: '应被实时隐藏', 上次推进日: '历120年-5月-18日', 上次推进轮: 3, 已获知: true },
+        },
+      },
+    },
+  };
+
+  const vm = buildEnsembleViewModel({ statData, chat: makeChat(8) }); // 4 轮
+  assert.equal(vm.counts.present, 1);
+  assert.equal(vm.counts.absent, 2);
+  assert.equal(vm.counts.expedition, 1);
+  assert.equal(vm.counts.expeditionMax, 2);
+  assert.equal(vm.counts.locked, 1, '已删与 _隐藏 角色不占锁定名额');
+  assert.equal(vm.counts.blockedCount, 0, '已删角色不占屏蔽名额');
+  assert.equal(vm.counts.imprintMax, 120);
+
+  const bran = vm.groups.absent.find((e) => e.name === '布兰');
+  assert.ok(bran);
+  assert.equal(bran.manualAdvance, true);
+  assert.equal(bran.known, false);
+  assert.equal(bran.mainLoc, '北方领·白霜城');
+  assert.deepEqual(bran.sameLocPeers, ['凯尔'], '同主地名角色应互相识别为同地同伴');
+  assert.equal(vm.waiting.reserves.length, 1);
+  assert.equal(vm.waiting.reserves[0].name, '凯尔');
+});
+
+test('reader：诊断复算覆盖战斗静默、终局高潮礼让、据点信息隔绝与传闻冷却', () => {
+  assert.equal(normalizeMainLoc('北方领·白霜城·东市门口'), '北方领·白霜城');
+  assert.equal(isRumorIsolatedLocation('银穗镇·酒馆'), false);
+  assert.equal(isRumorIsolatedLocation('银穗镇·旅店卧室'), true);
+  assert.equal(isRumorIsolatedLocation('黑森林深处'), true);
+
+  const statData = {
+    世界: { 时间: '历120年-5月-18日', 地点: '黑森林·地下遗迹' },
+    主角: { 状态效果: { 激战: { 剩余时间: '直至战斗结束' } } },
+    关系列表: { 艾琳: { 在场: true, 好感度: 80, 身份: '游侠' } },
+    事件: {
+      开启: true,
+      结束: false,
+      任务情报板: {
+        剧情: { 进行中: { 标题: '灰塔终幕', 阶段: '终局', 主角: { 姓名: '艾琳' } } },
+      },
+      群像助手: {
+        版本: 1,
+        活跃: {},
+        上次传闻: { 日: '历120年-5月-17日', 轮: 3 },
+      },
+    },
+  };
+  const vm = buildEnsembleViewModel({ statData, chat: makeChat(8) });
+  assert.equal(vm.diagnostics.inCombat, true);
+  assert.equal(vm.diagnostics.mainEventActive, true);
+  assert.equal(vm.diagnostics.rumorIsolatedLoc, true);
+  assert.equal(vm.diagnostics.rumorCooldownBlocked, true);
+  assert.equal(vm.roster[0].isStoryBusy, true);
+});
+
+test('reader：脱敏状态摘要严格白名单，绝不泄露角色名/目标/现状/地点', () => {
+  const vm = buildEnsembleViewModel({
+    statData: {
+      世界: { 时间: '历120年-5月-18日', 地点: '秘密基地·暗室' },
+      关系列表: { 机密角色名: { 在场: false, 好感度: 50 } },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {
+            机密角色名: { 类型: '定居', 地点: '秘密基地', 阶段: 2, 目标: '机密目标文案', 现状: '机密现状文案', 已获知: false },
+          },
+        },
+      },
+    },
+    chat: makeChat(4),
+  });
+  const text = JSON.stringify(buildSafeDiagnosticSnapshot(vm));
+  assert.equal(text.includes('机密角色名'), false);
+  assert.equal(text.includes('机密目标文案'), false);
+  assert.equal(text.includes('机密现状文案'), false);
+  assert.equal(text.includes('秘密基地'), false);
+
+  // 含敏感文本的冷却/印记/预约/身份均不得泄露，且包含 config.manualAdvanceCount
+  const vm2 = buildEnsembleViewModel({
+    statData: {
+      世界: { 时间: '历120年-5月-18日', 地点: '隐秘峡谷' },
+      关系列表: {
+        隐秘熟人: { 在场: false, 好感度: 60, 身份: '暗影密探' },
+        冷却密友: { 在场: false, 好感度: 40, 身份: '绝密身份' },
+      },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {
+            隐秘熟人: { 类型: '定居', 地点: '隐秘峡谷', 阶段: 1, 目标: '绝密计划', 现状: '潜伏观察', 上次推进日: '历120年-5月-18日', 上次推进轮: 1, 已获知: false },
+          },
+          冷却: { 冷却密友: { 日: '历120年-5月-18日', 轮: 1 } },
+          印记: { 冷却密友: { 事: '机密旧事', 向: '机密去向', 日: '历120年-4月-1日' } },
+          配置: { 预约: { 冷却密友: '远征' }, 推进: { 隐秘熟人: 1 } },
+        },
+      },
+    },
+    chat: makeChat(4), // turnIndex = 2
+  });
+  const snap2 = buildSafeDiagnosticSnapshot(vm2);
+  const text2 = JSON.stringify(snap2);
+  for (const secret of ['隐秘熟人', '冷却密友', '暗影密探', '绝密身份', '绝密计划', '潜伏观察', '机密旧事', '机密去向', '隐秘峡谷']) {
+    assert.equal(text2.includes(secret), false, `脱敏摘要不得泄露：${secret}`);
+  }
+  assert.equal(snap2.config.manualAdvanceCount, 1);
+});
+
+test('reader：删隐全键不占额、无效推进不挤占上限、已解冻篇章放行与无日期纯轮数降级', () => {
+  // 1) 无效推进（删楼回档 reqTurn >= turnIndex、幂等自失效 lastTurn > reqTurn、在场/4阶/删隐）不挤占 2 人上限
+  const vmAdv = buildEnsembleViewModel({
+    statData: {
+      世界: { 时间: '历120年-5月-18日', 地点: '银穗镇' },
+      关系列表: {
+        回档角: { 在场: false, 好感度: 50 },
+        已推角: { 在场: false, 好感度: 50 },
+        在场角: { 在场: true, 好感度: 50 },
+        四阶角: { 在场: false, 好感度: 50 },
+        有效甲: { 在场: false, 好感度: 50 },
+        有效乙: { 在场: false, 好感度: 50 },
+        已解冻主角: { 在场: false, 好感度: 40, 身份: '骑士' },
+      },
+      事件: {
+        任务情报板: {
+          剧情: {
+            已完结: [
+              { id: 'arc_done_1', 标题: '北行记', 主角名: '已解冻主角', 季数: 1, 结局: '归乡', 结案日: '历120年-5月-12日', 结案消息数: 1 },
+            ],
+          },
+        },
+        群像助手: {
+          版本: 1,
+          已解冻篇章: ['arc_done_1'],
+          活跃: {
+            回档角: { 类型: '定居', 地点: '港城', 阶段: 1, 上次推进日: '历120年-5月-18日', 上次推进轮: 1, 已获知: false },
+            已推角: { 类型: '定居', 地点: '港城', 阶段: 2, 上次推进日: '历120年-5月-18日', 上次推进轮: 5, 已获知: false },
+            在场角: { 类型: '流动', 地点: '银穗镇', 阶段: 1, 上次推进日: '历120年-5月-18日', 上次推进轮: 1, 已获知: true },
+            四阶角: { 类型: '定居', 地点: '港城', 阶段: 4, 上次推进日: '历120年-5月-18日', 上次推进轮: 1, 已获知: false },
+            有效甲: { 类型: '定居', 地点: '王都', 阶段: 1, 上次推进日: '历120年-5月-18日', 上次推进轮: 2, 已获知: false },
+            有效乙: { 类型: '定居', 地点: '雪原', 阶段: 1, 上次推进日: '历120年-5月-18日', 上次推进轮: 2, 已获知: false },
+          },
+          冷却: { 已删冷却: { 日: '历120年-5月-18日', 轮: 4 } },
+          印记: { 已删印记: { 事: '旧事', 向: '旧向', 日: '历120年-5月-1日' } },
+          配置: {
+            预约: { 已删预约: '远征', 有效甲: '远征' },
+            推进: { 已删推进: 2, 回档角: 50, 已推角: 3, 在场角: 2, 四阶角: 2, 有效甲: 3, 有效乙: 3 },
+          },
+        },
+      },
+    },
+    chat: makeChat(12), // turnIndex = 6
+  });
+  assert.equal(vmAdv.counts.cooldownCount, 0);
+  assert.equal(vmAdv.counts.imprintCount, 0);
+  assert.equal(vmAdv.waiting.reserves.length, 1);
+  assert.equal(vmAdv.waiting.reserves[0].name, '有效甲');
+  assert.equal(vmAdv.counts.manualAdvanceCount, 2);
+  assert.equal(vmAdv.groups.absent.find((e) => e.name === '回档角').manualAdvance, false);
+  assert.equal(vmAdv.groups.absent.find((e) => e.name === '已推角').manualAdvance, false);
+  assert.equal(vmAdv.groups.absent.find((e) => e.name === '有效甲').manualAdvance, true);
+  assert.equal(vmAdv.groups.absent.find((e) => e.name === '有效乙').manualAdvance, true);
+  assert.equal(vmAdv.roster.find((r) => r.name === '已解冻主角').isStoryBusy, false, '已消费且过余韵的已完结篇章应放行');
+
+  // 2) 无日期降级纯轮数冷却不产生 NaN
+  const vmNoDate = buildEnsembleViewModel({
+    statData: {
+      世界: { 时间: '未知日期', 地点: '银穗镇·酒馆' },
+      关系列表: { 旅伴甲: { 在场: false, 好感度: 50 } },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {},
+          冷却: { 旅伴甲: { 日: '未知日期', 轮: 3 } },
+          上次传闻: { 日: '未知日期', 轮: 4 },
+        },
+      },
+    },
+    chat: makeChat(12), // turnIndex = 6
+  });
+  assert.equal(vmNoDate.counts.cooldownCount, 1);
+  assert.equal(vmNoDate.diagnostics.rumorCooldownBlocked, true);
+  assert.equal(Number.isNaN(vmNoDate.diagnostics.rumorTurnsElapsed), false);
+
+  // 3) 对齐世界书边界：cur.retiring 保留预约、canLegacyNullRetire 每轮限 1 人、本轮在场非远征退池触发喘息、sameLocPeers 剔除 retiring、无日期传闻 14 拦截 / 15 放行
+  const vmBoundary = buildEnsembleViewModel({
+    statData: {
+      世界: { 时间: '未知日期', 地点: '银穗镇·广场' },
+      关系列表: {
+        在场结案者: { 在场: true, 好感度: 50 },
+        无日甲: { 在场: false, 好感度: 50 },
+        无日乙: { 在场: false, 好感度: 50 },
+        同地正常: { 在场: false, 好感度: 50 },
+        同地屏蔽: { 在场: false, 好感度: 50 },
+      },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {
+            在场结案者: { 类型: '流动', 地点: '银穗镇·广场', 阶段: 4, 已获知: true },
+            无日甲: { 类型: '定居', 地点: '白霜城·市场', 阶段: 4, 已获知: false },
+            无日乙: { 类型: '定居', 地点: '白霜城·酒馆', 阶段: 4, 已获知: false },
+            同地正常: { 类型: '定居', 地点: '白霜城·广场', 阶段: 2, 已获知: false },
+            同地屏蔽: { 类型: '定居', 地点: '白霜城·码头', 阶段: 2, 已获知: false },
+          },
+          上次传闻: { 日: '未知日期', 轮: 6 },
+          配置: {
+            预约: { 无日甲: '常规' },
+            屏蔽: ['同地屏蔽'],
+          },
+        },
+      },
+    },
+    chat: makeChat(40), // turnIndex = 20 -> turnsElapsed = 14 (< 15 拦截)
+  });
+  assert.equal(vmBoundary.diagnostics.inPresentTeamGap, true, '本轮在场非远征退池应触发全队喘息');
+  const legacyA = vmBoundary.groups.absent.find((e) => e.name === '无日甲');
+  const legacyB = vmBoundary.groups.absent.find((e) => e.name === '无日乙');
+  const normalC = vmBoundary.groups.absent.find((e) => e.name === '同地正常');
+  assert.equal(legacyA.retiring, true, '首个无日期无轮次离场4阶角色应触发 canLegacyNullRetire');
+  assert.equal(legacyB.retiring, false, 'canLegacyNullRetire 每轮限 1 人');
+  assert.deepEqual(normalC.sameLocPeers, ['无日乙'], 'sameLocPeers 应剔除 retiring（无日甲）与 blocked（同地屏蔽）');
+  assert.deepEqual(vmBoundary.waiting.reserves.map((r) => r.name), ['无日甲'], 'cur.retiring 时同轨预约不应被误清除');
+  assert.equal(vmBoundary.diagnostics.rumorCooldownBlocked, true, '无日期传闻间隔 14 轮仍应拦截');
+
+  const vmBoundaryPass = buildEnsembleViewModel({
+    statData: {
+      世界: { 时间: '未知日期', 地点: '银穗镇·广场' },
+      关系列表: { 旅伴甲: { 在场: false, 好感度: 50 } },
+      事件: { 群像助手: { 版本: 1, 活跃: {}, 上次传闻: { 日: '未知日期', 轮: 5 } } },
+    },
+    chat: makeChat(40), // turnIndex = 20 -> turnsElapsed = 15 (>= 15 放行)
+  });
+  assert.equal(vmBoundaryPass.diagnostics.rumorCooldownBlocked, false, '无日期传闻间隔 15 轮应放行');
+});
+
+test('reader & actions：特殊字符同地 JSON 往返与 Phase C 12 动作只读契约完整', async () => {
+  const specialA = '艾"琳|<script>';
+  const specialB = "布'兰]角色";
+  const vm = buildEnsembleViewModel({
+    statData: {
+      世界: { 时间: '历120年-5月-18日', 地点: '银穗镇' },
+      关系列表: {
+        [specialA]: { 在场: false, 好感度: 40 },
+        [specialB]: { 在场: false, 好感度: 40 },
+      },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {
+            [specialA]: { 类型: '定居', 地点: '白霜城·市场', 阶段: 1, 目标: 'a', 现状: 'b', 已获知: false },
+            [specialB]: { 类型: '定居', 地点: '白霜城·酒馆', 阶段: 1, 目标: 'c', 现状: 'd', 已获知: false },
+          },
+        },
+      },
+    },
+    chat: makeChat(4),
+  });
+  const entryA = vm.groups.absent.find((e) => e.name === specialA);
+  assert.deepEqual(JSON.parse(JSON.stringify(entryA.sameLocPeers)), [specialB]);
+
+  const notes = [];
+  const actions = createReadOnlyActions((m) => notes.push(m));
+  for (const key of [
+    'toggleLock', 'toggleManualAdvance', 'reserveTrack', 'directInsertActive',
+    'switchTrack', 'clearReserve', 'retireActive', 'clearCooldown',
+    'toggleBlock', 'setExpeditionQuota', 'setImprintLimit', 'removeImprint',
+  ]) {
+    assert.equal(typeof actions[key], 'function', `缺少 Phase C 契约方法：${key}`);
+  }
+  const r1 = await actions.directInsertActive('艾琳', '远征', '寻访北境');
+  assert.equal(r1.ok, false);
+  assert.equal(r1.readonly, true);
+  assert.match(r1.message, /寻访北境/);
+  assert.doesNotMatch(r1.message, /Phase C/);
+});
+
+test('avatar：双源批量只读（单次事务）、removed 不回退、安全 URL 过滤与永不建库', async () => {
+  assert.equal(sanitizeAvatarUrl('https://cdn.example.com/a.webp', { externalOnly: true }), 'https://cdn.example.com/a.webp');
+  assert.equal(sanitizeAvatarUrl('https://cdn.example.com/x.svg', { externalOnly: true }), '');
+  assert.equal(sanitizeAvatarUrl('https://cdn.example.com/x%252esvg', { externalOnly: true }), '', '双重编码 .svg 必须被拦截');
+  assert.equal(sanitizeAvatarUrl('data:image/svg+xml;base64,PHN2Zz4='), '', 'data:image/svg+xml 必须被拦截');
+  assert.equal(sanitizeAvatarUrl('http://cdn.example.com/a.png', { externalOnly: true }), '');
+  assert.equal(sanitizeAvatarUrl('data:image/png;base64,AAAA'), 'data:image/png;base64,AAAA');
+
+  const statusObj = {
+    externalAvatars: {
+      partners: {
+        '布兰·铁锤': { url: 'https://img.example.com/bran.png' },
+        凯尔: { url: 'https://img.example.com/kyle.png' },
+      },
+    },
+  };
+  assert.equal(readChatPartnerAvatarFromStatus(statusObj, '布兰'), 'https://img.example.com/bran.png');
+
+  // 1) 未建库触发 onupgradeneeded 时立即 abort 且返回全 null；缺少 avatars 表时返回全 null 且关闭 DB；挂起超时兜底
+  const upgradeMock = makeMockIdb({ triggerUpgrade: true });
+  const upRes = await batchReadIdbPartnerAvatars('status:card', ['艾琳', '布兰'], upgradeMock.idb);
+  assert.equal(upgradeMock.stats().aborted, true);
+  assert.equal(upRes.get('艾琳'), null);
+
+  const noStoreMock = makeMockIdb({ hasStore: false });
+  const noStoreRes = await batchReadIdbPartnerAvatars('status:card', ['艾琳'], noStoreMock.idb);
+  assert.equal(noStoreRes.get('艾琳'), null);
+  assert.equal(noStoreMock.stats().closeCount, 1, '缺少 avatars 表时必须关闭 DB');
+
+  const hangMock = makeMockIdb({ hang: true });
+  const hangRes = await batchReadIdbPartnerAvatars('status:card', ['艾琳'], hangMock.idb, { timeoutMs: 30 });
+  assert.equal(hangRes.get('艾琳'), null, 'IDB 挂起时应按超时返回全 null 防止永久卡死');
+
+  // 2) 批量 3 人仅打开 1 次 DB、1 次 readonly 事务；removed 不回退外部立绘
+  const normalMock = makeMockIdb({
+    records: {
+      'status:card::partner::艾琳': { source_type: 'custom', value: 'data:image/webp;base64,BBB' },
+      'status:card::partner::凯尔': { source_type: 'removed', value: '' },
+    },
+  });
+  const resolver = createAvatarResolver({
+    getChatId: () => 'chat-1',
+    getScopeKey: () => 'status:card',
+    getStatusObj: () => statusObj,
+    indexedDB: normalMock.idb,
+  });
+  const res = await resolver.resolveBatch(['艾琳', '布兰', '凯尔']);
+  assert.equal(normalMock.stats().openCount, 1);
+  assert.equal(normalMock.stats().txCount, 1);
+  assert.equal(res.urls.get('艾琳'), 'data:image/webp;base64,BBB');
+  assert.equal(res.urls.get('布兰'), 'https://img.example.com/bran.png');
+  assert.equal(res.urls.get('凯尔'), '', 'source_type=removed 时禁止回退外部立绘包');
+  assert.equal(resolver.getCached(' 艾琳 '), 'data:image/webp;base64,BBB', 'getCached 应对角色名 trim');
+
+  // 3) inFlight 部分重叠并发去重（艾琳仅查 1 次 DB）+ 跨聊同名 inFlight 互不误删
+  let currentCid = 'chat-A';
+  const overlapMock = makeMockIdb({
+    records: {
+      'status:card::partner::艾琳': { source_type: 'custom', value: 'data:image/png;base64,CCC' },
+      'status:card::partner::布兰': { source_type: 'custom', value: 'data:image/png;base64,EEE' },
+    },
+  });
+  const overlapResolver = createAvatarResolver({
+    getChatId: () => currentCid,
+    getScopeKey: () => 'status:card',
+    getStatusObj: () => ({}),
+    indexedDB: overlapMock.idb,
+  });
+  const [p1, p2] = await Promise.all([
+    overlapResolver.resolveBatch(['艾琳']),
+    overlapResolver.resolveBatch(['艾琳', '布兰']),
+  ]);
+  const ailinQueries = overlapMock.stats().queriedKeys.filter((k) => k.endsWith('::艾琳'));
+  assert.equal(ailinQueries.length, 1, '部分重叠批量并发时艾琳仅应查询 1 次 DB');
+  assert.equal(p1.urls.get('艾琳'), 'data:image/png;base64,CCC');
+  assert.equal(p2.urls.get('艾琳'), 'data:image/png;base64,CCC');
+  assert.equal(p2.urls.get('布兰'), 'data:image/png;base64,EEE');
+
+  const crossChatMock = makeMockIdb({
+    delayMs: 25,
+    records: { 'status:card::partner::露娜': { source_type: 'custom', value: 'data:image/png;base64,DDD' } },
+  });
+  const staleResolver = createAvatarResolver({
+    getChatId: () => currentCid,
+    getScopeKey: () => 'status:card',
+    getStatusObj: () => ({}),
+    indexedDB: crossChatMock.idb,
+  });
+  const oldPending = staleResolver.resolveBatch(['露娜']);
+  currentCid = 'chat-B';
+  const newPending1 = staleResolver.resolveBatch(['露娜']);
+  const newPending2 = staleResolver.resolveBatch(['露娜']);
+  const [oldRes, newRes1, newRes2] = await Promise.all([oldPending, newPending1, newPending2]);
+  assert.equal(oldRes.stale, true);
+  assert.equal(newRes1.stale, false);
+  assert.equal(newRes2.stale, false);
+  assert.equal(crossChatMock.stats().openCount, 2, '新聊两次并发请求应复用同一 inFlight，不被旧聊 finally 误删');
+  assert.equal(staleResolver.getCached('露娜'), 'data:image/png;base64,DDD');
+});
+
+test('render：轻量 DOM 行为回归（菜单挂载 .ea-card-top、切聊/收起清撤回条、重入锁、防抖切筛选与 NaN 防护）', async () => {
+  const makeClassList = () => {
+    const set = new Set();
+    return {
+      add: (...c) => c.forEach((x) => set.add(x)),
+      remove: (...c) => c.forEach((x) => set.delete(x)),
+      toggle: (x, force) => {
+        const next = force === undefined ? !set.has(x) : Boolean(force);
+        if (next) set.add(x); else set.delete(x);
+        return next;
+      },
+      contains: (x) => set.has(x),
+    };
+  };
+  const makeNode = (tag = 'div', attrs = {}) => {
+    const attrMap = new Map(Object.entries(attrs));
+    const listeners = new Map();
+    const children = [];
+    const node = {
+      tagName: tag.toUpperCase(),
+      className: '',
+      classList: makeClassList(),
+      textContent: '',
+      value: '',
+      scrollTop: 0,
+      isConnected: true,
+      children,
+      _html: '',
+      _htmlWrites: 0,
+      get innerHTML() { return this._html; },
+      set innerHTML(v) { this._html = String(v ?? ''); this._htmlWrites += 1; },
+      setAttribute(k, v) { attrMap.set(k, String(v)); },
+      getAttribute(k) { return attrMap.has(k) ? attrMap.get(k) : null; },
+      appendChild(c) { children.push(c); return c; },
+      remove() { this.isConnected = false; },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatch(type, ev) {
+        for (const fn of listeners.get(type) || []) fn(ev);
+      },
+      closest(sel) {
+        if (sel.includes('[data-action]') && attrMap.has('data-action')) return this;
+        if (sel.includes('[data-tab]') && attrMap.has('data-tab')) return this;
+        return null;
+      },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+    return node;
+  };
+
+  const bodyEl = makeNode('main');
+  const capsuleEl = makeNode('div');
+  const spoilerBtn = makeNode('button');
+  const themeBtn = makeNode('button');
+  const rosterBtn = makeNode('button');
+  const rosterListEl = makeNode('div');
+  const rosterCountEl = makeNode('span');
+  const searchInputEl = makeNode('input', { 'data-role': 'roster-search' });
+  const imprintInputEl = makeNode('input', { 'data-role': 'imprint-limit-input' });
+
+  bodyEl.querySelector = (sel) => {
+    if (sel === '[data-role="roster-list"]') return rosterListEl;
+    if (sel === '[data-role="roster-count"]') return rosterCountEl;
+    if (sel === '[data-role="roster-search"]') return searchInputEl;
+    if (sel === '[data-role="imprint-limit-input"]') return imprintInputEl;
+    return null;
+  };
+
+  let rootEl = null;
+  const mockDoc = {
+    documentElement: makeNode('html'),
+    body: { appendChild(el) { rootEl = el; return el; } },
+    createElement(tag) {
+      const n = makeNode(tag);
+      if (!rootEl && tag === 'div') {
+        n.querySelector = (sel) => ({
+          '[data-role="body"]': bodyEl,
+          '[data-role="capsule"]': capsuleEl,
+          '[data-role="spoiler-btn"]': spoilerBtn,
+          '[data-role="theme-btn"]': themeBtn,
+          '[data-action="toggle-roster"]': rosterBtn,
+        }[sel] || null);
+      }
+      return n;
+    },
+  };
+  const mockWin = {
+    setTimeout,
+    clearTimeout,
+    addEventListener() {},
+    matchMedia: () => ({ matches: false }),
+  };
+
+  const vm = buildEnsembleViewModel({
+    statData: {
+      世界: { 时间: '历120年-5月-18日', 地点: '银穗镇' },
+      关系列表: {
+        艾琳: { 在场: false, 好感度: 55, 身份: '游侠' },
+        布兰: { 在场: false, 好感度: 30, 身份: '铁匠' },
+      },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {
+            艾琳: { 类型: '定居', 地点: '白霜城', 阶段: 2, 目标: '修弓', 现状: '选木', 上次推进日: '历120年-5月-18日', 上次推进轮: 2, 已获知: false },
+          },
+        },
+      },
+    },
+    chat: makeChat(6),
+  });
+
+  let chatId = 'chat-1';
+  let lockCalls = 0;
+  let undoCalls = 0;
+  let limitCalls = 0;
+  let releaseLock = null;
+  const fakeActions = {
+    toggleLock() {
+      lockCalls += 1;
+      return new Promise((resolve) => {
+        releaseLock = () => resolve({
+          ok: true,
+          message: '已关注艾琳',
+          undoFn: () => { undoCalls += 1; return Promise.resolve({ ok: true, message: '已撤回' }); },
+        });
+      });
+    },
+    setImprintLimit() {
+      limitCalls += 1;
+      return Promise.resolve({ ok: true });
+    },
+  };
+
+  const panel = mountPanel(mockWin, mockDoc, {
+    getChatId: () => chatId,
+    readViewModel: () => vm,
+    getActions: () => fakeActions,
+    readStorage: () => '',
+    writeStorage() {},
+  });
+  panel.open();
+
+  // 1) H1: 展开 ⋯ 菜单后，.ea-more-menu 必须位于 .ea-card-top 内部（且在 .ea-loc-row 之前）
+  rootEl.dispatch('click', { target: makeNode('button', { 'data-action': 'toggle-more', 'data-name': '艾琳' }) });
+  const topStart = bodyEl.innerHTML.indexOf('<div class="ea-card-top">');
+  const menuPos = bodyEl.innerHTML.indexOf('<div class="ea-more-menu"');
+  const locPos = bodyEl.innerHTML.indexOf('<div class="ea-loc-row">');
+  assert.ok(topStart >= 0 && menuPos > topStart && menuPos < locPos, '.ea-more-menu 必须挂载于 .ea-card-top 内');
+  const betweenTopAndLoc = bodyEl.innerHTML.slice(topStart, locPos);
+  assert.ok(betweenTopAndLoc.indexOf('<div class="ea-more-menu"') < betweenTopAndLoc.lastIndexOf('</div>'));
+
+  // 2) M3: runAction 异步防重入 + 切聊销毁撤回条防跨聊误撤
+  const lockBtn = makeNode('button', { 'data-action': 'toggle-lock', 'data-name': '艾琳', 'data-locked': '0' });
+  rootEl.dispatch('click', { target: lockBtn });
+  rootEl.dispatch('click', { target: lockBtn });
+  assert.equal(lockCalls, 1, '异步执行期间重复点击必须被重入锁拦截');
+  assert.equal(rootEl.classList.contains('is-busy'), true);
+  releaseLock();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(rootEl.classList.contains('is-busy'), false);
+  assert.equal(capsuleEl.classList.contains('has-undo'), true);
+
+  chatId = 'chat-2';
+  panel.refresh();
+  assert.equal(capsuleEl.classList.contains('has-undo'), false, '切聊后必须销毁撤回胶囊');
+  rootEl.dispatch('click', { target: makeNode('button', { 'data-action': 'capsule-undo' }) });
+  assert.equal(undoCalls, 0, '切聊后点击失效撤回不得触发旧聊 undoFn');
+
+  // 3) save-imprint-limit 遇非法 NaN 不得提交 10
+  imprintInputEl.value = 'not-a-number';
+  rootEl.dispatch('click', { target: makeNode('button', { 'data-action': 'save-imprint-limit' }) });
+  assert.equal(limitCalls, 0, '非法印记上限不得触发提交');
+
+  // 4) M4: 防抖期间点击 roster-filter 应同步当前输入并仅局部更新 roster-list，不重建 input
+  rootEl.dispatch('click', { target: makeNode('button', { 'data-action': 'toggle-roster' }) });
+  const writesBeforeFilter = bodyEl._htmlWrites;
+  searchInputEl.value = '布';
+  rootEl.dispatch('input', { target: searchInputEl });
+  rootEl.dispatch('click', { target: makeNode('button', { 'data-action': 'roster-filter', 'data-filter': 'all' }) });
+  assert.equal(bodyEl._htmlWrites, writesBeforeFilter, '切筛选不应全量重写 bodyEl 导致搜索框失焦');
+  assert.ok(rosterListEl.innerHTML.includes('布兰'));
+  assert.equal(rosterListEl.innerHTML.includes('艾琳'), false, '切筛选前应同步未触发防抖的当前搜索值');
+
+  panel.destroy();
+});
+
+test('build：前端离线脚本 JSON 产物强断言（全字段同步、无危险转义、无写回 / subtree: true）', () => {
+  const code = buildFrontendBundle();
+  assert.equal(/<\/script/i.test(code), false);
+  assert.equal(/<!--/.test(code), false);
+  assert.equal(/[\u2028\u2029]/.test(code), false);
+  const styleCloseMatches = code.match(/<\/style/gi) || [];
+  assert.equal(styleCloseMatches.length, 1, '产物中仅允许 buildSrcdoc 的唯一 </style></head> 闭合标签');
+  assert.ok(code.includes('</style></head>'));
+  assert.equal(/replaceMvuData|updateVariablesWith|insertOrAssignVariables/.test(code), false);
+  assert.equal(/subtree\s*:\s*true/.test(code), false);
+  const scriptJson = buildFrontendScriptJson(code, FRONTEND_VERSION, VERSION);
+  assert.equal(scriptJson.type, 'script');
+  assert.equal(scriptJson.enabled, true);
+  assert.equal(scriptJson.id, FRONTEND_SCRIPT_ID);
+  assert.ok(scriptJson.content.includes('EnsembleAssistantApp'));
+
+  const outPath = path.join(ROOT, frontendScriptFilename(FRONTEND_VERSION));
+  assert.equal(fs.existsSync(outPath), true, `缺少落盘前端产物：${outPath}`);
+  const diskJson = JSON.parse(fs.readFileSync(outPath, 'utf8'));
+  assert.deepEqual(diskJson, scriptJson);
+});

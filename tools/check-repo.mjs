@@ -3,11 +3,16 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ejs from 'ejs';
 import {
+  FRONTEND_SCRIPT_ID,
+  FRONTEND_VERSION,
   PLOT_ORDER,
   UPDATE_ORDER,
   VERSION,
   assembleWorldbookSource,
+  buildFrontendBundle,
+  buildFrontendScriptJson,
   buildWorldbookJson,
+  frontendScriptFilename,
   worldbookFilename,
 } from '../build.mjs';
 
@@ -16,7 +21,7 @@ const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 
 const IGNORE_DIRS = new Set(['.git', 'node_modules', 'dist', 'coverage']);
-const TEXT_EXTS = new Set(['.js', '.mjs', '.ejs', '.json', '.md', '.txt', '.yml', '.yaml', '.gitattributes', '.gitignore', 'LICENSE']);
+const TEXT_EXTS = new Set(['.js', '.mjs', '.ejs', '.json', '.md', '.txt', '.yml', '.yaml', '.css', '.html', '.gitattributes', '.gitignore', 'LICENSE']);
 
 function walk(dir, out = []) {
   for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -126,10 +131,133 @@ for (const tplFile of ['30-tpl-plot.ejs', '40-tpl-update.ejs']) {
   }
 }
 
+// 4. 前端版本号、离线脚本 JSON 同步、旧产物清理与 Phase B 纯只读静态防线
+if (!/^v\d+\.\d+\.\d+(?:-test\.\d+)?$/.test(FRONTEND_VERSION)) {
+  errors.push(`前端版本号格式不符合 SemVer（vX.Y.Z 或 vX.Y.Z-test.N）：${FRONTEND_VERSION}`);
+}
+const feCfgPath = path.join(ROOT, 'frontend', 'src', 'config.js');
+if (!fs.existsSync(feCfgPath)) {
+  errors.push('缺少前端配置源码：frontend/src/config.js');
+} else {
+  const feCfgText = fs.readFileSync(feCfgPath, 'utf8');
+  const m = feCfgText.match(/export\s+const\s+FRONTEND_VERSION\s*=\s*['"](v[^'"]+)['"]/);
+  if (!m || m[1] !== FRONTEND_VERSION) {
+    errors.push(`frontend/src/config.js 的 FRONTEND_VERSION（${m ? m[1] : '缺失'}）与 package.json.frontendVersion（${FRONTEND_VERSION}）不一致`);
+  }
+}
+
+const feOutName = frontendScriptFilename(FRONTEND_VERSION);
+for (const ent of fs.readdirSync(ROOT, { withFileTypes: true })) {
+  if (ent.isFile() && /^命定群像助手前端.*\.json$/.test(ent.name) && ent.name !== feOutName) {
+    errors.push(`根目录残留旧版本前端导出（应只保留 ${feOutName}）：${ent.name}`);
+  }
+}
+const feOutPath = path.join(ROOT, feOutName);
+if (!fs.existsSync(feOutPath)) {
+  errors.push(`缺少前端离线脚本导出产物：${feOutName}（请先运行 npm run build）`);
+} else {
+  const expectedFe = `${JSON.stringify(buildFrontendScriptJson(buildFrontendBundle(), FRONTEND_VERSION, VERSION), null, 2)}\n`;
+  const actualFe = fs.readFileSync(feOutPath, 'utf8');
+  if (actualFe !== expectedFe) {
+    errors.push(`前端离线脚本 ${feOutName} 与 frontend/src/* 源码不同步，请重新运行 npm run build`);
+  }
+  try {
+    const parsedFe = JSON.parse(actualFe);
+    if (parsedFe.type !== 'script' || parsedFe.id !== FRONTEND_SCRIPT_ID || typeof parsedFe.content !== 'string' || !parsedFe.content) {
+      errors.push(`前端离线脚本 ${feOutName} 结构不符合 TavernHelper 标准脚本格式`);
+    }
+  } catch (err) {
+    errors.push(`前端离线脚本 ${feOutName} 不是合法 JSON：${err.message}`);
+  }
+}
+
+// Phase B 静态护栏（词法跳过字符串/正则字面量后剥离注释，防误杀）：禁止 Mvu 写回、禁止越界引用任务助手私有桥、禁止全 body subtree 观察
+const feSrcDir = path.join(ROOT, 'frontend', 'src');
+if (fs.existsSync(feSrcDir)) {
+  const stripComments = (src) => {
+    let out = '';
+    let i = 0;
+    const len = src.length;
+    let lastSig = '';
+    const regexPrev = new Set(['', '=', '(', ',', ':', '[', '!', '&', '|', '?', '{', '}', ';', '\n']);
+    while (i < len) {
+      const ch = src[i];
+      const next = src[i + 1];
+      if (ch === '\'' || ch === '"' || ch === '`') {
+        const quote = ch;
+        out += ch;
+        i += 1;
+        while (i < len) {
+          const c = src[i];
+          out += c;
+          i += 1;
+          if (c === '\\' && i < len) {
+            out += src[i];
+            i += 1;
+            continue;
+          }
+          if (c === quote) break;
+        }
+        lastSig = quote;
+        continue;
+      }
+      if (ch === '/' && next === '/') {
+        i += 2;
+        while (i < len && src[i] !== '\n') i += 1;
+        continue;
+      }
+      if (ch === '/' && next === '*') {
+        i += 2;
+        while (i < len && !(src[i] === '*' && src[i + 1] === '/')) i += 1;
+        i += 2;
+        continue;
+      }
+      if (ch === '/' && regexPrev.has(lastSig)) {
+        out += ch;
+        i += 1;
+        let inClass = false;
+        while (i < len) {
+          const c = src[i];
+          out += c;
+          i += 1;
+          if (c === '\\' && i < len) {
+            out += src[i];
+            i += 1;
+            continue;
+          }
+          if (c === '[') inClass = true;
+          else if (c === ']') inClass = false;
+          else if (c === '/' && !inClass) break;
+          else if (c === '\n') break;
+        }
+        lastSig = '/';
+        continue;
+      }
+      out += ch;
+      if (ch === '\n' || !/\s/.test(ch)) lastSig = ch;
+      i += 1;
+    }
+    return out;
+  };
+  for (const file of walk(feSrcDir)) {
+    const text = stripComments(fs.readFileSync(file, 'utf8'));
+    const rel = path.relative(ROOT, file);
+    if (/replaceMvuData|updateVariablesWith|insertOrAssignVariables/.test(text)) {
+      errors.push(`Phase B 纯只读防线拦截：${rel} 不得包含写回 API 调用`);
+    }
+    if (/__qhSandboxHelper|quest-helper-studio/.test(text)) {
+      errors.push(`隔离防线拦截：${rel} 不得触碰任务助手私有桥或容器 ID`);
+    }
+    if (/subtree\s*:\s*true/.test(text)) {
+      errors.push(`性能防线拦截：${rel} 不得使用 subtree: true 监听`);
+    }
+  }
+}
+
 if (errors.length) {
   console.error('[check-repo] 校验失败：');
   for (const err of errors) console.error(`  - ${err}`);
   process.exit(1);
 }
 
-console.log(`[check-repo] 全部通过（${VERSION} / LF 换行 / ${outName} 同步 / 槽位 1160 & 99998 / 模板零具象举例）`);
+console.log(`[check-repo] 全部通过（世界书 ${VERSION} / 前端 ${FRONTEND_VERSION} / LF 换行 / 双产物同步 / Phase B 只读防线）`);
