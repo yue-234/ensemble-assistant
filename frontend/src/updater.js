@@ -123,6 +123,17 @@ export function createScriptUpdater({
   let pendingBoot = null;
   let pendingTimer = 0;
   let switchingPromise = null;
+  let destroyed = false;
+
+  const stopLingeringGlobalApp = () => {
+    try {
+      if (win?.EnsembleAssistantApp && typeof win.EnsembleAssistantApp.stop === 'function') {
+        win.EnsembleAssistantApp.stop({ preserveOfflineFlag: isOfflineBundle });
+      }
+    } catch {
+      /* 忽略 */
+    }
+  };
 
   const getRemoteLoader = () => {
     try {
@@ -183,20 +194,19 @@ export function createScriptUpdater({
     if (meta.isOfflineBundle) {
       return { ok: false, message: '当前为本地离线版，无法固定远端版本' };
     }
-    const cleanRef = normalizeScriptRef(nextRef, '');
-    if (cleanRef) {
-      // 写库会触发宿主重建脚本 iframe，预先写入回执防止重载丢提示
-      savePersistNotice(writeStorage, {
-        tone: 'ok',
-        text: `已将 ${cleanRef} 固定到酒馆脚本，下次启动将默认加载 ${cleanRef}`,
-      });
-    }
     const res = await persistHostScriptRef({
       getScriptTrees: helper?.('getScriptTrees'),
       updateScriptTreesWith: helper?.('updateScriptTreesWith'),
       ownScriptId: getOwnScriptId(),
       ownIframeName: getOwnIframeName(),
       nextRef,
+      onBeforeCommit: ({ ref, scriptName }) => {
+        // 仅在确认定位到目标脚本且即将触发宿主写库重建 iframe 前再预写回执
+        savePersistNotice(writeStorage, {
+          tone: 'ok',
+          text: `已将 ${ref} 固定到酒馆脚本「${scriptName}」，下次启动将默认加载 ${ref}`,
+        });
+      },
     });
     if (res.ok) {
       const refKey = resolveRefStorageKey(getRemoteLoader());
@@ -217,7 +227,7 @@ export function createScriptUpdater({
   };
 
   const applyPendingBoot = () => {
-    if (!pendingBoot) return false;
+    if (destroyed || switchingPromise || !pendingBoot) return false;
     if (isHostGenerating?.() || isDrawerOpened?.()) return false;
     const job = pendingBoot;
     pendingBoot = null;
@@ -225,6 +235,7 @@ export function createScriptUpdater({
       clearTimeout(pendingTimer);
       pendingTimer = 0;
     }
+    const prevBootRef = globalThis[BOOTSTRAPPED_REF_KEY];
     try {
       globalThis[SELF_BOOT_KEY] = true;
       globalThis[BOOTSTRAPPED_REF_KEY] = job.ref;
@@ -232,6 +243,11 @@ export function createScriptUpdater({
       evalCode(job.code);
       return true;
     } catch (err) {
+      if (prevBootRef !== undefined) globalThis[BOOTSTRAPPED_REF_KEY] = prevBootRef;
+      else {
+        try { delete globalThis[BOOTSTRAPPED_REF_KEY]; } catch { /* 忽略 */ }
+      }
+      stopLingeringGlobalApp();
       toast?.(`群像助手热更新执行失败：${err?.message || err}`, 'err');
       try {
         restartCurrentApp?.();
@@ -249,7 +265,7 @@ export function createScriptUpdater({
   };
 
   const schedulePendingBoot = () => {
-    if (!pendingBoot) return;
+    if (destroyed || !pendingBoot) return;
     if (applyPendingBoot()) return;
     if (pendingTimer) clearTimeout(pendingTimer);
     pendingTimer = setTimeout(() => {
@@ -265,6 +281,7 @@ export function createScriptUpdater({
     const savedOrigin = isOfflineBundle ? '' : String(readStorage?.(CDN_ORIGIN_KEY) || '');
     const minVersion = resolveSwitchMinVersion({ currentVersion, targetRef: cleanRef });
     const fetched = await fetchScriptByRef(cleanRef, { savedOrigin, minVersion });
+    if (destroyed) return { ok: false, message: '脚本实例已卸载，切换取消' };
     if (!fetched.ok) {
       return { ok: false, message: fetched.error || `拉取 ${cleanRef} 失败` };
     }
@@ -296,6 +313,7 @@ export function createScriptUpdater({
       else {
         try { delete globalThis[BOOTSTRAPPED_REF_KEY]; } catch { /* 忽略 */ }
       }
+      stopLingeringGlobalApp();
       saveUiHandoff(win, {
         tab: 'settings',
         notice: { tone: 'err', text: `切换后启动失败，已回退原版本：${err?.message || err}` },
@@ -355,7 +373,7 @@ export function createScriptUpdater({
 
   // 启动期异步检查 localStorage 覆盖 ref（仅对非离线、非远程加载器托管、非自举回环场景生效）
   const bootstrapOverride = async () => {
-    if (isOfflineBundle) return false;
+    if (destroyed || switchingPromise || isOfflineBundle) return false;
     if (globalThis[SELF_BOOT_KEY]) return false;
     if (getRemoteLoader()) return false;
 
@@ -366,6 +384,7 @@ export function createScriptUpdater({
     const savedOrigin = String(readStorage?.(CDN_ORIGIN_KEY) || '');
     const minVersion = resolveSwitchMinVersion({ currentVersion, targetRef: savedRef });
     const fetched = await fetchScriptByRef(savedRef, { savedOrigin, minVersion });
+    if (destroyed || switchingPromise) return false;
     if (!fetched.ok) {
       if (fetched.allNotFound) {
         writeStorage?.(SCRIPT_REF_KEY, '');
@@ -379,6 +398,7 @@ export function createScriptUpdater({
   };
 
   const destroy = () => {
+    destroyed = true;
     pendingBoot = null;
     if (pendingTimer) {
       clearTimeout(pendingTimer);

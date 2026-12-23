@@ -131,6 +131,7 @@ export function mountPanel(win, doc, bridge = {}) {
   let pendingToken = 0;
   let isComposing = false;
   let isVerComposing = false;
+  let pendingSettingsRender = false;
   let wbFetchSeq = 0;
   let tagFetchInFlight = null;
   let destroyed = false;
@@ -981,8 +982,22 @@ export function mountPanel(win, doc, bridge = {}) {
 
   const render = () => {
     if (!state.vm) return;
-    const prevTop = bodyEl.scrollTop;
     syncHeaderUi();
+    if (state.inSettings && isVerComposing) {
+      pendingSettingsRender = true;
+      return;
+    }
+    pendingSettingsRender = false;
+    const prevTop = bodyEl.scrollTop;
+    const activeEl = doc.activeElement;
+    const keepVerFocus = Boolean(
+      state.inSettings && activeEl && activeEl.getAttribute?.('data-role') === 'ver-ref-input',
+    );
+    const keepSelStart = keepVerFocus && typeof activeEl.selectionStart === 'number' ? activeEl.selectionStart : null;
+    const keepSelEnd = keepVerFocus && typeof activeEl.selectionEnd === 'number' ? activeEl.selectionEnd : null;
+    if (keepVerFocus) {
+      state.verDraftText = String(activeEl.value || '');
+    }
     const avatarNames = [];
     bodyEl.innerHTML = state.inSettings
       ? renderSettingsView(state.vm)
@@ -992,6 +1007,19 @@ export function mountPanel(win, doc, bridge = {}) {
           ? renderJournalTab(state.vm, avatarNames)
           : renderActivityTab(state.vm, avatarNames)));
     bodyEl.scrollTop = prevTop;
+    if (keepVerFocus) {
+      const nextInput = bodyEl.querySelector('[data-role="ver-ref-input"]');
+      if (nextInput && typeof nextInput.focus === 'function') {
+        try {
+          nextInput.focus({ preventScroll: true });
+          if (keepSelStart !== null && keepSelEnd !== null && typeof nextInput.setSelectionRange === 'function') {
+            nextInput.setSelectionRange(keepSelStart, keepSelEnd);
+          }
+        } catch {
+          /* 忽略 */
+        }
+      }
+    }
     const menuEl = bodyEl.querySelector('.ea-more-menu');
     if (menuEl && bodyEl.getBoundingClientRect) {
       const mRect = menuEl.getBoundingClientRect();
@@ -1020,6 +1048,8 @@ export function mountPanel(win, doc, bridge = {}) {
         state.searchTimer = 0;
       }
       isComposing = false;
+      isVerComposing = false;
+      pendingSettingsRender = false;
       hideCapsule();
       state.rosterQuery = '';
       state.rosterFilter = 'all';
@@ -1074,6 +1104,9 @@ export function mountPanel(win, doc, bridge = {}) {
       state.activeTab = tab;
       state.inRoster = false;
       state.inSettings = false;
+      isComposing = false;
+      isVerComposing = false;
+      pendingSettingsRender = false;
       state.openMenuName = '';
       render();
       return;
@@ -1095,7 +1128,11 @@ export function mountPanel(win, doc, bridge = {}) {
     }
     if (action === 'toggle-roster') {
       state.inRoster = !state.inRoster;
-      if (state.inRoster) state.inSettings = false;
+      if (state.inRoster) {
+        state.inSettings = false;
+        isVerComposing = false;
+        pendingSettingsRender = false;
+      }
       if (!state.inRoster) isComposing = false;
       state.openMenuName = '';
       state.rosterLimit = UI_LIMITS.ROSTER_PAGE_SIZE;
@@ -1115,6 +1152,9 @@ export function mountPanel(win, doc, bridge = {}) {
         isComposing = false;
         state.openMenuName = '';
         void refreshSettingsRuntime();
+      } else {
+        isVerComposing = false;
+        pendingSettingsRender = false;
       }
       render();
       return;
@@ -1122,6 +1162,7 @@ export function mountPanel(win, doc, bridge = {}) {
     if (action === 'exit-settings') {
       state.inSettings = false;
       isVerComposing = false;
+      pendingSettingsRender = false;
       render();
       return;
     }
@@ -1163,13 +1204,13 @@ export function mountPanel(win, doc, bridge = {}) {
           state.verDraftText = '';
           state.verNotice = { tone: 'ok', text: `已切换至 ${res.version || targetRef}` };
         }
-        render();
+        if (state.opened) render();
       }).catch((err) => {
         if (destroyed) return;
         state.switchingRef = false;
         state.verNotice = { tone: 'err', text: `切换失败：${err?.message || err}` };
         showCapsule(state.verNotice.text);
-        render();
+        if (state.opened) render();
       });
       return;
     }
@@ -1440,6 +1481,10 @@ export function mountPanel(win, doc, bridge = {}) {
     if (role === 'ver-ref-input') {
       isVerComposing = false;
       state.verDraftText = String(ev.target.value || '');
+      if (pendingSettingsRender && state.opened && state.inSettings) {
+        pendingSettingsRender = false;
+        render();
+      }
       return;
     }
     if (role !== 'roster-search') return;

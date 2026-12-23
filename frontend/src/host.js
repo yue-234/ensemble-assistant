@@ -409,7 +409,17 @@ async function trySafeAsync(fn, fallback = null) {
 /** 只读扫描当前活跃世界书中的全部条目（角色绑定 / 聊天绑定 / 全局启用），不支持时静默降级。 */
 export async function readActiveWorldbookEntries() {
   const getWorldbook = helper('getWorldbook') || helper('getLorebookEntries');
-  if (typeof getWorldbook !== 'function') {
+  const getCharBooks = helper('getCharWorldbookNames') || helper('getCharLorebooks');
+  const getChatBook = helper('getChatWorldbookName') || helper('getChatLorebook');
+  const getGlobalBooks = helper('getGlobalWorldbookNames');
+  const getSettings = helper('getLorebookSettings');
+  const hasEnumerator = Boolean(
+    typeof getCharBooks === 'function'
+    || typeof getChatBook === 'function'
+    || typeof getGlobalBooks === 'function'
+    || typeof getSettings === 'function',
+  );
+  if (typeof getWorldbook !== 'function' || !hasEnumerator) {
     return { supported: false, entries: [] };
   }
 
@@ -420,7 +430,6 @@ export async function readActiveWorldbookEntries() {
   };
 
   // 1) 角色卡绑定世界书
-  const getCharBooks = helper('getCharWorldbookNames') || helper('getCharLorebooks');
   if (typeof getCharBooks === 'function') {
     const charBooks = await trySafeAsync(() => getCharBooks('current'), null);
     if (charBooks && typeof charBooks === 'object') {
@@ -430,23 +439,18 @@ export async function readActiveWorldbookEntries() {
   }
 
   // 2) 聊天绑定世界书
-  const getChatBook = helper('getChatWorldbookName') || helper('getChatLorebook');
   if (typeof getChatBook === 'function') {
     addName(await trySafeAsync(() => getChatBook('current'), ''));
   }
 
   // 3) 全局启用世界书
-  const getGlobalBooks = helper('getGlobalWorldbookNames');
   if (typeof getGlobalBooks === 'function') {
     const globals = await trySafeAsync(() => getGlobalBooks(), []);
     if (Array.isArray(globals)) globals.forEach(addName);
-  } else {
-    const getSettings = helper('getLorebookSettings');
-    if (typeof getSettings === 'function') {
-      const st = await trySafeAsync(() => getSettings(), null);
-      if (Array.isArray(st?.selected_global_lorebooks)) {
-        st.selected_global_lorebooks.forEach(addName);
-      }
+  } else if (typeof getSettings === 'function') {
+    const st = await trySafeAsync(() => getSettings(), null);
+    if (Array.isArray(st?.selected_global_lorebooks)) {
+      st.selected_global_lorebooks.forEach(addName);
     }
   }
 

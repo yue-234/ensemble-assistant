@@ -14,7 +14,7 @@ import {
 export const GITHUB_RAW_ORIGIN = 'https://raw.githubusercontent.com';
 export const ALLOWED_SCRIPT_REF_RE = /^(?:main|dev|v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?|[0-9a-f]{7,40})$/;
 
-const VERSION_TAG_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/;
+const VERSION_TAG_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/i;
 const SCRIPT_HEADER_VER_RE = /\/\/\s*@version\s+([^\s\r\n]+)/i;
 const EA_WORLDBOOK_VER_RE = /\/\/\s*@ea-version\s+(v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/i;
 const GENERIC_VER_RE = /v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/i;
@@ -73,7 +73,9 @@ export function compareSemverTags(a, b) {
     if (aNum && bNum) return bi - ai;
     if (aNum) return 1;
     if (bNum) return -1;
-    return String(bi).localeCompare(String(ai));
+    const aStr = String(ai);
+    const bStr = String(bi);
+    return bStr < aStr ? -1 : (bStr > aStr ? 1 : 0);
   }
   return 0;
 }
@@ -197,7 +199,7 @@ export function isEnsembleAssistantEntry(entry) {
   if (!entry || typeof entry !== 'object') return false;
   const comment = String(entry.comment || entry.name || '').trim();
   const content = String(entry.content || '');
-  if (/(?:^|\b)\[mvu_plot\]\s*群像助手[-—]?(?:剧情引导|变量更新)/i.test(comment)) return true;
+  if (/\[mvu_plot\]\s*群像助手[-—]?(?:剧情引导|变量更新)/i.test(comment)) return true;
   if (/\/\/\s*@ea-version\b/i.test(content)) return true;
   if (/\/\/\s*@ea-role\s+(?:plot|update|all)\b/i.test(content)) return true;
   if (/\bconst\s+_eaRole\s*=\s*['"](?:plot|update|all)['"]/.test(content)) return true;
@@ -600,8 +602,23 @@ export function scanHostScriptEntry({ getScriptTrees, ownScriptId = '', ownIfram
   }
   const scripts = flattenScriptTree(trees);
   const targetId = String(ownScriptId || parseScriptIdFromIframeName(ownIframeName) || '').trim();
-  const matched = scripts.find((s) => targetId && String(s.id || '').trim() === targetId)
-    || scripts.find((s) => String(s.content || '').includes(SCRIPT_REPO) && String(s.content || '').includes(SCRIPT_ASSET_PATH));
+  let matched = null;
+  if (targetId) {
+    matched = scripts.find((s) => String(s.id || '').trim() === targetId) || null;
+  } else {
+    const candidates = scripts.filter(
+      (s) => String(s.content || '').includes(SCRIPT_REPO) && String(s.content || '').includes(SCRIPT_ASSET_PATH),
+    );
+    if (candidates.length > 1) {
+      return {
+        supported: true,
+        found: true,
+        writable: false,
+        reason: '检测到多个群像助手远程脚本且无法定位当前脚本 ID，为防止误写已禁用自动固定',
+      };
+    }
+    matched = candidates[0] || null;
+  }
 
   if (!matched) {
     return { supported: true, found: false, writable: false, reason: '未在全局脚本树中定位到当前群像助手脚本' };
@@ -624,6 +641,7 @@ export async function persistHostScriptRef({
   ownScriptId = '',
   ownIframeName = '',
   nextRef,
+  onBeforeCommit,
 } = {}) {
   const cleanRef = normalizeScriptRef(nextRef, '');
   if (!cleanRef) return { ok: false, message: '版本号格式无效，未写入酒馆脚本' };
@@ -638,6 +656,7 @@ export async function persistHostScriptRef({
 
   let updated = false;
   let rewriteErr = '';
+  let notifiedBeforeCommit = false;
   const patchTree = (nodes) => {
     if (!Array.isArray(nodes)) return nodes;
     return nodes.map((node) => {
@@ -649,6 +668,14 @@ export async function persistHostScriptRef({
         const rw = rewriteImportScriptContent(node.content || '', cleanRef);
         if (rw.ok) {
           updated = true;
+          if (!notifiedBeforeCommit && typeof onBeforeCommit === 'function') {
+            notifiedBeforeCommit = true;
+            try {
+              onBeforeCommit({ ref: cleanRef, scriptName: scan.scriptName });
+            } catch {
+              /* 忽略 */
+            }
+          }
           return { ...node, content: rw.content };
         }
         rewriteErr = rw.reason || '替换失败';
@@ -721,7 +748,7 @@ export async function fetchScriptByRef(ref, {
       const headerVer = extractScriptHeaderVersion(code);
       if (targetVer && headerVer) {
         const hv = parseSemverTag(headerVer);
-        if (hv && (hv.major !== targetVer.major || hv.minor !== targetVer.minor || hv.patch !== targetVer.patch)) {
+        if (hv && hv.raw !== targetVer.raw) {
           lastError = `节点 ${origin} 返回版本（${headerVer}）与目标（${cleanRef}）不符`;
           continue;
         }
