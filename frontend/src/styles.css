@@ -674,6 +674,15 @@ body {
   text-overflow: ellipsis;
 }
 
+.ea-peer-subtag {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--accent-brass);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* 卡片右上角清爽按钮组 */
 .ea-card-ops {
   display: flex;
@@ -766,6 +775,11 @@ body {
   background: var(--bg-card-soft);
 }
 
+.ea-more-item.is-active {
+  color: var(--accent-brass);
+  font-weight: 600;
+}
+
 .ea-more-item.is-danger {
   color: var(--accent-expedition);
 }
@@ -832,7 +846,8 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
 }
 
 .ea-foot-meta {
@@ -844,6 +859,11 @@ body {
 
 .ea-advance-inline {
   color: var(--accent-indigo);
+  font-weight: 600;
+}
+
+.ea-reunion-inline {
+  color: var(--accent-brass);
   font-weight: 600;
 }
 
@@ -874,6 +894,11 @@ body {
 .ea-fog-strip.is-advancing {
   color: var(--accent-indigo);
   border-color: var(--accent-indigo);
+}
+
+.ea-fog-strip.is-reunion {
+  color: var(--accent-brass);
+  border-color: var(--border-brass);
 }
 
 .ea-fog-left {
@@ -1108,6 +1133,18 @@ body {
   transform: translateY(1px) scale(0.97);
 }
 
+.ea-btn:disabled,
+.ea-btn[aria-disabled="true"] {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.ea-btn:disabled:hover,
+.ea-btn[aria-disabled="true"]:hover {
+  border-color: var(--border-soft);
+  background: var(--bg-card-soft);
+}
+
 .ea-btn.is-pending {
   border-color: var(--border-brass);
   background: var(--accent-brass-soft);
@@ -1305,7 +1342,8 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 6px 10px;
   padding: 6px 0;
   font-size: 12.5px;
 }

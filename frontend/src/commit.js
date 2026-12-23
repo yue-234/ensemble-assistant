@@ -22,6 +22,8 @@ const ALLOWED_ROOT_KEYS = Object.freeze([
   '配置',
 ]);
 
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 const ALLOWED_CONFIG_KEYS = Object.freeze([
   '锁定',
   '屏蔽',
@@ -29,6 +31,8 @@ const ALLOWED_CONFIG_KEYS = Object.freeze([
   '推进',
   '远征上限',
   '印记上限',
+  '随行阈值',
+  '汇合',
 ]);
 
 function isPlainObj(val) {
@@ -85,7 +89,7 @@ export function clearReplySettle(win = host.parentWindow) {
 
 /**
  * 裁剪 /事件/群像助手/配置 中所有回到默认值的键；全默认时直接删除 配置，保持真 +0 Token。
- * 同时清理空 冷却 / 空 印记，并确保 root 只保留标准 7 子键。
+ * 同时对 活跃[*].同行 执行 Layer 1 纯结构与跨槽去重清洗，清理空 冷却 / 空 印记，确保 root 只保留标准 7 子键。
  */
 export function sanitizeEnsembleRoot(rawRoot) {
   const next = {};
@@ -101,6 +105,41 @@ export function sanitizeEnsembleRoot(rawRoot) {
   }
   if (!isPlainObj(next['活跃'])) {
     next['活跃'] = {};
+  }
+
+  // Layer 1 纯结构与跨槽去重清洗：先收集所有合法独立活跃槽领衔名，确保独立活跃槽永远优先于同行挂载
+  const activeLeaderSet = new Set();
+  for (const [rawKey, rawRec] of Object.entries(next['活跃'])) {
+    if (UNSAFE_KEYS.has(rawKey)) continue;
+    const trimmed = typeof rawKey === 'string' ? rawKey.trim() : '';
+    if (!trimmed || rawKey !== trimmed || UNSAFE_KEYS.has(trimmed)) continue;
+    if (!isPlainObj(rawRec)) continue;
+    activeLeaderSet.add(trimmed);
+  }
+  const peerSeen = Object.create(null);
+  for (const [rawKey, rawRec] of Object.entries(next['活跃'])) {
+    if (UNSAFE_KEYS.has(rawKey) || !isPlainObj(rawRec)) continue;
+    if (!Object.prototype.hasOwnProperty.call(rawRec, '同行')) continue;
+    const rawPeers = rawRec['同行'];
+    if (!Array.isArray(rawPeers)) {
+      delete rawRec['同行'];
+      continue;
+    }
+    const cleanedPeers = [];
+    for (const item of rawPeers) {
+      if (typeof item !== 'string') continue;
+      const pName = item.trim();
+      if (!pName || item !== pName || UNSAFE_KEYS.has(pName)) continue;
+      if (pName === rawKey || activeLeaderSet.has(pName) || peerSeen[pName]) continue;
+      peerSeen[pName] = true;
+      cleanedPeers.push(pName);
+      if (cleanedPeers.length >= WB_CFG.maxPeersPerSlot) break;
+    }
+    if (cleanedPeers.length > 0) {
+      rawRec['同行'] = cleanedPeers;
+    } else {
+      delete rawRec['同行'];
+    }
   }
 
   if (Object.prototype.hasOwnProperty.call(next, '冷却')) {
@@ -141,6 +180,30 @@ export function sanitizeEnsembleRoot(rawRoot) {
           const n = Math.trunc(Number(v));
           if (Number.isFinite(n) && n >= WB_CFG.minImprintsCap && n <= WB_CFG.maxImprintsCap && n !== WB_CFG.maxImprints) {
             cfg[k] = n;
+          }
+        } else if (k === '随行阈值') {
+          if (
+            typeof v === 'number'
+            && Number.isInteger(v)
+            && (v === 0 || (v >= WB_CFG.splitThresholdMin && v <= WB_CFG.splitThresholdMax))
+            && v !== WB_CFG.splitThresholdDefault
+          ) {
+            cfg[k] = v;
+          }
+        } else if (k === '汇合') {
+          if (isPlainObj(v)) {
+            const cleanReunion = {};
+            for (const [rk, rv] of Object.entries(v)) {
+              if (UNSAFE_KEYS.has(rk)) continue;
+              const rName = typeof rk === 'string' ? rk.trim() : '';
+              if (!rName || rk !== rName || UNSAFE_KEYS.has(rName)) continue;
+              if (!activeLeaderSet.has(rName)) continue;
+              if (typeof rv !== 'number' || !Number.isSafeInteger(rv) || rv < 0) continue;
+              cleanReunion[rName] = rv;
+            }
+            if (Object.keys(cleanReunion).length > 0) {
+              cfg[k] = cleanReunion;
+            }
           }
         }
       }

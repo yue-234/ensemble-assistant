@@ -19,6 +19,7 @@ import {
   formatActivityTimeText,
   formatCompactLocation,
   formatRecordStamp,
+  isReunionActive,
   isRumorIsolatedLocation,
   normalizeMainLoc,
 } from '../frontend/src/reader.js';
@@ -420,6 +421,7 @@ test('reader & actions：特殊字符同地 JSON 往返与 Phase C 12 动作只�
     'toggleLock', 'toggleManualAdvance', 'reserveTrack', 'directInsertActive',
     'switchTrack', 'clearReserve', 'retireActive', 'clearCooldown',
     'toggleBlock', 'setExpeditionQuota', 'setImprintLimit', 'removeImprint',
+    'setSplitThreshold', 'toggleReunion',
   ]) {
     assert.equal(typeof actions[key], 'function', `缺少 Phase C 契约方法：${key}`);
   }
@@ -905,4 +907,194 @@ test('build：前端离线脚本 JSON 产物强断言（全字段同步、无危
   assert.equal(fs.existsSync(outPath), true, `缺少落盘前端产物：${outPath}`);
   const diskJson = JSON.parse(fs.readFileSync(outPath, 'utf8'));
   assert.deepEqual(diskJson, scriptJson);
+});
+
+test('reader & render (I-16 Slice 2)：同行只读清洗防 _隐藏 泄密、名册归类、isReunionActive 边界与 UI 回归', async () => {
+  // 1) reader.js 同口径只读清洗：_隐藏 不泄密、独立槽优先、待退槽释放占坑不误伤后续正常槽、截断 2 人、名册归类
+  const vm = buildEnsembleViewModel({
+    statData: {
+      世界: { 时间: '历120年-5月-18日', 地点: '银穗镇·广场' },
+      关系列表: {
+        待退甲: { 在场: false, 好感度: 40, 身份: '游侠' },
+        领衔乙: { 在场: false, 好感度: 55, 身份: '骑士' },
+        独立丙: { 在场: false, 好感度: 50, 身份: '铁匠' },
+        同行丁: { 在场: false, 好感度: 60, 身份: '药师' },
+        同行戊: { 在场: false, 好感度: 45, 身份: '学者' },
+        超额己: { 在场: false, 好感度: 30, 身份: '行商' },
+        隐身鬼: { _隐藏: true, 在场: false, 好感度: 90, 身份: '秘客' },
+      },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {
+            待退甲: { 类型: '流动', 地点: '港城', 阶段: 4, 目标: '完结任务', 现状: '已落定', 上次推进日: '历120年-5月-18日', 上次推进轮: 5, 已获知: true, 同行: ['同行丁'] },
+            领衔乙: { 类型: '流动', 地点: '白霜城', 阶段: 2, 目标: '护送补给', 现状: '沿途核对清单', 上次推进日: '历120年-5月-18日', 上次推进轮: 5, 已获知: false, 同行: ['隐身鬼', '独立丙', '同行丁', '同行戊', '超额己'] },
+            独立丙: { 类型: '定居', 地点: '风车镇', 阶段: 3, 目标: '修缮风车', 现状: '更换主轴', 上次推进日: '历120年-5月-18日', 上次推进轮: 5, 已获知: true },
+          },
+          上次传闻: { 日: '历120年-5月-18日', 轮: 4 },
+          配置: {
+            随行阈值: 6,
+            推进: { 领衔乙: 5 },
+            汇合: { 领衔乙: 0, 独立丙: 2 }, // 独立丙 known=true 且 lastRumorTurn(4) > reqTurn(2) -> 不亮假灯；领衔乙 known=false 且 diff=5 -> 亮灯
+          },
+        },
+      },
+    },
+    chat: makeChat(10), // turnIndex = 5
+  });
+
+  const leaderB = vm.groups.absent.find((e) => e.name === '领衔乙');
+  const soloC = vm.groups.absent.find((e) => e.name === '独立丙');
+  assert.deepEqual(leaderB.peers, ['同行丁', '同行戊'], '应过滤 _隐藏 与独立槽、接管待退槽释放的 同行丁、并截断 2 人');
+  assert.equal(leaderB.reunionActive, true, 'reqTurn=0 且未获知在 12 轮窗口内应亮灯');
+  assert.equal(soloC.reunionActive, false, '合并传信后 lastRumorTurn > reqTurn 且 known=true 不得亮假灯');
+  assert.equal(vm.counts.splitThreshold, 6);
+  assert.equal(vm.counts.peerGroupCount, 1);
+  assert.equal(vm.counts.activeReunionCount, 1);
+
+  const rosterDing = vm.roster.find((r) => r.name === '同行丁');
+  assert.equal(rosterDing.statusCode, 'active');
+  assert.equal(rosterDing.statusLabel, '随领衔乙同行');
+  assert.equal(rosterDing.peerOwner, '领衔乙');
+
+  // 2) isReunionActive 首轮 reqTurn = 0、边界 12 轮与超期 13 轮
+  const dummyCard = { retiring: false, muted: false, present: false, blocked: false, known: false };
+  assert.equal(isReunionActive(dummyCard, 0, 0), true, '首轮 reqTurn=0 当轮必须亮灯');
+  assert.equal(isReunionActive(dummyCard, 0, 12), true, 'diff=12 仍在窗口内');
+  assert.equal(isReunionActive(dummyCard, 0, 13), false, 'diff=13 超期必须熄灯');
+  assert.equal(isReunionActive(dummyCard, 5, 4), false, '删楼回档 reqTurn > turnIndex 必须熄灯');
+
+  // 3) 脱敏诊断快照仅含安全标量，绝不泄露同行者名
+  const snap = buildSafeDiagnosticSnapshot(vm);
+  const snapText = JSON.stringify(snap);
+  assert.equal(snap.config.splitThreshold, 6);
+  assert.equal(snap.config.activeReunionCount, 1);
+  assert.equal(snap.pool.peerGroupCount, 1);
+  for (const secret of ['隐身鬼', '同行丁', '同行戊', '领衔乙']) {
+    assert.equal(snapText.includes(secret), false, `脱敏快照不得泄露：${secret}`);
+  }
+
+  // 4) render.js DOM 回归：迷雾卡替换式短文案（并存与单亮）、副标签不泄密、名册隐藏折叠直插区、<select> 写回失败回滚
+  const makeClassList = () => {
+    const set = new Set();
+    return {
+      add: (...xs) => xs.forEach((x) => set.add(x)),
+      remove: (...xs) => xs.forEach((x) => set.delete(x)),
+      toggle: (x, force) => (force === undefined ? (set.has(x) ? set.delete(x) : set.add(x)) : (force ? set.add(x) : set.delete(x))),
+      contains: (x) => set.has(x),
+    };
+  };
+  const makeNode = (tag = 'div', attrs = {}) => {
+    const listeners = new Map();
+    const map = new Map(Object.entries(attrs));
+    const node = {
+      tagName: tag.toUpperCase(),
+      className: '',
+      classList: makeClassList(),
+      innerHTML: '',
+      textContent: '',
+      scrollTop: 0,
+      value: '',
+      disabled: false,
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatch(type, ev = {}) {
+        for (const fn of (listeners.get(type) || [])) fn(ev);
+      },
+      setAttribute(k, v) { map.set(k, String(v)); },
+      getAttribute(k) { return map.has(k) ? map.get(k) : null; },
+      closest(sel) {
+        if (sel.includes('[data-action]') && (map.has('data-action') || map.has('data-tab'))) return node;
+        return null;
+      },
+      appendChild() {},
+      remove() {},
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+    return node;
+  };
+
+  let rootEl = null;
+  const rosterListEl = makeNode('div', { 'data-role': 'roster-list' });
+  const rosterCountEl = makeNode('span', { 'data-role': 'roster-count' });
+  const searchInputEl = makeNode('input', { 'data-role': 'roster-search' });
+  const bodyEl = makeNode('main', { 'data-role': 'body' });
+  bodyEl.querySelector = (sel) => ({
+    '[data-role="roster-list"]': rosterListEl,
+    '[data-role="roster-count"]': rosterCountEl,
+    '[data-role="roster-search"]': searchInputEl,
+  }[sel] || null);
+  const capsuleEl = makeNode('div', { 'data-role': 'capsule' });
+
+  const mockDoc = {
+    documentElement: makeNode('html'),
+    body: { appendChild(el) { rootEl = el; } },
+    createElement(tag) {
+      const n = makeNode(tag);
+      if (tag === 'div' && !rootEl) {
+        n.querySelector = (sel) => ({
+          '[data-role="body"]': bodyEl,
+          '[data-role="capsule"]': capsuleEl,
+        }[sel] || null);
+      }
+      return n;
+    },
+  };
+  const mockWin = {
+    setTimeout,
+    clearTimeout,
+    addEventListener() {},
+    matchMedia: () => ({ matches: false }),
+  };
+
+  let curVm = vm;
+  const splitCalls = [];
+  const fakeActions = {
+    setSplitThreshold(v) {
+      splitCalls.push(v);
+      return Promise.resolve({ ok: false, message: 'AI 正在生成回复，请稍候再操作' });
+    },
+    toggleReunion() {
+      return Promise.resolve({ ok: true, message: '已切换汇合' });
+    },
+  };
+
+  const panel = mountPanel(mockWin, mockDoc, {
+    getChatId: () => 'chat-i16-ui',
+    readViewModel: () => curVm,
+    getActions: () => fakeActions,
+    readStorage: () => '',
+    writeStorage() {},
+  });
+  panel.open();
+
+  // 4a) 活跃卡展示静态副标签（不含 隐身鬼），且迷雾卡与 manualAdvance 并存时缩写为「✦ 推进 · 待汇合」
+  assert.ok(bodyEl.innerHTML.includes('<div class="ea-peer-subtag">同行：同行丁、同行戊</div>'));
+  assert.equal(bodyEl.innerHTML.includes('隐身鬼'), false, '渲染层绝不得泄露 _隐藏 同行角色名');
+  assert.ok(bodyEl.innerHTML.includes('✦ 推进 · 待汇合'), '迷雾卡并存推进与汇合时须显示缩写文案');
+
+  // 4b) 仅单亮期待汇合时迷雾卡展示「✦ 已标记期待汇合」
+  leaderB.manualAdvance = false;
+  panel.refresh();
+  assert.ok(bodyEl.innerHTML.includes('✦ 已标记期待汇合'), '迷雾卡单亮汇合时须显示替换式短文案');
+
+  // 4c) 切入邀约名册并展开同行者 同行丁：显示 随领衔乙同行、禁用预约按钮、隐藏 <details class="ea-adv-details">
+  rootEl.dispatch('click', { target: makeNode('button', { 'data-action': 'toggle-roster' }) });
+  rootEl.dispatch('click', { target: makeNode('div', { 'data-action': 'toggle-roster-item', 'data-name': '同行丁' }) });
+  assert.ok(rosterListEl.innerHTML.includes('随领衔乙同行'));
+  assert.ok(rosterListEl.innerHTML.includes('data-action="roster-reserve" data-name="同行丁" data-track="常规" data-reserved="0" aria-pressed="false" disabled aria-disabled="true"'));
+  assert.equal(rosterListEl.innerHTML.includes('<details class="ea-adv-details">'), false, '同行者展开区必须隐藏自定义目标直插折叠区');
+
+  // 4d) Tab 2 <select data-action="change-split-threshold"> 写回失败时立即回滚 target.value 为旧值 '6'
+  const selectEl = makeNode('select', { 'data-action': 'change-split-threshold' });
+  selectEl.value = '0';
+  rootEl.dispatch('change', { target: selectEl });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.deepEqual(splitCalls, ['0']);
+  assert.equal(selectEl.value, '6', 'setSplitThreshold 写回失败后 <select>.value 必须立即回滚为旧值');
+
+  panel.destroy();
 });

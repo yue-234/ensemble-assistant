@@ -22,6 +22,7 @@ const SVG_ICONS = Object.freeze({
   trash: '<svg class="ea-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>',
   copy: '<svg class="ea-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
   back: '<svg class="ea-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5m7-7-7 7 7 7"/></svg>',
+  reunion: '<svg class="ea-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h6m0 0-3-3m3 3-3 3"/><path d="M20 12h-6m0 0 3-3m-3 3 3 3"/></svg>',
 });
 
 function esc(raw) {
@@ -284,10 +285,23 @@ export function mountPanel(win, doc, bridge = {}) {
     const locTitle = e.lastDay ? `${e.loc}（记录于 ${e.lastDay}）` : e.loc;
     const fogTitle = e.lastDay ? `最近更新：${e.lastDay}` : '';
     const stampSuffix = e.recordStamp ? ` · ${esc(e.recordStamp)}` : '';
+    const peerSubtagHtml = Array.isArray(e.peers) && e.peers.length > 0
+      ? `<div class="ea-peer-subtag">同行：${esc(e.peers.join('、'))}</div>`
+      : '';
+    const fogStripClass = e.manualAdvance
+      ? ' is-advancing'
+      : (e.reunionActive ? ' is-reunion' : '');
+    const fogLeftHtml = (e.manualAdvance && e.reunionActive)
+      ? '✦ 推进 · 待汇合'
+      : (e.manualAdvance
+        ? '✦ 已排入下回推进'
+        : (e.reunionActive
+          ? '✦ 已标记期待汇合'
+          : (isStageEnd ? '这段经历已近尾声' : `${SVG_ICONS.fog}<span>远方的消息尚未传来</span>`)));
     const bodyHtml = isFogged
       ? `
-        <div class="ea-fog-strip${e.manualAdvance ? ' is-advancing' : ''}" data-action="reveal-fog" data-name="${esc(cleanName)}" title="${esc(fogTitle)}">
-          <span class="ea-fog-left">${e.manualAdvance ? '✦ 已排入下回推进' : (isStageEnd ? '这段经历已近尾声' : `${SVG_ICONS.fog}<span>远方的消息尚未传来</span>`)}${stampSuffix}</span>
+        <div class="ea-fog-strip${fogStripClass}" data-action="reveal-fog" data-name="${esc(cleanName)}" title="${esc(fogTitle)}">
+          <span class="ea-fog-left">${fogLeftHtml}${stampSuffix}</span>
           <span class="ea-fog-action">偷看一眼</span>
         </div>
       `
@@ -302,6 +316,7 @@ export function mountPanel(win, doc, bridge = {}) {
             <span class="ea-foot-meta" title="${esc(locTitle)}">${esc(e.compactLoc || e.loc)}${stampSuffix}</span>
             <span style="display:inline-flex;align-items:center;gap:8px;flex-shrink:0;">
               ${e.manualAdvance ? '<span class="ea-advance-inline">✦ 已排入下回推进</span>' : ''}
+              ${e.reunionActive ? '<span class="ea-reunion-inline">✦ 期待汇合中</span>' : ''}
               ${isPeeking ? `<button type="button" class="ea-btn-link" data-action="hide-fog" data-name="${esc(cleanName)}">收起</button>` : ''}
             </span>
           </div>
@@ -319,6 +334,7 @@ export function mountPanel(win, doc, bridge = {}) {
                 ${peerBadge}
               </div>
               <div class="ea-sub">${esc(subParts.join(' · '))}</div>
+              ${peerSubtagHtml}
             </div>
           </div>
           <div class="ea-card-ops">
@@ -328,6 +344,7 @@ export function mountPanel(win, doc, bridge = {}) {
           </div>
           ${isMenuOpen ? `
             <div class="ea-more-menu" role="menu">
+              ${!e.present ? `<button type="button" class="ea-more-item${e.reunionActive ? ' is-active' : ''}" data-action="toggle-reunion" data-name="${esc(cleanName)}" data-reunion="${e.reunionActive ? '1' : '0'}">${SVG_ICONS.reunion}<span>${e.reunionActive ? '取消期待汇合' : '期待汇合'}</span></button>` : ''}
               ${!e.present ? `<button type="button" class="ea-more-item" data-action="switch-track" data-name="${esc(cleanName)}" data-target="${e.type === '远征' ? '常规' : '远征'}">${SVG_ICONS.compass}<span>${switchLabel}</span></button>` : ''}
               <button type="button" class="ea-more-item is-danger" data-action="retire-active" data-name="${esc(cleanName)}">${SVG_ICONS.leave}<span>暂别当前日程</span></button>
             </div>
@@ -462,6 +479,16 @@ export function mountPanel(win, doc, bridge = {}) {
     const visibleCooldowns = vm.cooldowns.slice(0, UI_LIMITS.COOLDOWN_SUMMARY_SHOW);
     const blockedPreview = vm.blockedNames.slice(0, UI_LIMITS.BLOCKED_SUMMARY_NAMES);
     const entryMode = bridge.getEntryMode?.() || (bridge.getBookmarkEnabled?.() === false ? 'wand' : 'bookmark');
+    const splitThreshold = Number.isInteger(c.splitThreshold) ? c.splitThreshold : WB_CFG.splitThresholdDefault;
+    const splitOptions = [
+      [0, '关闭'],
+      [3, '3 人'],
+      [4, '4 人（默认）'],
+      [5, '5 人'],
+      [6, '6 人'],
+      [7, '7 人'],
+      [8, '8 人'],
+    ];
 
     return `
       <section class="ea-panel-box">
@@ -530,6 +557,12 @@ export function mountPanel(win, doc, bridge = {}) {
       <section class="ea-panel-box">
         <div class="ea-sec-head"><span class="ea-sec-title">手记设置与记录</span><span class="ea-sec-count">${esc(vm.meta.frontendVersion)}</span></div>
         <label class="ea-setting-row">
+          <span>随行人数分流（在场达此人数偶发自然分流）</span>
+          <select class="ea-select" data-action="change-split-threshold">
+            ${splitOptions.map(([val, label]) => `<option value="${val}"${splitThreshold === val ? ' selected' : ''}>${label}</option>`).join('')}
+          </select>
+        </label>
+        <label class="ea-setting-row">
           <span>名簿入口方式（悬浮书签可按住拖动贴边）</span>
           <select class="ea-select" data-action="change-entry-mode">
             <option value="bookmark"${entryMode === 'bookmark' ? ' selected' : ''}>悬浮书签（默认）</option>
@@ -565,11 +598,12 @@ export function mountPanel(win, doc, bridge = {}) {
     const listHtml = `
       ${slice.length ? slice.map((item) => {
         const expanded = state.rosterExpandedName === item.name;
-        const isResRegular = item.reserveTrack === '常规';
-        const isResExp = item.reserveTrack === '远征';
+        const isPeer = Boolean(item.peerOwner);
+        const isResRegular = !isPeer && item.reserveTrack === '常规';
+        const isResExp = !isPeer && item.reserveTrack === '远征';
         const isActRegular = Boolean(item.activeTrack && item.activeTrack !== '远征');
         const isActExp = item.activeTrack === '远征';
-        const showReservePill = Boolean(item.reserveTrack && !item.blocked && !item.isStoryBusy && !item.activeTrack);
+        const showReservePill = Boolean(item.reserveTrack && !item.blocked && !item.isStoryBusy && !item.activeTrack && !isPeer);
         const pillText = showReservePill
           ? (isResExp ? '已排远行' : '已排日常')
           : item.statusLabel;
@@ -582,6 +616,8 @@ export function mountPanel(win, doc, bridge = {}) {
         const expBtnClass = isResExp
           ? ' is-active-expedition'
           : (isActExp ? ' is-current-exp' : '');
+        const peerDisabledAttr = isPeer ? ' disabled aria-disabled="true"' : '';
+        const peerTitle = isPeer ? `正随 ${item.peerOwner} 同行中` : '';
         return `
           <div class="ea-roster-item${item.isStoryBusy || item.blocked ? ' is-muted' : ''}">
             <div class="ea-roster-row" data-action="toggle-roster-item" data-name="${esc(item.name)}">
@@ -597,12 +633,14 @@ export function mountPanel(win, doc, bridge = {}) {
             ${expanded ? `
               <div class="ea-roster-expand">
                 ${item.isStoryBusy ? `<div class="ea-wait-text">当前礼让：${esc(item.upstreamReason || '专属剧情进行中')}</div>` : ''}
+                ${isPeer ? `<div class="ea-wait-text">当前正随 ${esc(item.peerOwner)} 同行，行程由领衔伙伴统一推进</div>` : ''}
                 <div class="ea-roster-btns">
-                  <button type="button" class="ea-btn${regularBtnClass}" data-action="roster-reserve" data-name="${esc(item.name)}" data-track="常规" data-reserved="${isResRegular ? '1' : '0'}" aria-pressed="${isResRegular ? 'true' : 'false'}" title="${isResRegular ? '点击取消日常预约' : (isActRegular ? '当前已在日常日程中' : '预约下回开启日常动向')}">${isResRegular ? '已排日常' : '排入日常'}</button>
-                  <button type="button" class="ea-btn${expBtnClass}" data-action="roster-reserve" data-name="${esc(item.name)}" data-track="远征" data-reserved="${isResExp ? '1' : '0'}" aria-pressed="${isResExp ? 'true' : 'false'}" title="${isResExp ? '点击取消远行预约' : (isActExp ? '当前正在远行中' : '预约下回踏上独自远行')}">${isResExp ? '已排远行' : '安排远行'}</button>
+                  <button type="button" class="ea-btn${regularBtnClass}" data-action="roster-reserve" data-name="${esc(item.name)}" data-track="常规" data-reserved="${isResRegular ? '1' : '0'}" aria-pressed="${isResRegular ? 'true' : 'false'}"${peerDisabledAttr} title="${esc(isPeer ? peerTitle : (isResRegular ? '点击取消日常预约' : (isActRegular ? '当前已在日常日程中' : '预约下回开启日常动向')))}">${isResRegular ? '已排日常' : '排入日常'}</button>
+                  <button type="button" class="ea-btn${expBtnClass}" data-action="roster-reserve" data-name="${esc(item.name)}" data-track="远征" data-reserved="${isResExp ? '1' : '0'}" aria-pressed="${isResExp ? 'true' : 'false'}"${peerDisabledAttr} title="${esc(isPeer ? peerTitle : (isResExp ? '点击取消远行预约' : (isActExp ? '当前正在远行中' : '预约下回踏上独自远行')))}">${isResExp ? '已排远行' : '安排远行'}</button>
                   <button type="button" class="ea-btn${item.locked ? ' is-active-brass' : ''}" data-action="toggle-lock" data-name="${esc(item.name)}" data-locked="${item.locked ? '1' : '0'}" aria-pressed="${item.locked ? 'true' : 'false'}">${item.locked ? '取消关注' : '常驻关注'}</button>
                   <button type="button" class="ea-btn${item.blocked ? ' is-active-danger' : ''}" data-action="toggle-block" data-name="${esc(item.name)}" data-blocked="${item.blocked ? '1' : '0'}" aria-pressed="${item.blocked ? 'true' : 'false'}">${item.blocked ? '恢复登场' : '暂不登场'}</button>
                 </div>
+                ${isPeer ? '' : `
                 <details class="ea-adv-details">
                   <summary>自拟近况目标（≤20 字）</summary>
                   <div class="ea-adv-input-row">
@@ -614,6 +652,7 @@ export function mountPanel(win, doc, bridge = {}) {
                     <button type="button" class="ea-btn" data-action="roster-custom-goal" data-name="${esc(item.name)}">记入</button>
                   </div>
                 </details>
+                `}
               </div>
             ` : ''}
           </div>
@@ -843,6 +882,12 @@ export function mountPanel(win, doc, bridge = {}) {
       void runAction(() => actions.toggleManualAdvance(name, nextAdv), target);
       return;
     }
+    if (action === 'toggle-reunion' && name) {
+      closeMenuDom();
+      const nextReunion = target.getAttribute('data-reunion') !== '1';
+      void runAction(() => actions.toggleReunion(name, nextReunion), target);
+      return;
+    }
     if (action === 'switch-track' && name) {
       closeMenuDom();
       void runAction(() => actions.switchTrack(name, target.getAttribute('data-target') || '常规'), target);
@@ -927,6 +972,7 @@ export function mountPanel(win, doc, bridge = {}) {
       return;
     }
     if (action === 'roster-reserve' && name) {
+      if (target.disabled || target.getAttribute('aria-disabled') === 'true') return;
       const isAlreadyReserved = target.getAttribute('data-reserved') === '1';
       if (isAlreadyReserved) {
         void runAction(() => actions.clearReserve(name), target);
@@ -970,6 +1016,15 @@ export function mountPanel(win, doc, bridge = {}) {
       const enabled = Boolean(target.checked);
       bridge.onBookmarkChange?.(enabled);
       showCapsule(enabled ? '已开启悬浮书签入口' : '已切换为魔杖菜单入口');
+    } else if (action === 'change-split-threshold') {
+      const prevVal = String(state.vm?.counts?.splitThreshold ?? WB_CFG.splitThresholdDefault);
+      const nextVal = String(target.value ?? '');
+      const actions = getActions();
+      void runAction(() => actions.setSplitThreshold(nextVal), target).then((res) => {
+        if (!res?.ok) {
+          target.value = prevVal;
+        }
+      });
     }
   });
 

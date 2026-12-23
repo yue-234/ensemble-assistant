@@ -1,7 +1,7 @@
 // 群像助手离线前端全局配置、常量与 Phase B 只读动作桩。
 // 注意：FRONTEND_VERSION 须与 package.json 的 frontendVersion 保持同源一致。
 
-export const FRONTEND_VERSION = 'v0.1.0-test.8';
+export const FRONTEND_VERSION = 'v0.1.0-test.9';
 
 export const SANDBOX_BRIDGE_KEY = '__eaSandboxHelper';
 export const GLOBAL_APP_KEY = 'EnsembleAssistantApp';
@@ -69,6 +69,11 @@ export const WB_CFG = Object.freeze({
   maxBlockedChars: 60,
   maxReserveChars: 2,
   maxManualAdvanceChars: 2,
+  maxPeersPerSlot: 2,
+  splitThresholdDefault: 4,
+  splitThresholdMin: 3,
+  splitThresholdMax: 8,
+  reunionTtlTurns: 12,
 });
 
 export const UI_LIMITS = Object.freeze({
@@ -118,5 +123,9 @@ export function createReadOnlyActions(notify = () => {}) {
       deny(`调整往日足迹上限至 ${nextLimit} 条`),
     removeImprint: (name) =>
       deny(`拭去「${name}」的往日足迹`),
+    setSplitThreshold: (nextThreshold) =>
+      deny(Number(nextThreshold) === 0 ? '关闭随行人数分流提示' : `调整随行分流阈值至 ${nextThreshold} 人`),
+    toggleReunion: (name, nextActive) =>
+      deny(nextActive ? `标记期待与「${name}」汇合` : `取消期待与「${name}」汇合`),
   };
 }

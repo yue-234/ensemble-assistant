@@ -278,6 +278,32 @@ test('I-16-04. W2-1 领衔 A 先回（stage < 4）与同轮双返破死锁（kno
   const pBoth = extractJsonPatches(bothReturn.update);
   assert.ok(pBoth.some((p) => p.op === 'replace' && p.path === '/事件/群像助手/活跃/领衔A/已获知' && p.value === true));
   assert.ok(pBoth.some((p) => p.op === 'remove' && p.path === '/事件/群像助手/活跃/领衔A/同行'));
+
+  // 3) 叠加分支：领衔先返（stage < 4 && known === false）且同槽含脏同行项 -> 仅输出 1 条无条件整键 sanitize Patch，绝不与 unbindPeersOnReveal 双发
+  const dirtyLeaderReturn = renderBoth({
+    statData: {
+      世界: { 时间: '复兴纪元488年-5月-10日', 地点: '王都' },
+      关系列表: {
+        领衔A: { 在场: true, 好感度: 50, 身份: '游侠' },
+        同行B: { 在场: false, 好感度: 60, 身份: '法师' },
+      },
+      事件: {
+        群像助手: {
+          版本: 1,
+          活跃: {
+            领衔A: mkRec({ 地点: '王都', 阶段: 2, 已获知: false, 同行: ['已删鬼魂', '同行B'] }),
+          },
+        },
+      },
+    },
+    nonSysCount: 20,
+  });
+  const pDirtyLeader = extractJsonPatches(dirtyLeaderReturn.update);
+  assert.ok(pDirtyLeader.some((p) => p.op === 'replace' && p.path === '/事件/群像助手/活跃/领衔A/已获知' && p.value === true));
+  const peerPatches = pDirtyLeader.filter((p) => p.path === '/事件/群像助手/活跃/领衔A/同行');
+  assert.equal(peerPatches.length, 1);
+  assert.deepEqual(peerPatches[0], { op: 'replace', path: '/事件/群像助手/活跃/领衔A/同行', value: ['同行B'] });
+  assert.doesNotMatch(dirtyLeaderReturn.update, /一并解除该槽的同行绑定/);
 });
 
 test('I-16-05. W2-2 废除二选一（脏数据+同行回队仅输出 1 条无条件清理且抑制本轮回队揭晓；父槽退池/跨轨压制子 Patch）', () => {

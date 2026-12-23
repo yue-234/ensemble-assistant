@@ -1,8 +1,8 @@
-// 群像助手 Phase C 12 动作真实写回实现。
+// 群像助手 Phase C 14 动作真实写回实现（含随行阈值与期待汇合）。
 // 严格对齐 worldbook/20-state-core.js、25-pool-and-gate.js 与 frontend/src/reader.js 的业务契约。
 
 import { UI_LIMITS, WB_CFG } from './config.js';
-import { buildEnsembleViewModel } from './reader.js';
+import { buildEnsembleViewModel, parseNonNegSafeInt } from './reader.js';
 import { deepClone } from './commit.js';
 
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -77,18 +77,105 @@ function inspectRelations(statData) {
   return { relRawTotal, visibleLocMap };
 }
 
+/** 从活跃池对象派生同行归属映射（peerName -> ownerName；独立活跃槽永远优先，每槽最多 2 人）。 */
+export function buildPeerOwnerMap(active) {
+  const out = new Map();
+  if (!isPlainObj(active)) return out;
+  const leaderSet = new Set();
+  for (const [rawKey, rawRec] of Object.entries(active)) {
+    if (UNSAFE_KEYS.has(rawKey) || !isPlainObj(rawRec)) continue;
+    const name = typeof rawKey === 'string' ? rawKey.trim() : '';
+    if (!name || rawKey !== name || UNSAFE_KEYS.has(name)) continue;
+    leaderSet.add(name);
+  }
+  for (const [rawKey, rawRec] of Object.entries(active)) {
+    if (!leaderSet.has(rawKey) || !Array.isArray(rawRec['同行'])) continue;
+    let count = 0;
+    for (const rawItem of rawRec['同行']) {
+      if (typeof rawItem !== 'string') continue;
+      const pName = rawItem.trim();
+      if (!pName || rawItem !== pName || UNSAFE_KEYS.has(pName)) continue;
+      if (pName === rawKey || leaderSet.has(pName) || out.has(pName)) continue;
+      out.set(pName, rawKey);
+      count += 1;
+      if (count >= WB_CFG.maxPeersPerSlot) break;
+    }
+  }
+  return out;
+}
+
+/**
+ * 5 秒撤销恢复 prevActive 的共用防双槽工具（供 retireActive 与 switchTrack 共同调用）：
+ * 恢复前过滤掉已进入 undoRoot['活跃'] 或他槽 同行 的成员，绝不造双槽。
+ */
+export function restoreActiveWithPeerFilter(undoRoot, name, prevActive) {
+  const uActive = ensureActive(undoRoot);
+  const restored = deepClone(prevActive);
+  if (isPlainObj(restored) && hasOwn(restored, '同行')) {
+    if (!Array.isArray(restored['同行'])) {
+      delete restored['同行'];
+    } else {
+      const existingPeers = buildPeerOwnerMap(uActive);
+      const nextPeers = [];
+      const seen = new Set();
+      for (const rawPeer of restored['同行']) {
+        if (typeof rawPeer !== 'string') continue;
+        const pName = rawPeer.trim();
+        if (!pName || rawPeer !== pName || UNSAFE_KEYS.has(pName)) continue;
+        if (pName === name || seen.has(pName)) continue;
+        if (hasOwn(uActive, pName) || existingPeers.has(pName)) continue;
+        seen.add(pName);
+        nextPeers.push(pName);
+        if (nextPeers.length >= WB_CFG.maxPeersPerSlot) break;
+      }
+      if (nextPeers.length > 0) {
+        restored['同行'] = nextPeers;
+      } else {
+        delete restored['同行'];
+      }
+    }
+  }
+  uActive[name] = restored;
+  return restored;
+}
+
+/** 严格校验随行分流阈值（仅接受 0 或 3..8 整数；严禁 Number() 把 null/""/false/[] 强转为 0）。 */
+function parseSplitThreshold(raw) {
+  if (typeof raw === 'number') {
+    if (!Number.isInteger(raw)) return null;
+    return (raw === 0 || (raw >= WB_CFG.splitThresholdMin && raw <= WB_CFG.splitThresholdMax)) ? raw : null;
+  }
+  if (typeof raw === 'string') {
+    const s = raw.trim();
+    if (!/^\d+$/.test(s)) return null;
+    const n = Number(s);
+    return (n === 0 || (n >= WB_CFG.splitThresholdMin && n <= WB_CFG.splitThresholdMax)) ? n : null;
+  }
+  return null;
+}
+
 /** 构建当前楼层的实时诊断视图与快速索引（单真源复用 reader.js）。 */
 function buildActionContext(statData, chat, eventHooks) {
   const vm = buildEnsembleViewModel({ statData, chat, eventHooks });
   const { relRawTotal, visibleLocMap } = inspectRelations(statData);
   const rosterMap = new Map();
-  for (const r of vm.roster) rosterMap.set(r.name, r);
+  const peerOwnerMap = new Map();
+  for (const r of vm.roster) {
+    rosterMap.set(r.name, r);
+    if (r.peerOwner) peerOwnerMap.set(r.name, r.peerOwner);
+  }
 
   const activeMap = new Map();
   for (const card of [...vm.groups.present, ...vm.groups.absent, ...vm.groups.expedition]) {
     activeMap.set(card.name, card);
   }
-  return { vm, relRawTotal, visibleLocMap, rosterMap, activeMap };
+  if (relRawTotal === 0) {
+    const rawActive = statData?.['事件']?.['群像助手']?.['活跃'];
+    for (const [peer, owner] of buildPeerOwnerMap(rawActive)) {
+      if (!peerOwnerMap.has(peer)) peerOwnerMap.set(peer, owner);
+    }
+  }
+  return { vm, relRawTotal, visibleLocMap, rosterMap, activeMap, peerOwnerMap };
 }
 
 /** 清理并去重字符串数组配置（锁定 / 屏蔽），自动剔除已删或 _隐藏 的孤儿名额。 */
@@ -107,14 +194,14 @@ function gcNameList(rawList, { relRawTotal, rosterMap, excludeSet = null }) {
   return out;
 }
 
-/** 清理 配置.预约，剔除删隐、屏蔽、专属剧情礼让、非法轨道与已在目标轨道且未结案的条目。 */
-function gcReserveMap(rawObj, { relRawTotal, rosterMap, activeMap, blockedSet }) {
+/** 清理 配置.预约，剔除删隐、屏蔽、同行者、专属剧情礼让、非法轨道与已在目标轨道且未结案的条目。 */
+function gcReserveMap(rawObj, { relRawTotal, rosterMap, activeMap, peerOwnerMap, blockedSet }) {
   const out = {};
   if (!isPlainObj(rawObj)) return out;
   for (const [rawKey, rawTrack] of Object.entries(rawObj)) {
     const name = cleanName(rawKey);
     const track = String(rawTrack ?? '').trim();
-    if (!name || blockedSet.has(name) || hasOwn(out, name)) continue;
+    if (!name || blockedSet.has(name) || hasOwn(out, name) || peerOwnerMap?.has(name)) continue;
     if (track !== '常规' && track !== '远征') continue;
     const rel = rosterMap.get(name);
     if (relRawTotal > 0 && !rel) continue;
@@ -131,7 +218,7 @@ function gcReserveMap(rawObj, { relRawTotal, rosterMap, activeMap, blockedSet })
 
 /**
  * 清理 配置.推进：
- * - 剔除屏蔽、不在活跃池、即将退池、专属礼让、在场、4 阶、非法轮数；
+ * - 剔除屏蔽、不在活跃池、即将退池、专属礼让、在场、4 阶、非法轮数（拒绝脏数组等）；
  * - 剔除删楼回档（turnIndex < reqTurn）与幂等自失效（lastTurn > reqTurn）；
  * - 保留当轮刚排入待下轮触发的项（reqTurn === turnIndex）。
  */
@@ -143,15 +230,47 @@ function gcManualAdvanceMap(rawObj, { activeMap, blockedSet, turnIndex }) {
     if (!name || blockedSet.has(name) || hasOwn(out, name)) continue;
     const cur = activeMap.get(name);
     if (!cur || cur.retiring || cur.muted || cur.present || cur.stage >= 4) continue;
-    const turnText = String(rawTurn ?? '').trim();
-    if (!/^\d+$/.test(turnText)) continue;
-    const reqTurn = Number(turnText);
-    if (!Number.isSafeInteger(reqTurn)) continue;
+    const reqTurn = parseNonNegSafeInt(rawTurn);
+    if (reqTurn === null) continue;
     if (turnIndex < reqTurn) continue;
     if (cur.lastTurn !== null && cur.lastTurn > reqTurn) continue;
     out[name] = reqTurn;
   }
   return out;
+}
+
+/**
+ * 清理 配置.汇合（明确允许 stage >= 4）：
+ * - 剔除屏蔽、不在活跃池、即将退池、专属礼让、已回场、非法轮数（拒绝脏数组）；
+ * - 剔除删楼僵尸键（reqTurn > turnIndex）与超期键（turnIndex - reqTurn > 12）；
+ * - 保留 0 <= turnIndex - reqTurn <= 12。
+ */
+function gcReunionMap(rawObj, { activeMap, blockedSet, turnIndex }) {
+  const out = {};
+  if (!isPlainObj(rawObj)) return out;
+  for (const [rawKey, rawTurn] of Object.entries(rawObj)) {
+    const name = cleanName(rawKey);
+    if (!name || blockedSet.has(name) || hasOwn(out, name)) continue;
+    const cur = activeMap.get(name);
+    if (!cur || cur.retiring || cur.muted || cur.present) continue;
+    const reqTurn = parseNonNegSafeInt(rawTurn);
+    if (reqTurn === null) continue;
+    const diff = turnIndex - reqTurn;
+    if (diff < 0 || diff > WB_CFG.reunionTtlTurns) continue;
+    out[name] = reqTurn;
+  }
+  return out;
+}
+
+/** 所有写操作顺手清理 配置.汇合 中的僵尸键/超期键/已回场/屏蔽键。 */
+function sweepReunionIfPresent(root, { activeMap, blockedSet, turnIndex }) {
+  if (!isPlainObj(root['配置']) || !hasOwn(root['配置'], '汇合')) return;
+  const cleaned = gcReunionMap(root['配置']['汇合'], { activeMap, blockedSet, turnIndex });
+  if (Object.keys(cleaned).length > 0) {
+    root['配置']['汇合'] = cleaned;
+  } else {
+    delete root['配置']['汇合'];
+  }
 }
 
 export function createEnsembleActions({ committer }) {
@@ -169,7 +288,7 @@ export function createEnsembleActions({ committer }) {
       const wantLock = Boolean(nextLocked);
 
       return committer.commit((root, ctx) => {
-        const { relRawTotal, rosterMap } = buildActionContext(ctx.statData, ctx.chat, ctx.eventHooks);
+        const { vm, relRawTotal, rosterMap, activeMap } = buildActionContext(ctx.statData, ctx.chat, ctx.eventHooks);
         const cfg = ensureConfig(root);
         const blockedList = gcNameList(cfg['屏蔽'], { relRawTotal, rosterMap });
         const blockedSet = new Set(blockedList);
@@ -179,6 +298,7 @@ export function createEnsembleActions({ committer }) {
           const next = lockedList.filter((item) => item !== name);
           cfg['屏蔽'] = blockedList;
           cfg['锁定'] = next;
+          sweepReunionIfPresent(root, { activeMap, blockedSet, turnIndex: vm.meta.turnIndex });
           return { ok: true, message: `已取消常驻关注「${name}」` };
         }
 
@@ -195,8 +315,10 @@ export function createEnsembleActions({ committer }) {
         }
 
         const wasBlocked = blockedSet.has(name);
-        cfg['屏蔽'] = wasBlocked ? blockedList.filter((item) => item !== name) : blockedList;
+        const nextBlockedList = wasBlocked ? blockedList.filter((item) => item !== name) : blockedList;
+        cfg['屏蔽'] = nextBlockedList;
         cfg['锁定'] = [...lockedList, name];
+        sweepReunionIfPresent(root, { activeMap, blockedSet: new Set(nextBlockedList), turnIndex: vm.meta.turnIndex });
         return {
           ok: true,
           message: wasBlocked ? `已常驻关注「${name}」，并已恢复登场` : `已常驻关注「${name}」`,
@@ -204,14 +326,14 @@ export function createEnsembleActions({ committer }) {
       });
     },
 
-    /** 2. 排入 / 取消下回手动推进（仅离场、未结案、未礼让、未屏蔽、阶段 < 4；上限 2 人）。 */
+    /** 2. 排入 / 取消下回手动推进（仅离场、未结案、未礼让、未屏蔽、阶段 < 4；上限 2 人；拦截同行者）。 */
     toggleManualAdvance(rawName, nextActive) {
       const name = cleanName(rawName);
       if (!name) return Promise.resolve({ ok: false, message: '未识别到有效角色名' });
       const wantAdvance = Boolean(nextActive);
 
       return committer.commit((root, ctx) => {
-        const { vm, relRawTotal, rosterMap, activeMap } = buildActionContext(ctx.statData, ctx.chat, ctx.eventHooks);
+        const { vm, relRawTotal, rosterMap, activeMap, peerOwnerMap } = buildActionContext(ctx.statData, ctx.chat, ctx.eventHooks);
         const cfg = ensureConfig(root);
         const blockedList = gcNameList(cfg['屏蔽'], { relRawTotal, rosterMap });
         const blockedSet = new Set(blockedList);
@@ -225,7 +347,13 @@ export function createEnsembleActions({ committer }) {
           delete manualMap[name];
           cfg['屏蔽'] = blockedList;
           cfg['推进'] = manualMap;
+          sweepReunionIfPresent(root, { activeMap, blockedSet, turnIndex: vm.meta.turnIndex });
           return { ok: true, message: `已取消「${name}」的下回推进` };
+        }
+
+        const peerOwner = peerOwnerMap.get(name);
+        if (peerOwner) {
+          return { ok: false, message: `该角色正随 ${peerOwner} 同行中` };
         }
 
         const card = activeMap.get(name);
@@ -242,12 +370,13 @@ export function createEnsembleActions({ committer }) {
         manualMap[name] = vm.meta.turnIndex;
         cfg['屏蔽'] = blockedList;
         cfg['推进'] = manualMap;
+        sweepReunionIfPresent(root, { activeMap, blockedSet, turnIndex: vm.meta.turnIndex });
         return { ok: true, message: `已将「${name}」排入下回推进` };
       });
     },
 
     /**
-     * 3. 候场预约（常规 / 远征；上限 2 人）。
+     * 3. 候场预约（常规 / 远征；上限 2 人；拦截同行者）。
      * 防误触策略：若角色处于「暂不登场（屏蔽）」，拦住提示先恢复登场，不静默解封。
      */
     reserveTrack(rawName, rawTrack) {
@@ -256,7 +385,7 @@ export function createEnsembleActions({ committer }) {
       if (!name || !track) return Promise.resolve({ ok: false, message: '预约参数无效' });
 
       return committer.commit((root, ctx) => {
-        const { relRawTotal, rosterMap, activeMap } = buildActionContext(ctx.statData, ctx.chat, ctx.eventHooks);
+        const { vm, relRawTotal, rosterMap, activeMap, peerOwnerMap } = buildActionContext(ctx.statData, ctx.chat, ctx.eventHooks);
         const cfg = ensureConfig(root);
         const blockedList = gcNameList(cfg['屏蔽'], { relRawTotal, rosterMap });
         const blockedSet = new Set(blockedList);
@@ -267,6 +396,10 @@ export function createEnsembleActions({ committer }) {
         if (rel && rel.isStoryMuted) {
           return { ok: false, message: `「${name}」正处于${rel.upstreamReason || '专属剧情'}中，暂不可预约` };
         }
+        const peerOwner = peerOwnerMap.get(name);
+        if (peerOwner) {
+          return { ok: false, message: `该角色正随 ${peerOwner} 同行中` };
+        }
 
         const cur = activeMap.get(name);
         if (cur && !cur.retiring) {
@@ -276,7 +409,7 @@ export function createEnsembleActions({ committer }) {
           }
         }
 
-        const reserveMap = gcReserveMap(cfg['预约'], { relRawTotal, rosterMap, activeMap, blockedSet });
+        const reserveMap = gcReserveMap(cfg['预约'], { relRawTotal, rosterMap, activeMap, peerOwnerMap, blockedSet });
         if (reserveMap[name] === track) {
           cfg['屏蔽'] = blockedList;
           cfg['预约'] = reserveMap;
@@ -289,6 +422,7 @@ export function createEnsembleActions({ committer }) {
         reserveMap[name] = track;
         cfg['屏蔽'] = blockedList;
         cfg['预约'] = reserveMap;
+        sweepReunionIfPresent(root, { activeMap, blockedSet, turnIndex: vm.meta.turnIndex });
         return {
           ok: true,
           message: track === '远征' ? `已预约「${name}」下回踏上远行` : `已预约「${name}」下回开启日常动向`,
@@ -296,7 +430,7 @@ export function createEnsembleActions({ committer }) {
       });
     },
 
-    /** 4. 自拟近况目标直入活跃池（校验名额、在场远征禁止、自动清理冷却/印记/预约冲突）。 */
+    /** 4. 自拟近况目标直入活跃池（校验名额、拦截同行者防双槽、在场远征禁止、自动清理冷却/印记/预约冲突）。 */
     directInsertActive(rawName, rawTrack, customGoal) {
       const name = cleanName(rawName);
       const track = rawTrack === '远征' ? '远征' : (rawTrack === '常规' ? '常规' : '');
@@ -305,7 +439,7 @@ export function createEnsembleActions({ committer }) {
       if (!goal) return Promise.resolve({ ok: false, message: `请填写近况目标（1~${UI_LIMITS.CUSTOM_GOAL_MAX_LEN}字）` });
 
       return committer.commit((root, ctx) => {
-        const { vm, relRawTotal, visibleLocMap, rosterMap, activeMap } = buildActionContext(
+        const { vm, relRawTotal, visibleLocMap, rosterMap, activeMap, peerOwnerMap } = buildActionContext(
           ctx.statData,
           ctx.chat,
           ctx.eventHooks,
@@ -319,6 +453,10 @@ export function createEnsembleActions({ committer }) {
         if (blockedSet.has(name)) return { ok: false, message: `「${name}」当前为暂不登场，请先恢复登场` };
         if (rel && rel.isStoryBusy) {
           return { ok: false, message: `「${name}」正处于${rel.upstreamReason || '专属剧情'}中，暂不可安排入池` };
+        }
+        const peerOwner = peerOwnerMap.get(name);
+        if (peerOwner) {
+          return { ok: false, message: `该角色正随 ${peerOwner} 同行中` };
         }
         if (activeMap.has(name)) return { ok: false, message: `「${name}」已在当前活跃日程中` };
 
@@ -364,6 +502,7 @@ export function createEnsembleActions({ committer }) {
         deleteMatchingKeys(cfg['预约'], name);
         deleteMatchingKeys(cfg['推进'], name);
         cfg['屏蔽'] = blockedList;
+        sweepReunionIfPresent(root, { activeMap, blockedSet, turnIndex: vm.meta.turnIndex });
 
         return {
           ok: true,
@@ -372,14 +511,14 @@ export function createEnsembleActions({ committer }) {
       });
     },
 
-    /** 5. 离场免冷却换轨（移出活跃但不写冷却/印记，写入目标轨预约，附 5 秒撤回）。 */
+    /** 5. 离场免冷却换轨（移出活跃但不写冷却/印记，写入目标轨预约，清理并撤回还原 汇合，附 5 秒防双槽撤回）。 */
     switchTrack(rawName, rawTargetTrack) {
       const name = cleanName(rawName);
       const targetTrack = rawTargetTrack === '远征' ? '远征' : (rawTargetTrack === '常规' ? '常规' : '');
       if (!name || !targetTrack) return Promise.resolve({ ok: false, message: '换轨参数无效' });
 
       return committer.commit((root, ctx) => {
-        const { relRawTotal, rosterMap, activeMap } = buildActionContext(ctx.statData, ctx.chat, ctx.eventHooks);
+        const { vm, relRawTotal, rosterMap, activeMap, peerOwnerMap } = buildActionContext(ctx.statData, ctx.chat, ctx.eventHooks);
         const active = ensureActive(root);
         const card = activeMap.get(name);
         if (!card || !hasOwn(active, name)) {
@@ -405,7 +544,7 @@ export function createEnsembleActions({ committer }) {
           return { ok: false, message: `「${name}」当前已在${targetTrack === '远征' ? '远行' : '常规'}轨道` };
         }
 
-        const reserveMap = gcReserveMap(cfg['预约'], { relRawTotal, rosterMap, activeMap, blockedSet });
+        const reserveMap = gcReserveMap(cfg['预约'], { relRawTotal, rosterMap, activeMap, peerOwnerMap, blockedSet });
         if (!hasOwn(reserveMap, name) && Object.keys(reserveMap).length >= WB_CFG.maxReserveChars) {
           return { ok: false, message: `候场预约最多保留 ${WB_CFG.maxReserveChars} 位，请先取消一位后再换轨` };
         }
@@ -415,13 +554,20 @@ export function createEnsembleActions({ committer }) {
         const prevReserve = hadPrevReserve ? cfg['预约'][name] : undefined;
         const hadPrevManual = isPlainObj(cfg['推进']) && hasOwn(cfg['推进'], name);
         const prevManual = hadPrevManual ? cfg['推进'][name] : undefined;
+        const prevReunionKey = isPlainObj(cfg['汇合'])
+          ? Object.keys(cfg['汇合']).find((k) => cleanName(k) === name)
+          : undefined;
+        const hadPrevReunion = prevReunionKey !== undefined;
+        const prevReunion = hadPrevReunion ? cfg['汇合'][prevReunionKey] : undefined;
         const originFloor = { ...ctx.floor };
 
         delete active[name];
         deleteMatchingKeys(cfg['推进'], name);
+        deleteMatchingKeys(cfg['汇合'], name);
         reserveMap[name] = targetTrack;
         cfg['屏蔽'] = blockedList;
         cfg['预约'] = reserveMap;
+        sweepReunionIfPresent(root, { activeMap, blockedSet, turnIndex: vm.meta.turnIndex });
 
         const undoFn = () => committer.commit((undoRoot, undoCtx) => {
           const { vm: uVm, rosterMap: uRosterMap } = buildActionContext(undoCtx.statData, undoCtx.chat, undoCtx.eventHooks);
@@ -440,7 +586,7 @@ export function createEnsembleActions({ committer }) {
             return { ok: false, message: '当前席位已被占满，无法撤回恢复' };
           }
           const uCfg = ensureConfig(undoRoot);
-          uActive[name] = deepClone(prevActive);
+          restoreActiveWithPeerFilter(undoRoot, name, prevActive);
           const skippedParts = [];
           if (hadPrevReserve) {
             if (!isPlainObj(uCfg['预约'])) uCfg['预约'] = {};
@@ -459,6 +605,10 @@ export function createEnsembleActions({ committer }) {
             } else {
               skippedParts.push('推进');
             }
+          }
+          if (hadPrevReunion) {
+            if (!isPlainObj(uCfg['汇合'])) uCfg['汇合'] = {};
+            uCfg['汇合'][name] = prevReunion;
           }
           const suffix = skippedParts.length ? `（${skippedParts.join('/')}已满，未自动恢复）` : '';
           return { ok: true, message: `已撤回「${name}」的免冷却换轨${suffix}` };
@@ -483,11 +633,14 @@ export function createEnsembleActions({ committer }) {
         if (!ctx.hadRoot || removed === 0) {
           return { ok: true, skip: true, message: `「${name}」当前没有候场预约` };
         }
+        const { vm, relRawTotal, rosterMap, activeMap } = buildActionContext(ctx.statData, ctx.chat, ctx.eventHooks);
+        const blockedSet = new Set(gcNameList(root['配置']?.['屏蔽'], { relRawTotal, rosterMap }));
+        sweepReunionIfPresent(root, { activeMap, blockedSet, turnIndex: vm.meta.turnIndex });
         return { ok: true, message: `已取消「${name}」的候场预约` };
       });
     },
 
-    /** 7. 暂别当前日程（移除活跃与推进，非锁定/非屏蔽/非在场远征时写入冷却，附 5 秒撤回）。 */
+    /** 7. 暂别当前日程（移除活跃、推进与汇合，非锁定/非屏蔽/非在场远征时仅给领衔人写冷却，附 5 秒防双槽撤回）。 */
     retireActive(rawName) {
       const name = cleanName(rawName);
       if (!name) return Promise.resolve({ ok: false, message: '未识别到有效角色名' });
@@ -512,12 +665,19 @@ export function createEnsembleActions({ committer }) {
         const prevCooldown = hadPrevCooldown ? deepClone(root['冷却'][name]) : undefined;
         const hadPrevManual = isPlainObj(cfg['推进']) && hasOwn(cfg['推进'], name);
         const prevManual = hadPrevManual ? cfg['推进'][name] : undefined;
+        const prevReunionKey = isPlainObj(cfg['汇合'])
+          ? Object.keys(cfg['汇合']).find((k) => cleanName(k) === name)
+          : undefined;
+        const hadPrevReunion = prevReunionKey !== undefined;
+        const prevReunion = hadPrevReunion ? cfg['汇合'][prevReunionKey] : undefined;
         const originFloor = { ...ctx.floor };
 
         delete active[name];
         deleteMatchingKeys(cfg['推进'], name);
+        deleteMatchingKeys(cfg['汇合'], name);
+        sweepReunionIfPresent(root, { activeMap, blockedSet, turnIndex: vm.meta.turnIndex });
 
-        // 仅对关系列表中仍可见的有效卡写冷却，避免为已删/隐藏孤儿写入无效冷却
+        // 仅对关系列表中仍可见的有效领衔卡写冷却，绝不连坐同行者
         if (card && !isLocked && !isBlocked && !(card.present && card.type === '远征')) {
           const cd = ensureCooldown(root);
           cd[name] = { 日: vm.meta.currentDay || '', 轮: vm.meta.turnIndex };
@@ -540,7 +700,7 @@ export function createEnsembleActions({ committer }) {
             return { ok: false, message: '当前席位已被占满，无法撤回恢复' };
           }
           const uCfg = ensureConfig(undoRoot);
-          uActive[name] = deepClone(prevActive);
+          restoreActiveWithPeerFilter(undoRoot, name, prevActive);
           if (hadPrevCooldown) {
             const uCd = ensureCooldown(undoRoot);
             uCd[name] = deepClone(prevCooldown);
@@ -555,6 +715,10 @@ export function createEnsembleActions({ committer }) {
             } else {
               skippedParts.push('推进');
             }
+          }
+          if (hadPrevReunion) {
+            if (!isPlainObj(uCfg['汇合'])) uCfg['汇合'] = {};
+            uCfg['汇合'][name] = prevReunion;
           }
           const suffix = skippedParts.length ? `（${skippedParts.join('/')}已满，未自动恢复）` : '';
           return { ok: true, message: `已撤回，恢复「${name}」的当前日程${suffix}` };
@@ -579,13 +743,16 @@ export function createEnsembleActions({ committer }) {
         if (!ctx.hadRoot || removed === 0) {
           return { ok: true, skip: true, message: `「${name}」当前不在休整冷却中` };
         }
+        const { vm, relRawTotal, rosterMap, activeMap } = buildActionContext(ctx.statData, ctx.chat, ctx.eventHooks);
+        const blockedSet = new Set(gcNameList(root['配置']?.['屏蔽'], { relRawTotal, rosterMap }));
+        sweepReunionIfPresent(root, { activeMap, blockedSet, turnIndex: vm.meta.turnIndex });
         return { ok: true, message: `已结束「${name}」的休整冷却` };
       });
     },
 
     /**
      * 9. 设为暂不登场 / 恢复登场（上限 60 人）。
-     * 严格对齐 worldbook/20-state-core.js：屏蔽时清理 锁定/预约/推进，但不强删已在 活跃 的卡，并附 5 秒撤回。
+     * 严格对齐 worldbook/20-state-core.js：屏蔽时清理 锁定/预约/推进/汇合，但不强删已在 活跃 的卡，并附 5 秒撤回。
      */
     toggleBlock(rawName, nextBlocked) {
       const name = cleanName(rawName);
@@ -593,12 +760,14 @@ export function createEnsembleActions({ committer }) {
       const wantBlock = Boolean(nextBlocked);
 
       return committer.commit((root, ctx) => {
-        const { relRawTotal, rosterMap } = buildActionContext(ctx.statData, ctx.chat, ctx.eventHooks);
+        const { vm, relRawTotal, rosterMap, activeMap } = buildActionContext(ctx.statData, ctx.chat, ctx.eventHooks);
         const cfg = ensureConfig(root);
         const blockedList = gcNameList(cfg['屏蔽'], { relRawTotal, rosterMap });
 
         if (!wantBlock) {
-          cfg['屏蔽'] = blockedList.filter((item) => item !== name);
+          const nextBlockedList = blockedList.filter((item) => item !== name);
+          cfg['屏蔽'] = nextBlockedList;
+          sweepReunionIfPresent(root, { activeMap, blockedSet: new Set(nextBlockedList), turnIndex: vm.meta.turnIndex });
           return { ok: true, message: `已恢复「${name}」登场` };
         }
 
@@ -619,14 +788,22 @@ export function createEnsembleActions({ committer }) {
         const prevManual = hadPrevManual
           ? cfg['推进'][Object.keys(cfg['推进']).find((k) => cleanName(k) === name)]
           : undefined;
+        const prevReunionKey = isPlainObj(cfg['汇合'])
+          ? Object.keys(cfg['汇合']).find((k) => cleanName(k) === name)
+          : undefined;
+        const hadPrevReunion = prevReunionKey !== undefined;
+        const prevReunion = hadPrevReunion ? cfg['汇合'][prevReunionKey] : undefined;
         const originFloor = { ...ctx.floor };
 
-        cfg['屏蔽'] = [...blockedList, name];
+        const nextBlockedList = [...blockedList, name];
+        cfg['屏蔽'] = nextBlockedList;
         if (Array.isArray(cfg['锁定'])) {
           cfg['锁定'] = cfg['锁定'].filter((item) => cleanName(item) !== name);
         }
         deleteMatchingKeys(cfg['预约'], name);
         deleteMatchingKeys(cfg['推进'], name);
+        deleteMatchingKeys(cfg['汇合'], name);
+        sweepReunionIfPresent(root, { activeMap, blockedSet: new Set(nextBlockedList), turnIndex: vm.meta.turnIndex });
 
         const undoFn = () => committer.commit((undoRoot) => {
           const uCfg = ensureConfig(undoRoot);
@@ -659,6 +836,10 @@ export function createEnsembleActions({ committer }) {
             } else {
               skippedParts.push('推进');
             }
+          }
+          if (hadPrevReunion) {
+            if (!isPlainObj(uCfg['汇合'])) uCfg['汇合'] = {};
+            uCfg['汇合'][name] = prevReunion;
           }
           const suffix = skippedParts.length ? `（${skippedParts.join('/')}已满，未自动恢复）` : '';
           return { ok: true, message: `已撤回，恢复「${name}」登场${suffix}` };
@@ -698,6 +879,11 @@ export function createEnsembleActions({ committer }) {
         } else {
           cfg['远征上限'] = val;
         }
+        if (hasOwn(cfg, '汇合')) {
+          const { vm, relRawTotal, rosterMap, activeMap } = buildActionContext(ctx.statData, ctx.chat, ctx.eventHooks);
+          const blockedSet = new Set(gcNameList(cfg['屏蔽'], { relRawTotal, rosterMap }));
+          sweepReunionIfPresent(root, { activeMap, blockedSet, turnIndex: vm.meta.turnIndex });
+        }
         return { ok: true, message: `远行席位上限已调整为 ${val} 席` };
       });
     },
@@ -727,6 +913,11 @@ export function createEnsembleActions({ committer }) {
         } else {
           cfg['印记上限'] = val;
         }
+        if (hasOwn(cfg, '汇合')) {
+          const { vm, relRawTotal, rosterMap, activeMap } = buildActionContext(ctx.statData, ctx.chat, ctx.eventHooks);
+          const blockedSet = new Set(gcNameList(cfg['屏蔽'], { relRawTotal, rosterMap }));
+          sweepReunionIfPresent(root, { activeMap, blockedSet, turnIndex: vm.meta.turnIndex });
+        }
         return { ok: true, message: `往日足迹上限已调整为 ${val} 条` };
       });
     },
@@ -744,6 +935,11 @@ export function createEnsembleActions({ committer }) {
         const originFloor = { ...ctx.floor };
 
         delete root['印记'][name];
+        if (isPlainObj(root['配置']) && hasOwn(root['配置'], '汇合')) {
+          const { vm, relRawTotal, rosterMap, activeMap } = buildActionContext(ctx.statData, ctx.chat, ctx.eventHooks);
+          const blockedSet = new Set(gcNameList(root['配置']['屏蔽'], { relRawTotal, rosterMap }));
+          sweepReunionIfPresent(root, { activeMap, blockedSet, turnIndex: vm.meta.turnIndex });
+        }
 
         const undoFn = () => committer.commit((undoRoot, undoCtx) => {
           const { vm: uVm } = buildActionContext(undoCtx.statData, undoCtx.chat, undoCtx.eventHooks);
@@ -764,6 +960,96 @@ export function createEnsembleActions({ committer }) {
           undoFn,
           undoLabel: '撤回',
         };
+      });
+    },
+
+    /** 13. 调整随行人数分流阈值（仅接受 0 或 3..8；设为默认 4 自动删除 配置.随行阈值）。 */
+    setSplitThreshold(rawVal) {
+      const val = parseSplitThreshold(rawVal);
+      if (val === null) {
+        return Promise.resolve({
+          ok: false,
+          message: `随行分流阈值仅支持关闭（0）或 ${WB_CFG.splitThresholdMin}~${WB_CFG.splitThresholdMax} 人`,
+        });
+      }
+
+      return committer.commit((root, ctx) => {
+        const rawCur = isPlainObj(root['配置']) ? root['配置']['随行阈值'] : undefined;
+        const curVal = (typeof rawCur === 'number' && Number.isInteger(rawCur)
+          && (rawCur === 0 || (rawCur >= WB_CFG.splitThresholdMin && rawCur <= WB_CFG.splitThresholdMax)))
+          ? rawCur
+          : WB_CFG.splitThresholdDefault;
+        const label = val === 0 ? '关闭' : `${val} 人`;
+        if (!ctx.hadRoot && val === WB_CFG.splitThresholdDefault) {
+          return { ok: true, skip: true, message: `随行分流阈值当前已是 ${label}` };
+        }
+        if (curVal === val && (!isPlainObj(root['配置']) || (val === WB_CFG.splitThresholdDefault ? !hasOwn(root['配置'], '随行阈值') : root['配置']['随行阈值'] === val))) {
+          return { ok: true, skip: true, message: `随行分流阈值当前已是 ${label}` };
+        }
+        const cfg = ensureConfig(root);
+        if (val === WB_CFG.splitThresholdDefault) {
+          delete cfg['随行阈值'];
+        } else {
+          cfg['随行阈值'] = val;
+        }
+        if (hasOwn(cfg, '汇合')) {
+          const { vm, relRawTotal, rosterMap, activeMap } = buildActionContext(ctx.statData, ctx.chat, ctx.eventHooks);
+          const blockedSet = new Set(gcNameList(cfg['屏蔽'], { relRawTotal, rosterMap }));
+          sweepReunionIfPresent(root, { activeMap, blockedSet, turnIndex: vm.meta.turnIndex });
+        }
+        return {
+          ok: true,
+          message: val === 0 ? '已关闭随行人数分流提示' : `随行分流阈值已调整为 ${val} 人`,
+        };
+      });
+    },
+
+    /** 14. 标记 / 取消「期待汇合」（仅离场领衔槽，明确允许 stage >= 4；幂等开关不抢占 5 秒撤回槽）。 */
+    toggleReunion(rawName, nextActive) {
+      const name = cleanName(rawName);
+      if (!name) return Promise.resolve({ ok: false, message: '未识别到有效角色名' });
+
+      return committer.commit((root, ctx) => {
+        const { vm, relRawTotal, rosterMap, activeMap, peerOwnerMap } = buildActionContext(ctx.statData, ctx.chat, ctx.eventHooks);
+        const cfg = ensureConfig(root);
+        const blockedList = gcNameList(cfg['屏蔽'], { relRawTotal, rosterMap });
+        const blockedSet = new Set(blockedList);
+        const reunionMap = gcReunionMap(cfg['汇合'], {
+          activeMap,
+          blockedSet,
+          turnIndex: vm.meta.turnIndex,
+        });
+
+        const currentlyOn = hasOwn(reunionMap, name);
+        const wantReunion = nextActive === undefined ? !currentlyOn : Boolean(nextActive);
+
+        if (!wantReunion) {
+          delete reunionMap[name];
+          cfg['屏蔽'] = blockedList;
+          if (Object.keys(reunionMap).length > 0) {
+            cfg['汇合'] = reunionMap;
+          } else {
+            delete cfg['汇合'];
+          }
+          return { ok: true, message: `已取消期待与「${name}」汇合` };
+        }
+
+        const peerOwner = peerOwnerMap.get(name);
+        if (peerOwner) {
+          return { ok: false, message: `该角色正随 ${peerOwner} 同行中` };
+        }
+
+        const card = activeMap.get(name);
+        if (!card) return { ok: false, message: `「${name}」当前不在活跃日程中` };
+        if (blockedSet.has(name)) return { ok: false, message: `「${name}」当前为暂不登场，请先恢复登场` };
+        if (card.present) return { ok: false, message: '伙伴正在身边同行，无需标记汇合' };
+        if (card.muted || card.upstreamRelease) return { ok: false, message: `「${name}」正处于专属剧情礼让期` };
+        if (card.retiring) return { ok: false, message: `「${name}」本轮即将暂别当前日程，暂不可标记汇合` };
+
+        reunionMap[name] = vm.meta.turnIndex;
+        cfg['屏蔽'] = blockedList;
+        cfg['汇合'] = reunionMap;
+        return { ok: true, message: `已标记期待与「${name}」汇合` };
       });
     },
   };

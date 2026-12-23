@@ -43,6 +43,35 @@ function parseFiniteNum(raw) {
   return Number.isFinite(n) ? n : null;
 }
 
+/** 严格解析非负安全整数（同口径拒绝数组、对象、布尔、负数与小数，供 reader.js 与 actions.js 共用）。 */
+export function parseNonNegSafeInt(raw) {
+  const s = txt(raw).trim();
+  if (!/^\d+$/.test(s)) return null;
+  const n = Number(s);
+  return Number.isSafeInteger(n) && n >= 0 ? n : null;
+}
+
+/**
+ * 复算「期待汇合」亮灯态（前端亮灯口径：0 <= turnIndex - reqTurn <= 12，允许首轮 reqTurn === 0；
+ * 若领衔在场/退池/静音/屏蔽，或合并传信已置 已获知: true 且 lastRumorTurn > reqTurn，均不亮假灯）。
+ */
+export function isReunionActive(cur, rawTurn, turnIndex, rumorTurnInfo = null) {
+  if (!cur || cur.retiring || cur.muted || cur.present || cur.blocked) return false;
+  const reqTurn = parseNonNegSafeInt(rawTurn);
+  if (reqTurn === null) return false;
+  const diff = turnIndex - reqTurn;
+  if (diff < 0 || diff > WB_CFG.reunionTtlTurns) return false;
+  if (
+    rumorTurnInfo
+    && rumorTurnInfo.hasValidRumorTurn
+    && rumorTurnInfo.lastRumorTurn > reqTurn
+    && cur.known
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function normalizeDay(raw) {
   const s = txt(raw).trim();
   if (!s) return '';
@@ -658,11 +687,30 @@ export function buildEnsembleViewModel({ statData = {}, chat = [], eventHooks = 
     return Math.min(WB_CFG.maxImprintsCap, Math.max(WB_CFG.minImprintsCap, Math.trunc(Number(s))));
   })();
 
-  // 5. 解析活跃池（实时隐藏删隐角色）
+  const effSplitThreshold = (() => {
+    const raw = configRaw['随行阈值'];
+    if (typeof raw !== 'number' || !Number.isInteger(raw)) return WB_CFG.splitThresholdDefault;
+    if (raw === 0 || (raw >= WB_CFG.splitThresholdMin && raw <= WB_CFG.splitThresholdMax)) return raw;
+    return WB_CFG.splitThresholdDefault;
+  })();
+
+  // 预解析上次传闻轮次，供 期待汇合 亮灯复算与诊断复用
+  const lastRumorDay = hasLastRumorObj ? normalizeDay(lastRumorRaw['日']) : '';
+  const parsedLastRumorTurn = hasLastRumorObj ? parseNonNegSafeInt(lastRumorRaw['轮']) : null;
+  const rumorTurnInfo = {
+    hasValidRumorTurn: parsedLastRumorTurn !== null,
+    lastRumorTurn: parsedLastRumorTurn,
+  };
+
+  // 5. 两遍扫描活跃池（100% 对齐 worldbook/20-state-core.js 同口径只读清洗 同行，彻底防 T+1 泄露 _隐藏 角色名）
   const activeMap = Object.create(null);
+  const activeMemberMap = Object.create(null);
+  const peerOwnerMap = Object.create(null);
   const activeEntries = [];
   let legacyNullRetireCount = 0;
   let inPresentTeamGap = false;
+
+  // Pass 1：先登记全部合法领衔活跃槽，确保独立活跃槽永远优先于同行挂载
   for (const [rawKey, rawRec] of Object.entries(activeRaw)) {
     if (UNSAFE_KEYS.has(rawKey)) continue;
     const name = txt(rawKey).trim();
@@ -679,42 +727,10 @@ export function buildEnsembleViewModel({ statData = {}, chat = [], eventHooks = 
     const lastDay = normalizeDay(rawRec['上次推进日']);
     const known = !isExplicitFalse(rawRec['已获知']);
     const elapsed = currentDay && lastDay ? diffDays(lastDay, currentDay) : null;
-    const lastTurnText = txt(rawRec['上次推进轮']).trim();
-    const parsedLastTurn = /^\d+$/.test(lastTurnText) ? Number(lastTurnText) : null;
-    const lastTurn = parsedLastTurn !== null && Number.isSafeInteger(parsedLastTurn) ? parsedLastTurn : null;
+    const lastTurn = parseNonNegSafeInt(rawRec['上次推进轮']);
     const turnsElapsed = lastTurn !== null && turnIndex >= lastTurn ? (turnIndex - lastTurn) : null;
     const isClockUnusable = elapsed === null || elapsed < 0;
-    const retireStaleDays = type === '远征'
-      ? WB_CFG.expeditionRetireStaleDays
-      : (rel?.contracted
-        ? WB_CFG.contractedRetireStaleDays
-        : (type === '流动' ? WB_CFG.mobileRetireStaleDays : WB_CFG.settledRetireStaleDays));
-    const retireStaleTurns = type === '远征'
-      ? WB_CFG.expeditionRetireStaleTurns
-      : (rel?.contracted
-        ? WB_CFG.contractedRetireStaleTurns
-        : (type === '流动' ? WB_CFG.mobileRetireStaleTurns : WB_CFG.settledRetireStaleTurns));
-    const isDayRetireDue = !isClockUnusable && elapsed >= retireStaleDays;
-    const isTurnCountRetireDue = isClockUnusable && !rel?.present && turnsElapsed !== null && turnsElapsed >= retireStaleTurns;
-    const canLegacyNullRetire = !rel?.muted
-      && stage >= 4
-      && !known
-      && isClockUnusable
-      && !rel?.present
-      && turnsElapsed === null
-      && legacyNullRetireCount < WB_CFG.legacyNullRetirePerTurn;
-    if (canLegacyNullRetire) legacyNullRetireCount += 1;
-    const isNormalRetireDue = !rel?.muted && stage >= 4 && (known || isDayRetireDue || isTurnCountRetireDue || canLegacyNullRetire);
-    const retiring = Boolean(rel?.upstreamRelease || isNormalRetireDue);
-    if (
-      isNormalRetireDue
-      && rel?.present
-      && type !== '远征'
-      && !lockedSet.has(name)
-      && !blockedSet.has(name)
-    ) {
-      inPresentTeamGap = true;
-    }
+
     const entry = {
       name,
       rel,
@@ -740,15 +756,91 @@ export function buildEnsembleViewModel({ statData = {}, chat = [], eventHooks = 
       turnsElapsed,
       isClockUnusable,
       known,
-      retiring,
+      retiring: false,
+      hasRawPeersProp: Object.prototype.hasOwnProperty.call(rawRec, '同行'),
+      rawPeers: rawRec['同行'],
+      peers: [],
+      hasContractedMember: Boolean(rel?.contracted),
       timeText: formatActivityTimeText({ present: Boolean(rel?.present), elapsed, turnsElapsed, isClockUnusable }),
       recordStamp: formatRecordStamp({ present: Boolean(rel?.present), lastDay, currentDay, lastTurn }),
       manualAdvance: false,
+      reunionActive: false,
+      reunionTurn: null,
       sameLocPeers: [],
       orderIdx: rel ? rel.orderIdx : 9999,
     };
     activeMap[name] = entry;
+    activeMemberMap[name] = entry;
     activeEntries.push(entry);
+  }
+
+  // Pass 2：按领衔顺序确定性只读清洗 同行，派生 peerOwnerMap / activeMemberMap 与组级超期退池判定（待退槽释放占坑）
+  for (const entry of activeEntries) {
+    const validPeerNames = [];
+    const validPeerRels = [];
+    if (entry.hasRawPeersProp && Array.isArray(entry.rawPeers)) {
+      for (const rawItem of entry.rawPeers) {
+        if (typeof rawItem !== 'string') continue;
+        const pName = rawItem.trim();
+        if (!pName || rawItem !== pName || UNSAFE_KEYS.has(pName)) continue;
+        if (pName === entry.name || activeMap[pName] || peerOwnerMap[pName]) continue;
+        const pRel = relMap[pName] || null;
+        if ((relRawTotal > 0 && !pRel) || blockedSet.has(pName) || (pRel && pRel.upstreamRelease)) continue;
+        if (validPeerNames.length >= WB_CFG.maxPeersPerSlot) continue;
+        validPeerNames.push(pName);
+        if (pRel) validPeerRels.push(pRel);
+        peerOwnerMap[pName] = entry.name;
+        activeMemberMap[pName] = entry;
+      }
+    }
+    entry.peers = validPeerNames;
+    entry.hasContractedMember = Boolean(entry.contracted || validPeerRels.some((p) => p.contracted));
+
+    const retireStaleDays = entry.type === '远征'
+      ? WB_CFG.expeditionRetireStaleDays
+      : (entry.hasContractedMember
+        ? WB_CFG.contractedRetireStaleDays
+        : (entry.type === '流动' ? WB_CFG.mobileRetireStaleDays : WB_CFG.settledRetireStaleDays));
+    const retireStaleTurns = entry.type === '远征'
+      ? WB_CFG.expeditionRetireStaleTurns
+      : (entry.hasContractedMember
+        ? WB_CFG.contractedRetireStaleTurns
+        : (entry.type === '流动' ? WB_CFG.mobileRetireStaleTurns : WB_CFG.settledRetireStaleTurns));
+    const isDayRetireDue = !entry.isClockUnusable && entry.elapsed >= retireStaleDays;
+    const isTurnCountRetireDue = entry.isClockUnusable
+      && !entry.present
+      && entry.turnsElapsed !== null
+      && entry.turnsElapsed >= retireStaleTurns;
+    const canLegacyNullRetire = !entry.muted
+      && entry.stage >= 4
+      && !entry.known
+      && entry.isClockUnusable
+      && !entry.present
+      && entry.turnsElapsed === null
+      && legacyNullRetireCount < WB_CFG.legacyNullRetirePerTurn;
+    if (canLegacyNullRetire) legacyNullRetireCount += 1;
+    const isNormalRetireDue = !entry.muted
+      && entry.stage >= 4
+      && (entry.known || isDayRetireDue || isTurnCountRetireDue || canLegacyNullRetire);
+    const retiring = Boolean(entry.upstreamRelease || isNormalRetireDue);
+    entry.retiring = retiring;
+    if (retiring) {
+      // 对齐 TC16：待退槽释放 peerOwnerMap 占坑，防止误伤后续正常槽的合法同行
+      for (const pName of validPeerNames) {
+        if (peerOwnerMap[pName] === entry.name) delete peerOwnerMap[pName];
+      }
+    }
+    if (
+      isNormalRetireDue
+      && entry.present
+      && entry.type !== '远征'
+      && !lockedSet.has(entry.name)
+      && !blockedSet.has(entry.name)
+    ) {
+      inPresentTeamGap = true;
+    }
+    delete entry.hasRawPeersProp;
+    delete entry.rawPeers;
   }
 
   // 解析有效手动推进标记（对齐 20-state-core.js）
@@ -760,10 +852,8 @@ export function buildEnsembleViewModel({ statData = {}, chat = [], eventHooks = 
       if (!name || UNSAFE_KEYS.has(name) || blockedSet.has(name) || manualAdvanceMap[name] !== undefined) continue;
       const cur = activeMap[name];
       if (!cur || cur.retiring || cur.muted || cur.present || cur.stage >= 4) continue;
-      const turnText = txt(rawTurn).trim();
-      if (!/^\d+$/.test(turnText)) continue;
-      const reqTurn = Number(turnText);
-      if (!Number.isSafeInteger(reqTurn)) continue;
+      const reqTurn = parseNonNegSafeInt(rawTurn);
+      if (reqTurn === null) continue;
       // 面板处于当前轮 T 视图时，刚写入的 reqTurn === T 待下轮生效须立即高亮；回档（turnIndex < reqTurn）与已推（lastTurn > reqTurn）仍自动失效
       if (turnIndex < reqTurn) continue;
       if (cur.lastTurn !== null && cur.lastTurn > reqTurn) continue;
@@ -771,6 +861,22 @@ export function buildEnsembleViewModel({ statData = {}, chat = [], eventHooks = 
       cur.manualAdvance = true;
       manualCount += 1;
       if (manualCount >= WB_CFG.maxManualAdvanceChars) break;
+    }
+  }
+
+  // 解析有效期待汇合标记（前端亮灯口径 0 <= diff <= 12，同步 W2-11 合并传信抑制，防重复裁剪键复活）
+  const reunionSeen = Object.create(null);
+  let activeReunionCount = 0;
+  if (configRaw['汇合'] && typeof configRaw['汇合'] === 'object' && !Array.isArray(configRaw['汇合'])) {
+    for (const [rawKey, rawTurn] of Object.entries(configRaw['汇合'])) {
+      const name = txt(rawKey).trim();
+      if (!name || UNSAFE_KEYS.has(name) || blockedSet.has(name) || reunionSeen[name]) continue;
+      reunionSeen[name] = true;
+      const cur = activeMap[name];
+      if (!isReunionActive(cur, rawTurn, turnIndex, rumorTurnInfo)) continue;
+      cur.reunionActive = true;
+      cur.reunionTurn = parseNonNegSafeInt(rawTurn);
+      activeReunionCount += 1;
     }
   }
 
@@ -794,7 +900,7 @@ export function buildEnsembleViewModel({ statData = {}, chat = [], eventHooks = 
     if (UNSAFE_KEYS.has(rawKey)) continue;
     const name = txt(rawKey).trim();
     if (!name || rawKey !== name || !rawRec || typeof rawRec !== 'object' || Array.isArray(rawRec)) continue;
-    if (activeMap[name]) continue;
+    if (activeMemberMap[name]) continue;
     if (relRawTotal > 0 && (!relMap[name] || relMap[name].upstreamRelease)) continue;
     const cDay = normalizeDay(rawRec['日'] !== undefined ? rawRec['日'] : rawRec['退池日']);
     const cTurnRaw = rawRec['轮'] !== undefined ? rawRec['轮'] : rawRec['退池轮'];
@@ -854,7 +960,7 @@ export function buildEnsembleViewModel({ statData = {}, chat = [], eventHooks = 
     const fact = txt(rawRec['事']).trim();
     const direction = txt(rawRec['向']).trim();
     if (!fact && !direction) continue;
-    if (activeMap[name]) continue;
+    if (activeMemberMap[name]) continue;
     if (relRawTotal > 0 && (!relMap[name] || relMap[name].upstreamRelease)) continue;
     const day = normalizeDay(rawRec['日']);
     const parsed = day ? parseEraYmd(day) : null;
@@ -878,7 +984,7 @@ export function buildEnsembleViewModel({ statData = {}, chat = [], eventHooks = 
     for (const [rawKey, rawTrack] of Object.entries(configRaw['预约'])) {
       const name = txt(rawKey).trim();
       const track = txt(rawTrack).trim();
-      if (!name || UNSAFE_KEYS.has(name) || blockedSet.has(name) || reserveMap[name]) continue;
+      if (!name || UNSAFE_KEYS.has(name) || blockedSet.has(name) || reserveMap[name] || peerOwnerMap[name]) continue;
       if (track !== '常规' && track !== '远征') continue;
       const rel = relMap[name];
       if (relRawTotal > 0 && !rel) continue;
@@ -908,7 +1014,7 @@ export function buildEnsembleViewModel({ statData = {}, chat = [], eventHooks = 
   }
 
   const lockedWaitingList = lockedList
-    .filter((name) => !activeMap[name] && !reserveMap[name] && relMap[name] && !relMap[name].muted && !relMap[name].upstreamRelease)
+    .filter((name) => !activeMemberMap[name] && !reserveMap[name] && relMap[name] && !relMap[name].muted && !relMap[name].upstreamRelease)
     .map((name) => ({
       name,
       present: Boolean(relMap[name]?.present),
@@ -927,10 +1033,6 @@ export function buildEnsembleViewModel({ statData = {}, chat = [], eventHooks = 
   const expeditionGroup = activeEntries.filter((e) => e.type === '远征').sort(sortGroup);
 
   // 10. 传闻/来信状态复算
-  const lastRumorDay = hasLastRumorObj ? normalizeDay(lastRumorRaw['日']) : '';
-  const lastRumorTurnText = hasLastRumorObj ? txt(lastRumorRaw['轮']).trim() : '';
-  const rawLastRumorTurn = /^\d+$/.test(lastRumorTurnText) ? Number(lastRumorTurnText) : null;
-  const parsedLastRumorTurn = rawLastRumorTurn !== null && Number.isSafeInteger(rawLastRumorTurn) ? rawLastRumorTurn : null;
   const rumorDaysElapsed = currentDay && lastRumorDay ? diffDays(lastRumorDay, currentDay) : null;
   const rumorTurnsElapsed = parsedLastRumorTurn !== null && turnIndex >= parsedLastRumorTurn
     ? (turnIndex - parsedLastRumorTurn)
@@ -977,6 +1079,7 @@ export function buildEnsembleViewModel({ statData = {}, chat = [], eventHooks = 
 
   const roster = relList.map((r) => {
     const active = activeMap[r.name] || null;
+    const peerOwner = peerOwnerMap[r.name] || '';
     const isBlocked = blockedSet.has(r.name);
     const isLocked = lockedSet.has(r.name);
     const isCooling = cooldownSet.has(r.name);
@@ -993,6 +1096,9 @@ export function buildEnsembleViewModel({ statData = {}, chat = [], eventHooks = 
     } else if (active) {
       statusCode = 'active';
       statusLabel = active.type === '远征' ? '正在远行' : (r.present ? '在场动向中' : '离场动向中');
+    } else if (peerOwner) {
+      statusCode = 'active';
+      statusLabel = `随${peerOwner}同行`;
     } else if (isCooling) {
       statusCode = 'cooldown';
       statusLabel = '休整中';
@@ -1002,7 +1108,7 @@ export function buildEnsembleViewModel({ statData = {}, chat = [], eventHooks = 
     }
     const sortWeight = r.present && !isBlocked && !isStoryBusy
       ? 0
-      : (active && !isBlocked ? 1 : (reserve ? 2 : (isStoryBusy ? 4 : (isBlocked ? 5 : 3))));
+      : ((active || peerOwner) && !isBlocked ? 1 : (reserve ? 2 : (isStoryBusy ? 4 : (isBlocked ? 5 : 3))));
     return {
       name: r.name,
       present: r.present,
@@ -1010,6 +1116,7 @@ export function buildEnsembleViewModel({ statData = {}, chat = [], eventHooks = 
       affection: r.affection,
       identity: r.identity,
       activeTrack: active ? active.type : '',
+      peerOwner,
       locked: isLocked,
       blocked: isBlocked,
       cooling: isCooling,
@@ -1028,6 +1135,8 @@ export function buildEnsembleViewModel({ statData = {}, chat = [], eventHooks = 
     || (Number(b.contracted) - Number(a.contracted))
     || (Math.abs(b.affection) - Math.abs(a.affection))
     || (a.orderIdx - b.orderIdx));
+
+  const peerGroupCount = activeEntries.filter((e) => !e.retiring && e.peers.length > 0).length;
 
   return {
     meta: {
@@ -1053,6 +1162,9 @@ export function buildEnsembleViewModel({ statData = {}, chat = [], eventHooks = 
       imprintMax: effMaxImprints,
       cooldownCount: cooldownList.length,
       blockedCount: blockedList.length,
+      splitThreshold: effSplitThreshold,
+      peerGroupCount,
+      activeReunionCount,
     },
     groups: {
       present: presentGroup,
@@ -1092,6 +1204,7 @@ export function buildSafeDiagnosticSnapshot(vm) {
       absentMax: Number(c.absentMax || WB_CFG.maxAbsentQuota),
       expedition: Number(c.expedition || 0),
       expeditionMax: Number(c.expeditionMax || WB_CFG.maxExpeditionQuota),
+      peerGroupCount: Number(c.peerGroupCount || 0),
     },
     config: {
       lockedCount: Number(c.locked || 0),
@@ -1100,6 +1213,8 @@ export function buildSafeDiagnosticSnapshot(vm) {
       manualAdvanceCount: Number(c.manualAdvanceCount || 0),
       expeditionQuota: Number(c.expeditionMax || WB_CFG.maxExpeditionQuota),
       imprintLimit: Number(c.imprintMax || WB_CFG.maxImprints),
+      splitThreshold: Number.isInteger(c.splitThreshold) ? c.splitThreshold : WB_CFG.splitThresholdDefault,
+      activeReunionCount: Number(c.activeReunionCount || 0),
     },
     archive: {
       imprintCount: Number(c.imprintCount || 0),
