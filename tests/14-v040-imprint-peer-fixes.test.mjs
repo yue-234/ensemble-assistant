@@ -749,12 +749,12 @@ test('V4-09/10. 前端 +1 软溢位兼容（2/1）与迷雾防同行剧透 + 同
   assert.equal(bodyEl.innerHTML.includes('value="同行星"'), false, '无 data-query 跳转名册时必须清空残留搜索词');
   assert.equal(bodyEl.innerHTML.includes('ea-roster-expand'), false, '无 data-query 跳转名册时必须收起旧展开卡片');
 
-  // 2/1 软溢位态下暂别一位远征角色（跌回 1/1 满额）再点击 5 秒撤回，须被 >= 拦截绝不回灌溢位席
+  // 2/1 软溢位态下误点暂别一位远征角色（跌回 1/1），5 秒撤回须允许无损恢复原 2/1 软溢位席
   const retireRes = await actions.retireActive('远征破冰乙');
   assert.equal(retireRes.ok, true);
   assert.equal(typeof retireRes.undoFn, 'function');
   const undoRes = await retireRes.undoFn();
-  assert.equal(undoRes.ok, false, '回落至 1/1 满额时 5 秒撤回不得重新突破玩家远征上限');
+  assert.equal(undoRes.ok, true, '2/1 软溢位态下暂别后的 5 秒撤回须允许无损恢复原保留席');
 
   // M3 端到端撤回闭环：retireActive().undoFn() 过滤 blocked/upstreamRelease、保留纯 muted，且静默父槽键序在前时与 sanitizeEnsembleRoot 同口径不造物理冲突
   let e2eSd = {
@@ -880,4 +880,65 @@ test('V4-11. test.5 纯减法防错位改写：去除开头老角色点名，纯
   });
   assert.match(advanceRes.update, /每次推进仅按子路径更新既有标准键/);
   assert.match(advanceRes.update, /保留原目标与现状中已确立的具体事物/);
+});
+
+test('V4-12. 2/1 远征软溢位下 retireActive 与 switchTrack 的 5 秒撤回可正常恢复，且普通 1/1 不可借撤回卡出软溢位', async () => {
+  let sd = {
+    世界: { 时间: '复兴纪元488年-8月-20日', 地点: '王都' },
+    关系列表: {
+      远征甲: { 在场: false, 好感度: 60, 身份: '探险家' },
+      破冰乙: { 在场: false, 好感度: 55, 身份: '流浪剑士' },
+      候补丙: { 在场: false, 好感度: 50, 身份: '游侠' },
+    },
+    事件: {
+      群像助手: {
+        版本: 1,
+        活跃: {
+          远征甲: { 类型: '远征', 地点: '霜谷', 阶段: 2, 目标: '探遗迹', 现状: '扎营', 上次推进日: '复兴纪元488年-8月-18日', 上次推进轮: 9, 已获知: true },
+          破冰乙: { 类型: '远征', 地点: '北境', 阶段: 1, 目标: '追查旧商路', 现状: '刚启程', 上次推进日: '复兴纪元488年-8月-20日', 上次推进轮: 10, 已获知: false },
+        },
+      },
+    },
+  };
+  const committer = createCommitter({
+    getParentWindow: () => ({}),
+    getMvuApi: () => ({
+      getMvuData: () => ({ stat_data: structuredClone(sd) }),
+      replaceMvuData: async (next) => { sd = structuredClone(next.stat_data); return true; },
+    }),
+    isGenerating: () => false,
+    getFloorSignature: () => ({ chatId: 'c-ovf', msgId: 10, swipeId: 0, chatCount: 20 }),
+    getChatArray: () => [],
+    getEventHooks: () => null,
+    saveChat: async () => {},
+    refreshLastMessage: async () => {},
+    replySettleMs: 0,
+  });
+  const actions = createEnsembleActions({ committer });
+
+  // 1) 2/1 软溢位下暂别破冰乙 -> 5 秒撤回必须成功恢复为 2/1
+  const rRetire = await actions.retireActive('破冰乙');
+  assert.equal(rRetire.ok, true);
+  assert.equal(Boolean(sd.事件.群像助手.活跃['破冰乙']), false);
+  const uRetire = await rRetire.undoFn();
+  assert.equal(uRetire.ok, true, '2/1 软溢位下暂别后的 5 秒撤回必须允许恢复');
+  assert.equal(sd.事件.群像助手.活跃['破冰乙']?.['类型'], '远征');
+
+  // 2) 2/1 软溢位下换轨破冰乙 -> 5 秒撤回必须成功恢复为 2/1
+  const rSwitch = await actions.switchTrack('破冰乙', '常规');
+  assert.equal(rSwitch.ok, true);
+  assert.equal(Boolean(sd.事件.群像助手.活跃['破冰乙']), false);
+  const uSwitch = await rSwitch.undoFn();
+  assert.equal(uSwitch.ok, true, '2/1 软溢位下换轨后的 5 秒撤回必须允许恢复');
+  assert.equal(sd.事件.群像助手.活跃['破冰乙']?.['类型'], '远征');
+
+  // 3) 非软溢位 1/1 下暂别 -> 安排新人占满 1/1 -> 旧撤回必须被拦住，严禁卡出虚假 2/1
+  delete sd.事件.群像助手.活跃['破冰乙'];
+  const rNormal = await actions.retireActive('远征甲');
+  assert.equal(rNormal.ok, true);
+  const rEnroll = await actions.directInsertActive('候补丙', '远征', '北上寻线索');
+  assert.equal(rEnroll.ok, true);
+  const uNormal = await rNormal.undoFn();
+  assert.equal(uNormal.ok, false, '非软溢位 1/1 被占满后不可借撤回挤成 2/1');
+  assert.equal(Boolean(sd.事件.群像助手.活跃['远征甲']), false);
 });

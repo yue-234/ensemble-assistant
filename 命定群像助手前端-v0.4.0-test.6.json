@@ -1,10 +1,10 @@
 {
   "type": "script",
   "enabled": true,
-  "name": "命定群像助手·旅团名簿（v0.4.0-test.5 测试版）",
+  "name": "命定群像助手·旅团名簿（v0.4.0-test.6 测试版）",
   "id": "b7d2e418-5c6a-4f19-8e31-6a9c4b2d7f15",
   "content": "import 'https://gcore.jsdelivr.net/gh/yue-234/ensemble-assistant@dev/dist/ensemble-assistant.js'",
-  "info": "命定群像助手 v0.4.0-test.5 远程测试版（单行 import，指向 dev 分支；可在面板设置页手动切换版本）。测试期间请关闭正式版脚本，并配套导入「命定群像助手世界书v0.4.0-test.5.json」。",
+  "info": "命定群像助手 v0.4.0-test.6 远程测试版（单行 import，指向 dev 分支；可在面板设置页手动切换版本）。测试期间请关闭正式版脚本，并配套导入「命定群像助手世界书v0.4.0-test.6.json」。",
   "button": {
     "enabled": false,
     "buttons": []

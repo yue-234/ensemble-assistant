@@ -567,6 +567,7 @@ export function createEnsembleActions({ committer }) {
         }
 
         const prevActive = deepClone(active[name]);
+        const prevExpOverflow = prevActive?.['类型'] === '远征' && vm.counts.expedition > vm.counts.expeditionMax;
         const hadPrevReserve = isPlainObj(cfg['预约']) && hasOwn(cfg['预约'], name);
         const prevReserve = hadPrevReserve ? cfg['预约'][name] : undefined;
         const hadPrevManual = isPlainObj(cfg['推进']) && hasOwn(cfg['推进'], name);
@@ -595,8 +596,9 @@ export function createEnsembleActions({ committer }) {
           const isExp = prevActive?.['类型'] === '远征';
           const uRel = uRosterMap.get(name);
           const isPres = Boolean(uRel?.present);
+          const expUndoLimit = prevExpOverflow ? (uVm.counts.expeditionMax + 1) : uVm.counts.expeditionMax;
           const full = isExp
-            ? uVm.counts.expedition >= uVm.counts.expeditionMax
+            ? uVm.counts.expedition >= expUndoLimit
             : ((isPres ? uVm.counts.present >= WB_CFG.maxPresentQuota : uVm.counts.absent >= WB_CFG.maxAbsentQuota)
               || (uVm.counts.present + uVm.counts.absent) >= WB_CFG.maxActive);
           if (full) {
@@ -678,6 +680,7 @@ export function createEnsembleActions({ committer }) {
         const isBlocked = blockedSet.has(name);
 
         const prevActive = deepClone(active[name]);
+        const prevExpOverflow = prevActive?.['类型'] === '远征' && vm.counts.expedition > vm.counts.expeditionMax;
         const hadPrevCooldown = isPlainObj(root['冷却']) && hasOwn(root['冷却'], name);
         const prevCooldown = hadPrevCooldown ? deepClone(root['冷却'][name]) : undefined;
         const hadPrevManual = isPlainObj(cfg['推进']) && hasOwn(cfg['推进'], name);
@@ -709,8 +712,9 @@ export function createEnsembleActions({ committer }) {
           const isExp = prevActive?.['类型'] === '远征';
           const uRel = uRosterMap.get(name);
           const isPres = Boolean(uRel?.present);
+          const expUndoLimit = prevExpOverflow ? (uVm.counts.expeditionMax + 1) : uVm.counts.expeditionMax;
           const full = isExp
-            ? uVm.counts.expedition >= uVm.counts.expeditionMax
+            ? uVm.counts.expedition >= expUndoLimit
             : ((isPres ? uVm.counts.present >= WB_CFG.maxPresentQuota : uVm.counts.absent >= WB_CFG.maxAbsentQuota)
               || (uVm.counts.present + uVm.counts.absent) >= WB_CFG.maxActive);
           if (full) {
