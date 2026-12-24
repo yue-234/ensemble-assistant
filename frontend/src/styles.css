@@ -683,6 +683,27 @@ body {
   text-overflow: ellipsis;
 }
 
+.ea-peer-link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: none;
+  border-radius: 3px;
+}
+
+.ea-peer-link:hover,
+.ea-peer-link:focus-visible {
+  text-decoration: underline;
+  outline: none;
+}
+
+.ea-peer-link:focus-visible {
+  box-shadow: 0 0 0 1.5px var(--border-brass);
+}
+
 /* 卡片右上角清爽按钮组 */
 .ea-card-ops {
   display: flex;

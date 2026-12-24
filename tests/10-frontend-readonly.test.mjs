@@ -1098,10 +1098,23 @@ test('reader & render (I-16 Slice 2)：同行只读清洗防 _隐藏 泄密、�
   });
   panel.open();
 
-  // 4a) 活跃卡展示静态副标签（不含 隐身鬼），且迷雾卡与 manualAdvance 并存时缩写为「✦ 推进 · 待汇合」
-  assert.ok(bodyEl.innerHTML.includes('<div class="ea-peer-subtag">同行：同行丁、同行戊</div>'));
+  // 4a) 迷雾态隐藏领衔乙顶部同行副标签防剧透（且绝不泄露 隐身鬼），迷雾卡与 manualAdvance 并存时缩写为「✦ 推进 · 待汇合」
+  const getLeaderBCardHtml = () => {
+    const m = bodyEl.innerHTML.match(/<article[^>]*data-char-card="领衔乙"[\s\S]*?<\/article>/);
+    return m ? m[0] : '';
+  };
+  assert.equal(getLeaderBCardHtml().includes('ea-peer-subtag'), false, '迷雾态须隐藏领衔乙同行副标签防剧透');
+  assert.equal(getLeaderBCardHtml().includes('同行丁'), false, '迷雾态须隐藏领衔乙同行姓名防剧透');
   assert.equal(bodyEl.innerHTML.includes('隐身鬼'), false, '渲染层绝不得泄露 _隐藏 同行角色名');
   assert.ok(bodyEl.innerHTML.includes('✦ 推进 · 待汇合'), '迷雾卡并存推进与汇合时须显示缩写文案');
+
+  // 4a-2) 单条偷看展开后展示可点同行按钮（仍不含 隐身鬼），收起后再恢复隐藏
+  rootEl.dispatch('click', { target: makeNode('div', { 'data-action': 'reveal-fog', 'data-name': '领衔乙' }) });
+  assert.ok(getLeaderBCardHtml().includes('<button type="button" class="ea-peer-link" data-action="jump-roster" data-filter="all" data-query="同行丁" data-expand="同行丁"'));
+  assert.ok(getLeaderBCardHtml().includes('data-query="同行戊"'));
+  assert.equal(bodyEl.innerHTML.includes('隐身鬼'), false, '偷看展开后也绝不得泄露 _隐藏 同行角色名');
+  rootEl.dispatch('click', { target: makeNode('button', { 'data-action': 'hide-fog', 'data-name': '领衔乙' }) });
+  assert.equal(getLeaderBCardHtml().includes('ea-peer-subtag'), false, '收起迷雾后应再次隐藏领衔乙同行副标签');
 
   // 4b) 仅单亮期待汇合时迷雾卡展示「✦ 已标记期待汇合」
   leaderB.manualAdvance = false;

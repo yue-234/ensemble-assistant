@@ -13,7 +13,10 @@ const __dirname = path.dirname(__filename);
 const require = createRequire(import.meta.url);
 
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
-export const VERSION = `v${String(pkg.version || '0.3.0').replace(/^v/i, '')}`;
+if (!pkg || typeof pkg.version !== 'string' || !pkg.version.trim()) {
+  throw new Error('package.json 缺少有效的 version 字段');
+}
+export const VERSION = `v${pkg.version.trim().replace(/^v/i, '')}`;
 export const FRONTEND_VERSION = VERSION;
 export const IS_PRERELEASE = VERSION.includes('-');
 

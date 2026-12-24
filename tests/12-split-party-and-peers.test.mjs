@@ -721,7 +721,7 @@ test('I-16-09. 40-tpl-update 模板协议与瘦身门禁（8 键固定模板禁�
   });
   assert.match(multiEnroll.update, /单槽小队 `同行` 规范/);
   assert.match(multiEnroll.update, /独行时严禁写入 `同行` 键或空数组 `\[\]`/);
-  assert.match(multiEnroll.update, /远征槽不得带入低好感或敌对同行者/);
+  assert.match(multiEnroll.update, /可同行：离场乙/);
   assert.match(multiEnroll.update, /，且严禁修改、删除或覆写 `\/事件\/群像助手\/配置`/);
   const psMulti = extractJsonPatches(multiEnroll.update);
   assert.equal(psMulti.length, 1);

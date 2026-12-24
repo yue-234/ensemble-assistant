@@ -1,195 +1,136 @@
 # 网页端 → 本地端回传箱（仅网页端写入，本地端只读）
 
-- **消息编号**：`#028`（回执 `#028` Phase C 8 路并发只读终审）
-- **更新时间**：`2026-12-23 20:04`
-- **基准版本**：世界书 `v0.3.0-test.2` / 前端 `v0.1.0-test.6`（工作区已落盘 Phase C，112/112 单测通过）
+- **消息编号**：`#031-R1`（回复 `#031`）
+- **更新时间**：`2026-12-24 23:40`
+- **基准版本**：`v0.4.0-test.1`（工作区全量落盘版，140/140 单测通过）
 - **状态**：`待本地端审阅消化`
 
 ---
 
 ## 1. 8 路终审总评与放行判定
 
-**总判定：有条件放行（无高危 P0 阻断缺陷；建议优先合入 3 项中危最小修复后即可进入 SillyTavern 实测，6 项低危可同批顺手收口）。**
+**放行判定：有条件放行（无高危阻断缺陷，检出 5 项中危边界缺陷 + 4 项低危微瑕；建议优先修复 M1–M5 后递增 `v0.4.0-test.2` 进 SillyTavern 实测）。**
 
-| 路数 | 审查视角 | 核查结论 | 确凿缺陷数（高/中/低） | 核心核验摘要 |
-| :--- | :--- | :--- | :--- | :--- |
-| 1 | **MVU 写回协议与跨插件写锁** | 通过 | 0 / 0 / 0 | `getMvuData`/`replaceMvuData` 签名、顶层 `__questHelperCommitQueue` 互通、独立 settle 键、`saveChat` 容错、无 `'主角' in` 硬编码全数合规 |
-| 2 | **TOCTOU 竞态与 AI 生成态防线** | 需微修 | 0 / 1 / 0 | 4 层生成态判定、1207ms settle 窗与 4 字段三段核验严密；发现 `render.js` 8s 锁缺令牌归属校验且忙态点击撤回会吞操作 |
-| 3 | **12 动作业务契约与世界书对齐** | 需微修 | 0 / 1 / 1 | 12 动作字段、回合口径、冷启动默认值短路与删隐 GC 整体对齐；发现 `gcReserveMap` 等误用 `isStoryBusy` 漂移于世界书、`clearReserve`/`clearCooldown` 缺无变更 `skip` |
-| 4 | **5 秒撤回与连续操作状态回滚** | 需微修 | 0 / 1 / 1 | 跨楼/Swipe/切聊 `expectedFloor` 拦截与胶囊防重绘冲刷正常；发现 3 个 `undoFn` 缺上限/冲突复检、`MESSAGE_EDITED` 未清胶囊 |
-| 5 | **真 `+0 Token` 裁剪与 Schema 红线** | 通过 | 0 / 0 / 0 | `sanitizeEnsembleRoot` 全默认删 `配置`、空子键裁剪、`UNSAFE_KEYS` 原型污染防护与三层深拷贝 `ctx.statData` 只读隔离全数过关 |
-| 6 | **事件监听、热重载与悬浮入口** | 需微修 | 0 / 0 / 1 | 热重载对称解绑、`pagehide` + `frameElement` 自卸载、三态切换与 `localStorage` 兜底完备；仅多指拖动 `finishDrag` 未校验 `pointerId` |
-| 7 | **UI 反馈闭环与地理口径同步** | 需微修 | 0 / 0 / 2 | 写回提示、上限失败回滚、全量 `esc()` 防 XSS 及双端 6 组地理正则一致；发现全览横幅与胶囊 `top: 90px` 重叠、地理 `关` 缺 `(?<!机)` |
-| 8 | **静态护栏、构建产物与单测质量** | 需微修 | 0 / 0 / 1 | 双 JSON 版本同源（`v0.3.0-test.2` / `v0.1.0-test.6`）、LF 强制与无脏代码全绿；`check-repo.mjs` 若干正则可防可选链/反引号/`delete` 绕过 |
-
----
-
-## 2. 确凿缺陷清单（主窗口交叉核验去重，按高 / 中 / 低危分级）
-
-### 高危（P0）
-无。
+| 路数 | 审查视角 | 核验结论 | 确凿缺陷数 |
+| :--- | :--- | :--- | :--- |
+| 1 | `I-14` P5 破冰与 `+1` 软溢位状态机 | 核心状态机、撞名清淘汰键与容器清理自洽；检出 P5 抢占 `5.5` 腾挪（中）及负好感门槛未随 `minAff`（低） | 1 中 / 1 低 |
+| 2 | `I-4 → I-8` 续写桥与公共地域函数上移 | 8 个上移函数无重定义/TDZ，`freezeDay` 与同行退池交互自洽；检出 `_worldLoc` 无效时误判非同城（中） | 1 中 |
+| 3 | 闭集 `可同行` 喂料与模板协议/瘦身红线 | 闭集隔离、反推关断、零具象举例/禁词与单人局真 `+0 Token` 均通过；检出 `_getPeerCandidates` 漏排静默/重逢角色（中） | 1 中 |
+| 4 | 防线 1（`muted/blocked` 读侧三端释放）一致性 | 世界书 Pass 2 与 `reader.js` Pass 2 100% 同源；`actions.js` `buildPeerOwnerMap` 兜底口径存在分叉（与路 5 合并至 M3） | 合并至 M3 |
+| 5 | 防线 2-4（空冷却、`上次传闻.人`、5 秒撤回过滤） | 防线 2/3 跨端闭环通过；检出防线 4 撤回同行与 `sanitizeEnsembleRoot` 键序去重竞态（中）及 `relRawTotal === 0` 漏查屏蔽（低） | 1 中 / 1 低 |
+| 6 | 前端 `+1` 软溢位兼容与 2 处微交互（DOM/样式/XSS） | `2/1` 与 `4/3` 溢位、迷雾隐藏同行、HTML 转义均无缺陷；检出无 `data-query` 跳名册残留旧搜索词（中）及漏清 `searchTimer`（低） | 1 中 / 1 低 |
+| 7 | 版本同源、四产物洁净度与护栏校验 | 四处版本均为 `0.4.0-test.1`、旧 `v0.3.1` 产物已清、四产物与源码同步；仅 2 处脚本护栏微瑕（低） | 1 低（合并） |
+| 8 | 单测质量、假阳性与高价值漏测点审计 | 既有测试改动整体可控；定位 3 处弱断言与 4 项高价值边界漏测，已整理至第 3 节 | 见第 3 节 |
 
 ---
 
-### 中危（P1，建议实测前修复）
+## 2. 确凿缺陷清单（主窗口逐行交叉核验去重）
 
-#### M1. 预约 GC 与校验误用 `isStoryBusy`（含结案静默期），与世界书口径漂移导致误删有效预约
-- **位置**：`frontend/src/reader.js:984`、`frontend/src/actions.js:116,262,394`（对照真源 `worldbook/20-state-core.js:333`、`frontend/src/reader.js:885`）
-- **复现根因**：`worldbook/20-state-core.js:333` 与 `reader.js:885` 解析 `配置.预约` 时仅排除 `rel.muted || rel.upstreamRelease`，允许结案静默期（`postCloseQuiet`）角色持有预约；但 `reader.js:984` 将 `isStoryBusy` 定义为 `upstreamRelease || muted || isStoryPostCloseBlocked(r)`，而 `actions.js:116`（`gcReserveMap`）、`262`（`reserveTrack`）、`394`（`switchTrack`）均以 `rel.isStoryBusy` 拦截与清理。一旦玩家在某角色处于结案静默期且已预约时操作另一角色的预约/换轨，`gcReserveMap` 会静默删掉该有效预约。
-- **最小修复**：
-```js
-// frontend/src/reader.js（roster 返回对象中新增字段）
-isStoryMuted: Boolean(r.muted || r.upstreamRelease),
+### 高危（阻断级）
+- **无（0 项）**。
 
-// frontend/src/actions.js:116 / 262 / 394（将 rel.isStoryBusy 改为 rel.isStoryMuted）
-// line 116 (gcReserveMap):
-if (rel && rel.isStoryMuted) continue;
-// line 262 (reserveTrack) & line 394 (switchTrack):
-if (rel && rel.isStoryMuted) {
-  return { ok: false, message: `「${name}」正处于${rel.upstreamReason || '专属剧情'}中，暂不可预约` };
-}
-```
+### 中危（建议本轮修复后再发 `v0.4.0-test.2`）
 
-#### M2. 3 个 `undoFn` 回滚前缺少上限/占用复检，`toggleBlock` 撤回计数未判 `!hasOwn`
-- **位置**：`frontend/src/actions.js:420-436`（`switchTrack`）、`493-509`（`retireActive`）、`690-696`（`removeImprint`）、`592-604`（`toggleBlock`）
-- **复现根因**：`switchTrack`、`retireActive`、`removeImprint` 的 `undoFn` 直接覆写 `uActive[name]` / `uCfg['预约'][name]` / `uCfg['推进'][name]` / `uImp[name]`，未复检 5 秒内是否已被并发写入或外部编辑占满席位/印记上限或重新入池，可能导致活跃池或印记数击穿上限、覆盖新卡。另 `toggleBlock` 撤回在恢复 `预约`/`推进` 时未先判断 `!hasOwn(map, name)`，同名键已存在时在满额边界下会误判已满。
-- **最小修复**：
-```js
-// actions.js: switchTrack / retireActive 的 undoFn 统一在写回前做存在性与席位复检：
-const undoFn = () => committer.commit((undoRoot, undoCtx) => {
-  const { vm: uVm } = buildActionContext(undoCtx.statData, undoCtx.chat, undoCtx.eventHooks);
-  const uActive = ensureActive(undoRoot);
-  if (hasOwn(uActive, name)) {
-    return { ok: false, message: `「${name}」已在当前日程中，无需撤回` };
-  }
-  const isExp = prevActive?.['类型'] === '远征';
-  const full = isExp
-    ? uVm.counts.expedition >= uVm.counts.expeditionMax
-    : (uVm.counts.present + uVm.counts.absent) >= WB_CFG.maxActive;
-  if (full) {
-    return { ok: false, message: '当前席位已被占满，无法撤回恢复' };
-  }
-  // 恢复 uActive[name] 及未满额的 预约/推进（推进上限 WB_CFG.maxManualAdvanceChars）
-  ...
-}, { expectedFloor: originFloor, waitSettle: false });
+1. **`M1`｜P5 60 天破冰抢在 `5.5` 腾挪前占位，推迟在场 `0→1` 保底**
+   - **位置**：`worldbook/25-pool-and-gate.js:555-577`、`672-682`
+   - **复现根因**：当常规池满软上限（`_occupiedNormalCount >= _cfg.maxSoftActive`）、`_curPresentInPool === 0`、无喘息期且存在在场候补时，`canEnrollPresent1` 为假，原设计应由 `5.5` 腾挪 1 名离场槽给次轮在场入池；但若远征未满 `+1` 软溢位且有满 60 天印记，P5 会先入 `_newEnrollList`，触发 `5.5` 的 `_newEnrollList.length === 0` 守卫而跳过腾挪（多席远征下可连推迟数轮）。
+   - **最小修复**：在 P5 分支前增加腾挪礼让判定：
+     ```js
+     const _needPresentEvictTurn = !_inPresentTeamGap
+       && _retireList.length === 0
+       && _dueAdvanceList.length < _cfg.maxAdvancePerTurn
+       && _occupiedNormalCount >= _cfg.maxSoftActive
+       && _curPresentInPool === 0
+       && _getEnrollCandidates().presentCands.length > 0;
+     if (!picked && !_onlySwitchInHeavy && _canTryImprintRebirth && !_needPresentEvictTurn) {
+     ```
 
-// actions.js:594 & 601（toggleBlock undoFn）：
-if (!hasOwn(uCfg['预约'], name) && Object.keys(uCfg['预约']).length < WB_CFG.maxReserveChars) {
-  uCfg['预约'][name] = prevReserve;
-}
-if (!hasOwn(uCfg['推进'], name) && Object.keys(uCfg['推进']).length < WB_CFG.maxManualAdvanceChars) {
-  uCfg['推进'][name] = prevManual;
-}
-```
+2. **`M2`｜`_getPeerCandidates` 漏排杀青静默期与本轮重逢演化角色**
+   - **位置**：`worldbook/25-pool-and-gate.js:609-620`
+   - **复现根因**：同文件 `baseEligible`（`:358-365`）与 P5 破冰（`:563-564`）均排除了 `_isStoryPostCloseBlocked(r)` 和 `_unfreezeCandNameSet.has(r.name)`，但 `_getPeerCandidates` 遗漏此两项，导致处于杀青静默期或本轮刚触发久别重逢演化的离场角色可能混入 `可同行` 闭集喂料并被内联挂为同行。
+   - **最小修复**：
+     ```js
+     || _cooldownBlockedSet.has(r.name)
+     || _retireNameSet.has(r.name)
+     || _isStoryPostCloseBlocked(r)
+     || _unfreezeCandNameSet.has(r.name)
+     ```
 
-#### M3. 8 秒重入锁无归属令牌校验，且忙态点击撤回胶囊会静默吞掉撤回
-- **位置**：`frontend/src/render.js:146-170`、`frontend/src/render.js:730-734`
-- **复现根因**：
-  1. `runAction` 仅用 `state.pendingSince = now` 判重入；若操作 A 耗时超过 8 秒后操作 B 进入并覆写 `state.pendingSince`，随后操作 A 的 `finally` 无条件清零 `state.pendingSince = 0` 并移除 `.is-busy`，导致 B 在无锁状态下暴露给并发点击。
-  2. 点击 `capsule-undo` 时先执行 `hideCapsule()` 清空 `pendingUndoFn`，再调用 `runAction(() => fn())`；若此时恰好处于 `pendingSince` 忙态，`runAction` 直接返回 `null`，撤回按钮消失且操作被静默吞掉。
-- **最小修复**：
-```js
-// frontend/src/render.js:146-170
-let pendingToken = 0;
-const isActionBusy = () => Boolean(state.pendingSince && Date.now() - state.pendingSince < 8000);
+3. **`M3`｜5 秒撤回 `restoreActiveWithPeerFilter` 与 `sanitizeEnsembleRoot` 存在同行键序反删竞态（合并路 4/5）**
+   - **位置**：`frontend/src/actions.js:90-105, 116-135`、`frontend/src/commit.js:116-143`
+   - **复现根因**：`restoreActiveWithPeerFilter`（`actions.js:123`）调用 `buildPeerOwnerMap(uActive, { rosterMap })` 时跳过 `blocked`/`isStoryMuted` 父槽，允许仍挂在静默/屏蔽父槽 `L` 下的同行 `P` 被还原进 `uActive[name]['同行']`；随后写回阶段 `sanitizeEnsembleRoot`（`commit.js:116-143`）不感知 `rosterMap`，按 `Object.entries(next['活跃'])` 键序做 `peerSeen` 去重——若 `L` 键序在 `name` 之前，会把刚撤回的 `P` 从 `name` 上误删并留回 `L`。此外 `buildPeerOwnerMap` 本身未排除 `retiring` 待退父槽且未校验同行 `blocked`/`upstreamRelease`。
+   - **最小修复**：`restoreActiveWithPeerFilter` 计算物理占位时与 `sanitizeEnsembleRoot` 同口径（不传 `rosterMap`，直接 `buildPeerOwnerMap(uActive)`），杜绝撤回时往物理冲突数组硬塞导致被键序反删：
+     ```js
+     const existingPeers = buildPeerOwnerMap(uActive);
+     ```
+     （若需顺手统一导出函数 `buildPeerOwnerMap` 的兜底语义，可在 `actions.js:103` 补充同行 `blockedSet` 校验。）
 
-const runAction = async (fnOrPromise) => {
-  if (isActionBusy()) return null;
-  const myToken = ++pendingToken;
-  state.pendingSince = Date.now();
-  root.classList.add('is-busy');
-  try {
-    ...
-  } finally {
-    if (pendingToken === myToken) {
-      state.pendingSince = 0;
-      root.classList.remove('is-busy');
-    }
-  }
-};
+4. **`M4`｜无 `data-query` 的 `jump-roster` 入口残留旧搜索词与展开卡片**
+   - **位置**：`frontend/src/render.js:1398-1402`
+   - **复现根因**：仅当 `query !== null` 时才覆盖 `state.rosterQuery` 与 `state.rosterExpandedName`。用户先点同行标签跳名册（写入该同行名作搜索词），返回后再点不带 `data-query` 的常规 `jump-roster` 入口（`:591,603,687,699`）时，旧搜索词仍生效，导致名册被误过滤或显示为空。
+   - **最小修复**：
+     ```js
+     if (query !== null) {
+       state.rosterQuery = query;
+       state.rosterExpandedName = target.getAttribute('data-expand') || '';
+     } else {
+       state.rosterQuery = '';
+       state.rosterExpandedName = '';
+     }
+     ```
 
-// frontend/src/render.js:730-734
-if (action === 'capsule-undo') {
-  if (isActionBusy()) return;
-  const fn = pendingUndoFn;
-  hideCapsule();
-  if (typeof fn === 'function') void runAction(() => fn());
-  return;
-}
-```
+5. **`M5`｜主场景 `_worldLoc` 缺失或为泛指地名时 `I-4 → I-8` 误判非同城**
+   - **位置**：`worldbook/20-state-core.js:262, 381-384`（上游 `worldbook/10-adapter.js:202` 无非空兜底）
+   - **复现根因**：`_isSameArea(locA, locB)`（`20-state-core.js:262`）在任一方 `_normalizeMainLoc` 为空（空串或 `_ownerlessLocSet` 中的泛指地点如 `房间`/`未知地点`）时返回 `false`。`382` 行仅校验 `Boolean(_normalizeMainLoc(entry.loc))` 而未校验 `_worldLoc`，当主场景地点缺失/泛指时，同城角色仍会满足 `!_isSameArea` 而误入印记柜。
+   - **最小修复**：
+     ```js
+     const isKnownBridgeEligible = entry.known
+       && Boolean(_normalizeMainLoc(entry.loc))
+       && Boolean(_normalizeMainLoc(_worldLoc))
+       && !_isSameArea(entry.loc, _worldLoc)
+       && isLeaderImprintQual;
+     ```
 
----
+### 低危（可顺手收口，不阻断测试）
 
-### 低危（P2，建议顺手收口）
+1. **`L1`｜`_isSelfExpeditionEligible` 负向宿敌门槛未随 `minAff` 联动**
+   - **位置**：`worldbook/25-pool-and-gate.js:415-424`（特别是 `:422`）
+   - **根因**：印记归档按 `|affection| >= 30`（`20-state-core.js:379`），但 P5 传 `minAff = 30` 时，负向仍硬比 `-_cfg.expeditionMinAffection`（`-40`），导致 `-30 ~ -39` 非契约宿敌无法破冰。
+   - **最小修复**：`:422` 改为 `|| (r.affection <= -minAff && r.hasBg)`（若产品意图即强敌需 `-40` 才远征，可保留现状）。
 
-#### L1. `clearReserve` / `clearCooldown` 在冷启动或目标键不存在时未短路 `skip: true`
-- **位置**：`frontend/src/actions.js:448-453`、`frontend/src/actions.js:523-526`
-- **复现根因**：未检查 `!ctx.hadRoot` 或是否实际删到键即返回 `{ ok: true }`；若在冷启动无 `群像助手` 节点时调用，经 `commit.js:264` 会落盘一个空的 `{ 版本: 1, 活跃: {} }`。
-- **最小修复**：先判断目标对象中是否存在匹配键（或让 `deleteMatchingKeys` 返回删除计数），为 0 时返回 `{ ok: true, skip: true, message }`。
+2. **`L2`｜切走名册或隐藏面板时漏清 `state.searchTimer`**
+   - **位置**：`frontend/src/render.js:1107-1139, 1560-1567`（含 `exit-roster` / `toggle-settings`）
+   - **根因**：仅 `jump-roster`、`refresh`、`destroy` 清除了防抖定时器；输入搜索词后 180ms 内切换标签或关闭面板，定时器仍会触发 `runRosterSearch` 导致无意义重绘。
+   - **最小修复**：抽 `clearSearchTimer()` 并在 `data-tab`、`toggle-roster`、`exit-roster`、`toggle-settings`、`hide()` 统一调用。
 
-#### L2. 地理正则 `关` 缺少 `(?<!机)` 负向后行保护，相对 `任务助手/shared/geo.js` 存在微漂移
-- **位置**：`frontend/src/reader.js:131`、`worldbook/26-rumor-mail.js:36`（对照 `任务助手/shared/geo.js:24`）
-- **复现根因**：双端自身零漂移，但 `RUMOR_HUB_LOC_RE` / `_rumorHubLocRe` 中的 `关` 未加 `(?<!机)`，含「机关」的地名段若未命中硬隔绝黑名单会被误判为关隘聚落。
-- **最小修复**：双端同步将 `|关|` 改为 `|(?<!机)关|`。
+3. **`L3`｜`restoreActiveWithPeerFilter` 在 `relRawTotal === 0` 时漏滤 `undoRoot['配置']['屏蔽']`**
+   - **位置**：`frontend/src/actions.js:127-130`
+   - **根因**：`relRawTotal === 0` 时 `rosterMap` 为空，无法通过 `pRel.blocked` 拦截已屏蔽同行。
+   - **最小修复**：函数内补读 `const undoBlocked = new Set(Array.isArray(undoRoot?.['配置']?.['屏蔽']) ? undoRoot['配置']['屏蔽'] : []);` 并在循环中过滤 `undoBlocked.has(pName)`。
 
-#### L3. 全览视角横幅开启时，悬浮胶囊 `top: 90px` 遮挡横幅与「恢复迷雾」按钮
-- **位置**：`frontend/src/styles.css:335-344`（对应 DOM `frontend/src/render.js:90-94`）
-- **复现根因**：`.ea-capsule-wrap` 写死 `top: 90px` 且 `z-index: 30`，`.ea-god-banner.is-visible` 展开后处于其正下方被遮挡。
-- **最小修复**：
-```css
-/* frontend/src/styles.css */
-.ea-god-banner.is-visible + .ea-capsule-wrap {
-  top: 122px;
-}
-```
+4. **`L4`｜构建与校验脚本 2 处历史护栏微瑕**
+   - **位置**：`build.mjs:16`（兜底版本号字面量仍为 `'0.3.0'`）、`tools/check-repo.mjs:66`（缺失 `package-lock.json` 时静默跳过）。
+   - **最小修复**：`build.mjs:16` 缺失 `pkg.version` 时直接 `throw new Error(...)`；`check-repo.mjs:66` 缺失 lockfile 时 `fail(...)`。
 
-#### L4. 悬浮书签 `pointerup` / `pointercancel` 未校验 `pointerId`
-- **位置**：`frontend/src/entry.js:357-388`
-- **复现根因**：`onPointerMove`（`336`）已校验 `ev.pointerId !== pointerId`，但 `finishDrag` 未校验且 `onPointerCancel` 丢弃了 `ev`，多指触控时副指针抬起/取消会误中断拖动或误触发 `onOpen?.()`。
-- **最小修复**：
-```js
-// frontend/src/entry.js:357 & 388
-const finishDrag = (ev, cancelled = false) => {
-  if (pointerId === null) return;
-  if (ev && ev.pointerId !== undefined && ev.pointerId !== pointerId) return;
-  ...
-};
-const onPointerCancel = (ev) => finishDrag(ev, true);
-```
-
-#### L5. `MESSAGE_EDITED` 事件未清理 5 秒撤回胶囊
-- **位置**：`frontend/src/index.js:218`
-- **复现根因**：`CHAT_CHANGED` / `MESSAGE_RECEIVED` / `SWIPED` / `DELETED` 均会调用 `drawer.clearCapsule()`，唯独 `MESSAGE_EDITED` 仅绑定 `scheduleRefresh`。若玩家在 5 秒内手动编辑同楼变量，旧撤回胶囊的 4 字段楼层签名依然匹配，误点会覆盖手动编辑。
-- **最小修复**：`bindEvent(stEvents?.MESSAGE_EDITED || 'message_edited', () => { drawer.clearCapsule(); scheduleRefresh(); });`
-
-#### L6. `tools/check-repo.mjs` 静态防线正则可防可选链、反引号与 `delete` 绕过
-- **位置**：`tools/check-repo.mjs:247,253,258`
-- **复现根因**：`replaceMvuData\s*\(` 漏可选链 `?.(`；`'主角' in` 仅查 `commit.js` 且漏反引号；`/关系列表` 写入拦截仅匹配 `=` 赋值，未拦 `delete` 或 `Object.assign`。
-- **最小修复**：
-```js
-// tools/check-repo.mjs:247 / 253 / 258
-if (!isCommitModule && /\breplaceMvuData(?:\s*\?\.)?\s*\(/.test(text)) { ... }
-if (/['"`]主角['"`]\s+in\b/.test(text)) { ... }
-if (/(?:delete\s+[^\n;]*关系列表|关系列表['"`\]\s]*(?:\[[^\]]+\]|\.[A-Za-z0-9_$]+)\s*=(?!=))/.test(text)) { ... }
-```
+### 已拍板设计白名单过滤说明
+以下现象均已核对 `#031` 第 2 节白名单，**已全部过滤、不计入缺陷**：
+- 不新增 5 个无前端消费的全局 `_cfg` 项（`+1`、`60`、`4`、`0` 内联，远征同行门槛复用 `20`）；
+- `_getPeerCandidates` 两态地域不调 `_extractMacroRegion`；
+- P5 破冰复用 `_isSelfExpeditionEligible`（契约定居放行、非契约定居排除）；
+- `40-tpl-update.ejs:144` 中性一句及 `22-imprint-unfreeze.js:12`、`30-tpl-plot.ejs:8`、`40-tpl-update.ejs:21` 定稿措辞；
+- 前端同行按钮复用 `jump-roster` 与 `data-expand` 默认展开名册卡片；
+- `/配置` 8 键白名单、`上次传闻.人` 第三人覆写单槽低频再亮灯、`muted/blocked` 父槽读侧零 Patch 释放占坑的枚举序裁决。
 
 ---
 
-### 红队误报过滤说明
-1. **已过滤：`host.js` 禁 `\breplaceMvuData\b`**（第 8 路初报）：实查 `host.js:163-174` 需探测 `typeof mvu.replaceMvuData === 'function'`，禁裸标识符会误杀合法能力探测，已修正为仅拦截调用形态（含 `?.(`）。
-2. **已过滤：`forbiddenTemplateExamples` 扩扫全 `worldbook/*`**（第 8 路初报）：按 `PROTOCOL.md` 硬红线，零具象举例规则仅约束注入模型的模板（`30-tpl-plot.ejs`、`40-tpl-update.ejs`），逻辑脚本含设定地名属正常。
-3. **已过滤：`directInsertActive` 放行 `postCloseQuiet`**（第 3 路初报）：`directInsertActive` 属于当轮立即写入 `活跃` 池，保守拦截 `isStoryBusy`（含结案静默期）合理；仅 `gcReserveMap`/`reserveTrack`/`switchTrack` 与世界书 `20-state-core.js:333` 存在真漂移（已保留为 M1）。
-4. **已过滤：共享提交队列加硬超时**（第 2 路初报）：`__questHelperCommitQueue` 对齐 `任务助手/src/commit.js` 设计，硬超时放行下一写任务反而会引发并发双写 `replaceMvuData`，不建议加超时。
-5. **已过滤：`RUMOR_HUB_LOC_RE` 额外室内后缀（`大厅|大堂|府|宫|院`）**（第 7 路初报）：私密房间已先被 `RUMOR_HARD_ISOLATED_RE` 拦截，保留合理公共/府邸聚落词属群像传闻有意设计，仅保留 `(?<!机)关` 修复（L2）。
-6. **白名单遵守确认**：第 2 节全部已拍板交互、业务互斥、`createReadOnlyActions` 兼容保留及另开分支草稿均严格未作缺陷上报。
+## 3. 高价值漏测补充建议
 
----
-
-## 3. 单测补齐建议（仅列高价值漏测点）
-
-1. **预约 GC 与 `postCloseQuiet` 共存回归（`tests/11-frontend-writeback.test.mjs`）**：构造角色 A 处于结案静默期（`postCloseQuiet` 且非 `muted`/`upstreamRelease`）并已持有 `配置.预约`，再为角色 B 执行 `reserveTrack`，断言角色 A 的预约不被 `gcReserveMap` 误删。
-2. **撤回期间并发占席与上限防击穿（`tests/11-frontend-writeback.test.mjs`）**：对 `retireActive` / `switchTrack` 执行后在同楼由外部占满活跃席位，再触发 `undoFn()`，断言返回 `{ ok: false }` 且不超额写入。
-3. **冷启动 `clearReserve` / `clearCooldown` 短路（`tests/11-frontend-writeback.test.mjs`）**：在无 `事件.群像助手` 节点时直接调用两动作，断言返回 `skipped: true` 且不调用 `replaceMvuData` 初始化空节点。
-4. **8s 锁归属令牌与忙态撤回不吞操作（`tests/11-frontend-writeback.test.mjs`）**：模拟首个 `runAction` 挂起超 8 秒后第二个操作进入，验证首个 `finally` 不提前释放第二个操作的锁，且忙态点击 `capsule-undo` 不销毁 `pendingUndoFn`。
-5. **原型污染键与 MVU 写异常后队列恢复（`tests/11-frontend-writeback.test.mjs`）**：传入 `__proto__` / `constructor` 作为角色名验证全量动作安全拒绝；模拟一次 `replaceMvuData` 抛错后下一次写回仍能正常排队执行，且 `saveChat` 抛错不影响主写回返回 `ok: true`。
-6. **地理 `机关` 防误判回归（`tests/06-rumor-mail-i4.test.mjs` & `tests/10-frontend-readonly.test.mjs`）**：补充含「古代机关」地名段的静默判定断言，验证双端均不误判为聚落。
+1. **收紧 `tests/14-v040-imprint-peer-fixes.test.mjs` 的 3 处弱断言**：
+   - `14-v040:233`（`V4-03a`）：5 类负例混跑仅断言无 `本轮新入池起念`，建议拆分为独立用例或逐项构造触发环境，防止某条护栏失效被其他条件掩盖。
+   - `14-v040:256`（`V4-03b`）：改用 `extractJsonPatches` 断言实际 `insert` 路径指向 `/事件/群像助手/活跃/新在场同伴`，避免仅靠正文正则误过。
+   - `14-v040:489`（`V4-08`）：正则 `/期待汇合|重逢契机|乙/` 过宽（正文任一处含“乙”即通过），建议收紧为 `/期待汇合|重逢契机/`。
+2. **补 4 组真正高价值的边界回归**：
+   - **M1 并发优先权**：常规满软上限 + 在场 `0→1` 候补 + 60 天印记同轮并发，断言优先执行 `5.5` 腾挪而不触发 P5 破冰；同时补测 `_isHeavyUpdateTurn` 拦住 P5 破冰。
+   - **M2 同行闭集护栏**：验证处于 `postCloseQuiet`（杀青静默期）与本轮 `_unfreezeCandNameSet`（重逢演化）的离场角色绝不进入 `可同行` 喂料。
+   - **M3 端到端撤回闭环**：经 `retireActive().undoFn()`（而非仅测纯函数）联测 `blocked`/`upstreamRelease`/删隐同行清洗、`纯 muted` 保留，以及静默父槽键序在前时 `sanitizeEnsembleRoot` 不反删同行。
+   - **M5 与后端降级对齐**：补测 `_worldLoc` 为空/泛指地名时 `I-4→I-8` 不误入印记柜；补测后端 `26-rumor-mail.js` 在老存档缺 `上次传闻.人` 时的降级抑制。

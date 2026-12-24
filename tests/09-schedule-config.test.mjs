@@ -770,7 +770,7 @@ test('98. 印记默认 100 留存与自定义印记上限夹取 + 重逢亲疏�
     for (let i = 1; i <= count; i += 1) {
       const k = `旧迹${i}`;
       rels[k] = { 在场: false, 好感度: i === count ? 30 : 50 + (i % 30), 身份: '旅人' };
-      imprints[k] = { 事: `事${i}`, 向: `向${i}`, 日: i === count ? '复兴纪元488年-1月-01日' : `复兴纪元488年-3月-${String((i % 25) + 2).padStart(2, '0')}日` };
+      imprints[k] = { 事: `事${i}`, 向: `向${i}`, 日: i === count ? '复兴纪元488年-4月-01日' : `复兴纪元488年-4月-${String((i % 20) + 5).padStart(2, '0')}日` };
     }
     return renderBoth({
       statData: {

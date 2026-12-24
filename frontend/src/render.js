@@ -440,8 +440,11 @@ export function mountPanel(win, doc, bridge = {}) {
     const locTitle = e.lastDay ? `${e.loc}（记录于 ${e.lastDay}）` : e.loc;
     const fogTitle = e.lastDay ? `最近更新：${e.lastDay}` : '';
     const stampSuffix = e.recordStamp ? ` · ${esc(e.recordStamp)}` : '';
-    const peerSubtagHtml = Array.isArray(e.peers) && e.peers.length > 0
-      ? `<div class="ea-peer-subtag">同行：${esc(e.peers.join('、'))}</div>`
+    const peerSubtagHtml = !isFogged && Array.isArray(e.peers) && e.peers.length > 0
+      ? `<div class="ea-peer-subtag">同行：${e.peers.map((p) => {
+        const peerName = String(p || '').trim();
+        return `<button type="button" class="ea-peer-link" data-action="jump-roster" data-filter="all" data-query="${esc(peerName)}" data-expand="${esc(peerName)}" title="在邀约名册中查看「${esc(peerName)}」">${esc(peerName)}</button>`;
+      }).join('、')}</div>`
       : '';
     const fogStripClass = e.manualAdvance
       ? ' is-advancing'
@@ -592,7 +595,7 @@ export function mountPanel(win, doc, bridge = {}) {
       <section class="ea-section">
         <div class="ea-sec-head">
           <span class="ea-sec-title"><span class="ea-sec-dot is-expedition"></span>远行</span>
-          <span class="ea-sec-count">名额可调 1~3 人</span>
+          <span class="ea-sec-count">${(Number(c.expedition) || 0) > (Number(c.expeditionMax) || 0) ? '名额可调 1~3 人 · 含保留席' : '名额可调 1~3 人'}</span>
         </div>
         <div class="ea-card-list">
           ${vm.groups.expedition.map((e) => renderActivityCard(e, 'is-expedition')).join('')}
@@ -1089,6 +1092,12 @@ export function mountPanel(win, doc, bridge = {}) {
     hydrateAvatars(avatarNames);
   };
 
+  const clearSearchTimer = () => {
+    if (!state.searchTimer) return;
+    win.clearTimeout(state.searchTimer);
+    state.searchTimer = 0;
+  };
+
   const closeMenuDom = () => {
     if (!state.openMenuName) return;
     state.openMenuName = '';
@@ -1103,6 +1112,7 @@ export function mountPanel(win, doc, bridge = {}) {
     }
     const tab = target.getAttribute('data-tab');
     if (tab) {
+      clearSearchTimer();
       state.activeTab = tab;
       state.inRoster = false;
       state.inSettings = false;
@@ -1129,6 +1139,7 @@ export function mountPanel(win, doc, bridge = {}) {
       return;
     }
     if (action === 'toggle-roster') {
+      clearSearchTimer();
       state.inRoster = !state.inRoster;
       if (state.inRoster) {
         state.inSettings = false;
@@ -1142,12 +1153,14 @@ export function mountPanel(win, doc, bridge = {}) {
       return;
     }
     if (action === 'exit-roster') {
+      clearSearchTimer();
       state.inRoster = false;
       isComposing = false;
       render();
       return;
     }
     if (action === 'toggle-settings') {
+      clearSearchTimer();
       state.inSettings = !state.inSettings;
       if (state.inSettings) {
         state.inRoster = false;
@@ -1382,9 +1395,21 @@ export function mountPanel(win, doc, bridge = {}) {
       return;
     }
     if (action === 'jump-roster') {
+      clearSearchTimer();
+      isComposing = false;
       state.inRoster = true;
+      state.inSettings = false;
+      state.openMenuName = '';
       state.rosterFilter = target.getAttribute('data-filter') || 'all';
       state.rosterLimit = UI_LIMITS.ROSTER_PAGE_SIZE;
+      const query = target.getAttribute('data-query');
+      if (query !== null) {
+        state.rosterQuery = query;
+        state.rosterExpandedName = target.getAttribute('data-expand') || '';
+      } else {
+        state.rosterQuery = '';
+        state.rosterExpandedName = '';
+      }
       render();
       return;
     }
@@ -1543,6 +1568,7 @@ export function mountPanel(win, doc, bridge = {}) {
       void refreshSettingsRuntime();
     },
     hide() {
+      clearSearchTimer();
       state.opened = false;
       state.openMenuName = '';
       isComposing = false;
@@ -1556,7 +1582,7 @@ export function mountPanel(win, doc, bridge = {}) {
     destroy() {
       destroyed = true;
       if (state.highlightTimer) win.clearTimeout(state.highlightTimer);
-      if (state.searchTimer) win.clearTimeout(state.searchTimer);
+      clearSearchTimer();
       isComposing = false;
       isVerComposing = false;
       hideCapsule();

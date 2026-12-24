@@ -77,8 +77,8 @@ function inspectRelations(statData) {
   return { relRawTotal, visibleLocMap };
 }
 
-/** 从活跃池对象派生同行归属映射（peerName -> ownerName；独立活跃槽永远优先，每槽最多 2 人）。 */
-export function buildPeerOwnerMap(active) {
+/** 从活跃池对象派生同行归属映射（peerName -> ownerName；独立活跃槽永远优先，每槽最多 2 人；跳过静默/屏蔽父槽）。 */
+export function buildPeerOwnerMap(active, { rosterMap = null, blockedSet = null } = {}) {
   const out = new Map();
   if (!isPlainObj(active)) return out;
   const leaderSet = new Set();
@@ -90,12 +90,18 @@ export function buildPeerOwnerMap(active) {
   }
   for (const [rawKey, rawRec] of Object.entries(active)) {
     if (!leaderSet.has(rawKey) || !Array.isArray(rawRec['同行'])) continue;
+    if (blockedSet && blockedSet.has(rawKey)) continue;
+    if (rosterMap) {
+      const leaderRel = rosterMap.get(rawKey);
+      if (leaderRel && (leaderRel.blocked || leaderRel.isStoryMuted)) continue;
+    }
     let count = 0;
     for (const rawItem of rawRec['同行']) {
       if (typeof rawItem !== 'string') continue;
       const pName = rawItem.trim();
       if (!pName || rawItem !== pName || UNSAFE_KEYS.has(pName)) continue;
       if (pName === rawKey || leaderSet.has(pName) || out.has(pName)) continue;
+      if (blockedSet && blockedSet.has(pName)) continue;
       out.set(pName, rawKey);
       count += 1;
       if (count >= WB_CFG.maxPeersPerSlot) break;
@@ -106,9 +112,9 @@ export function buildPeerOwnerMap(active) {
 
 /**
  * 5 秒撤销恢复 prevActive 的共用防双槽工具（供 retireActive 与 switchTrack 共同调用）：
- * 恢复前过滤掉已进入 undoRoot['活跃'] 或他槽 同行 的成员，绝不造双槽。
+ * 恢复前过滤掉已进入 undoRoot['活跃']、他槽 同行、已屏蔽、已删隐或 upstreamRelease 的成员，绝不造双槽。
  */
-export function restoreActiveWithPeerFilter(undoRoot, name, prevActive) {
+export function restoreActiveWithPeerFilter(undoRoot, name, prevActive, { relRawTotal = 0, rosterMap = null } = {}) {
   const uActive = ensureActive(undoRoot);
   const restored = deepClone(prevActive);
   if (isPlainObj(restored) && hasOwn(restored, '同行')) {
@@ -116,6 +122,11 @@ export function restoreActiveWithPeerFilter(undoRoot, name, prevActive) {
       delete restored['同行'];
     } else {
       const existingPeers = buildPeerOwnerMap(uActive);
+      const undoBlocked = new Set(
+        Array.isArray(undoRoot?.['配置']?.['屏蔽'])
+          ? undoRoot['配置']['屏蔽'].map((x) => cleanName(x)).filter(Boolean)
+          : [],
+      );
       const nextPeers = [];
       const seen = new Set();
       for (const rawPeer of restored['同行']) {
@@ -124,6 +135,11 @@ export function restoreActiveWithPeerFilter(undoRoot, name, prevActive) {
         if (!pName || rawPeer !== pName || UNSAFE_KEYS.has(pName)) continue;
         if (pName === name || seen.has(pName)) continue;
         if (hasOwn(uActive, pName) || existingPeers.has(pName)) continue;
+        if (undoBlocked.has(pName)) continue;
+        if (rosterMap) {
+          const pRel = rosterMap.get(pName);
+          if ((relRawTotal > 0 && !pRel) || (pRel && (pRel.blocked || pRel.upstreamRelease))) continue;
+        }
         seen.add(pName);
         nextPeers.push(pName);
         if (nextPeers.length >= WB_CFG.maxPeersPerSlot) break;
@@ -171,7 +187,8 @@ function buildActionContext(statData, chat, eventHooks) {
   }
   if (relRawTotal === 0) {
     const rawActive = statData?.['事件']?.['群像助手']?.['活跃'];
-    for (const [peer, owner] of buildPeerOwnerMap(rawActive)) {
+    const fallbackBlockedSet = new Set(gcNameList(statData?.['事件']?.['群像助手']?.['配置']?.['屏蔽'], { relRawTotal: 0, rosterMap }));
+    for (const [peer, owner] of buildPeerOwnerMap(rawActive, { blockedSet: fallbackBlockedSet })) {
       if (!peerOwnerMap.has(peer)) peerOwnerMap.set(peer, owner);
     }
   }
@@ -570,7 +587,7 @@ export function createEnsembleActions({ committer }) {
         sweepReunionIfPresent(root, { activeMap, blockedSet, turnIndex: vm.meta.turnIndex });
 
         const undoFn = () => committer.commit((undoRoot, undoCtx) => {
-          const { vm: uVm, rosterMap: uRosterMap } = buildActionContext(undoCtx.statData, undoCtx.chat, undoCtx.eventHooks);
+          const { vm: uVm, relRawTotal: uRelRawTotal, rosterMap: uRosterMap } = buildActionContext(undoCtx.statData, undoCtx.chat, undoCtx.eventHooks);
           const uActive = ensureActive(undoRoot);
           if (hasOwn(uActive, name)) {
             return { ok: false, message: `「${name}」已在当前日程中，无需撤回` };
@@ -586,7 +603,7 @@ export function createEnsembleActions({ committer }) {
             return { ok: false, message: '当前席位已被占满，无法撤回恢复' };
           }
           const uCfg = ensureConfig(undoRoot);
-          restoreActiveWithPeerFilter(undoRoot, name, prevActive);
+          restoreActiveWithPeerFilter(undoRoot, name, prevActive, { relRawTotal: uRelRawTotal, rosterMap: uRosterMap });
           const skippedParts = [];
           if (hadPrevReserve) {
             if (!isPlainObj(uCfg['预约'])) uCfg['预约'] = {};
@@ -684,7 +701,7 @@ export function createEnsembleActions({ committer }) {
         }
 
         const undoFn = () => committer.commit((undoRoot, undoCtx) => {
-          const { vm: uVm, rosterMap: uRosterMap } = buildActionContext(undoCtx.statData, undoCtx.chat, undoCtx.eventHooks);
+          const { vm: uVm, relRawTotal: uRelRawTotal, rosterMap: uRosterMap } = buildActionContext(undoCtx.statData, undoCtx.chat, undoCtx.eventHooks);
           const uActive = ensureActive(undoRoot);
           if (hasOwn(uActive, name)) {
             return { ok: false, message: `「${name}」已在当前日程中，无需撤回` };
@@ -700,7 +717,7 @@ export function createEnsembleActions({ committer }) {
             return { ok: false, message: '当前席位已被占满，无法撤回恢复' };
           }
           const uCfg = ensureConfig(undoRoot);
-          restoreActiveWithPeerFilter(undoRoot, name, prevActive);
+          restoreActiveWithPeerFilter(undoRoot, name, prevActive, { relRawTotal: uRelRawTotal, rosterMap: uRosterMap });
           if (hadPrevCooldown) {
             const uCd = ensureCooldown(undoRoot);
             uCd[name] = deepClone(prevCooldown);

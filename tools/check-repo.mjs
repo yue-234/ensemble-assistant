@@ -65,7 +65,9 @@ if (!/^v\d+\.\d+\.\d+(?:-(?:test|dev)\.\d+)?$/.test(VERSION)) {
 }
 const rawVer = VERSION.replace(/^v/i, '');
 const lockPath = path.join(ROOT, 'package-lock.json');
-if (fs.existsSync(lockPath)) {
+if (!fs.existsSync(lockPath)) {
+  errors.push('缺少 package-lock.json，无法校验锁文件版本号同步');
+} else {
   try {
     const lockJson = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
     if (lockJson.version !== rawVer || lockJson?.packages?.['']?.version !== rawVer) {

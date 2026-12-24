@@ -101,41 +101,6 @@ for (const group of _peerReturnRevealList) {
 }
 const _peerReturnOwnerSet = new Set(_peerReturnRevealList.map((g) => g.ownerName));
 
-const _regionSuffixRe = /(?:[境域国洲州陆省邦领郡区]|[东南西北中]部)$/;
-const _ownerlessLocSet = new Set([
-  '未知地点', '房间', '屋内', '室内', '室外', '屋外', '路上', '路边', '走廊',
-  '门口', '附近', '这里', '那里', '原处', '某处', '外面', '里面', '街上', '街道',
-  '大厅', '大堂',
-]);
-const _locPosSuffixRe = /(?:门口|门外|门前|里面|内部|附近|大厅|大堂|一楼|二楼|三楼|室内|室外|楼上|楼下)$/;
-const _stripLocPosSuffix = (seg) => {
-  let cur = seg;
-  for (let i = 0; i < 3; i += 1) {
-    const trimmed = cur.replace(_locPosSuffixRe, '');
-    if (trimmed === cur || trimmed.length < 2 || _ownerlessLocSet.has(trimmed)) break;
-    cur = trimmed;
-  }
-  return cur;
-};
-const _normalizeMainLoc = (rawLoc) => {
-  const s = _txt(rawLoc).trim();
-  if (!s || _ownerlessLocSet.has(s)) return '';
-  const parts = s.split(/[·•・/\-–－—\s(（)）]+/).filter(Boolean);
-  if (!parts.length || _ownerlessLocSet.has(parts[0])) return '';
-  if (parts.length >= 2 && _regionSuffixRe.test(parts[0])) {
-    if (_ownerlessLocSet.has(parts[1])) return '';
-    if (parts.length >= 3 && _regionSuffixRe.test(parts[1])) {
-      if (_ownerlessLocSet.has(parts[2])) return '';
-      const leaf = _stripLocPosSuffix(parts[2]);
-      return _ownerlessLocSet.has(leaf) ? '' : `${parts[0]}·${parts[1]}·${leaf}`;
-    }
-    const mid = _stripLocPosSuffix(parts[1]);
-    return _ownerlessLocSet.has(mid) ? '' : `${parts[0]}·${mid}`;
-  }
-  const core = _stripLocPosSuffix(parts[0]);
-  if (_ownerlessLocSet.has(core)) return '';
-  return core.length >= 2 ? core : s;
-};
 const _getSameLocPeers = (selfName, loc) => {
   const normLoc = _normalizeMainLoc(loc);
   if (!normLoc) return [];
@@ -388,7 +353,7 @@ const _isStoryPostCloseBlocked = (r) => r.postCloseQuiet
 let _enrollCandCache = null;
 const _getEnrollCandidates = () => {
   if (_enrollCandCache) return _enrollCandCache;
-  const requirePresentGate = _occupiedNormalCount > 0 || _hasCooldownObj;
+  const requirePresentGate = _occupiedNormalCount > 0 || _cooldownBlockedSet.size > 0;
   const baseEligible = _relList
     .filter((r) => !_activeMemberMap[r.name]
       && !r.muted
@@ -447,21 +412,21 @@ const _getEnrollCandidates = () => {
   return _enrollCandCache;
 };
 
-const _isSelfExpeditionEligible = (r) => Boolean(
+const _isSelfExpeditionEligible = (r, minAff = _cfg.expeditionMinAffection) => Boolean(
   r
   && !r.present
   && !_storyFrozenSet.has(r.name)
   && (
     r.contracted
     || (r.suggestType !== '定居' && (
-      r.affection >= _cfg.expeditionMinAffection
-      || (r.affection <= -_cfg.expeditionMinAffection && r.hasBg)
+      r.affection >= minAff
+      || (r.affection <= -minAff && r.hasBg)
     ))
   ),
 );
 
 const _onlySwitchInHeavy = _isHeavyUpdateTurn && _reserveSwitchNameSet.size > 0;
-if (!_mainEventActive && (!_isHeavyUpdateTurn || _onlySwitchInHeavy) && (_canTryNormalEnroll || _canTryExpeditionEnroll)) {
+if (!_mainEventActive && (!_isHeavyUpdateTurn || _onlySwitchInHeavy) && (_canTryNormalEnroll || _canTryExpeditionEnroll || _canTryImprintRebirth)) {
   let picked = null;
   let pickedAsExpedition = false;
   let pickedByConfig = false;
@@ -584,29 +549,103 @@ if (!_mainEventActive && (!_isHeavyUpdateTurn || _onlySwitchInHeavy) && (_canTry
     }
   }
 
+  // 优先级 5（I-14）：休眠印记 60 天满期破冰回炉远征（专属 +1 软溢位远征席，绝不抢占在场保底、5.5 腾挪或玩家预约）
+  const _needPresentEvictTurn = !_inPresentTeamGap
+    && _retireList.length === 0
+    && _dueAdvanceList.length < _cfg.maxAdvancePerTurn
+    && _occupiedNormalCount >= _cfg.maxSoftActive
+    && _curPresentInPool === 0
+    && _getEnrollCandidates().presentCands.length > 0;
+  if (!picked && !_onlySwitchInHeavy && _canTryImprintRebirth && !_needPresentEvictTurn) {
+    const _rebirthCands = _imprintEntries
+      .filter((imp) => imp.rel
+        && imp.elapsed !== null
+        && imp.elapsed >= 60
+        && !imp.rel.muted
+        && !_blockedSet.has(imp.name)
+        && !_cooldownBlockedSet.has(imp.name)
+        && !_retireNameSet.has(imp.name)
+        && !_imprintAddNameSet.has(imp.name)
+        && !_isStoryPostCloseBlocked(imp.rel)
+        && !_unfreezeCandNameSet.has(imp.name)
+        && _isSelfExpeditionEligible(imp.rel, _cfg.imprintMinAffection))
+      .sort((a, b) => {
+        if (a.rel.contracted !== b.rel.contracted) return a.rel.contracted ? -1 : 1;
+        if (b.elapsed !== a.elapsed) return b.elapsed - a.elapsed;
+        const absDiff = Math.abs(b.rel.affection) - Math.abs(a.rel.affection);
+        if (absDiff !== 0) return absDiff;
+        if (a.rel.hasBg !== b.rel.hasBg) return a.rel.hasBg ? -1 : 1;
+        return _rotatedOrder(a.rel.orderIdx) - _rotatedOrder(b.rel.orderIdx);
+      });
+    if (_rebirthCands.length > 0) {
+      picked = _rebirthCands[0].rel;
+      pickedAsExpedition = true;
+    }
+  }
+
   if (picked) {
-    // 预约/锁定穿透清理：同步移除旧冷却与旧印记，并提取旧印记作为单轮前情接力
+    // 预约/锁定穿透清理旧冷却；预约/锁定穿透或 I-14 印记破冰统一提取旧印记作单轮前情接力并清理旧印记
     let imprintRelay = '';
     if (pickedByConfig) {
       const cdRawKey = _cooldownRawKeyMap[picked.name];
       if (cdRawKey && !_cooldownCleanList.includes(cdRawKey)) {
         _cooldownCleanList.push(cdRawKey);
       }
-      const oldImp = _imprintMap[picked.name];
-      if (oldImp) {
-        const relayParts = [];
-        if (oldImp.fact) relayParts.push(`临别结果：${oldImp.fact}`);
-        if (oldImp.direction) relayParts.push(`后续方向：${oldImp.direction}`);
-        imprintRelay = relayParts.join('；');
-        if (!_imprintCleanList.includes(oldImp.rawKey)) {
-          _imprintCleanList.push(oldImp.rawKey);
-        }
-        // 已通过无条件清理腾出 1 席，若恰与满载淘汰键撞名则清空淘汰键防重复 remove
-        if (_imprintEvictKey === oldImp.rawKey) _imprintEvictKey = '';
+    }
+    const oldImp = _imprintMap[picked.name];
+    if (oldImp) {
+      const relayParts = [];
+      if (oldImp.fact) relayParts.push(`临别结果：${oldImp.fact}`);
+      if (oldImp.direction) relayParts.push(`后续方向：${oldImp.direction}`);
+      imprintRelay = relayParts.join('；');
+      if (!_imprintCleanList.includes(oldImp.rawKey)) {
+        _imprintCleanList.push(oldImp.rawKey);
       }
+      // 已通过无条件清理腾出 1 席，若恰与满载淘汰键撞名则清空淘汰键防重复 remove
+      if (_imprintEvictKey === oldImp.rawKey) _imprintEvictKey = '';
     }
 
     const suggestLoc = picked.present ? _worldLoc : picked.firstAssetLoc;
+    const _getPeerCandidates = (leader, isExp, leaderLoc) => {
+      if (!leader || leader.present) return [];
+      const leaderMain = _normalizeMainLoc(leaderLoc);
+      const minAff = isExp ? _cfg.presentPasserbyAffection : 0;
+      const scored = [];
+      for (const r of _relList) {
+        if (
+          r.name === leader.name
+          || r.present
+          || r.muted
+          || r.upstreamRelease
+          || _blockedSet.has(r.name)
+          || _activeMemberMap[r.name]
+          || _imprintMap[r.name]
+          || _storyFrozenSet.has(r.name)
+          || _cooldownBlockedSet.has(r.name)
+          || _retireNameSet.has(r.name)
+          || _isStoryPostCloseBlocked(r)
+          || _unfreezeCandNameSet.has(r.name)
+        ) continue;
+        if (!(r.contracted || r.affection >= minAff)) continue;
+        const pMain = _normalizeMainLoc(r.firstAssetLoc);
+        let locTier = 1;
+        if (leaderMain && pMain) {
+          if (leaderMain === pMain) {
+            locTier = 0;
+          } else if (!isExp) {
+            continue;
+          }
+        }
+        scored.push({ r, locTier });
+      }
+      scored.sort((a, b) => {
+        if (a.locTier !== b.locTier) return a.locTier - b.locTier;
+        if (a.r.contracted !== b.r.contracted) return a.r.contracted ? -1 : 1;
+        if (b.r.affection !== a.r.affection) return b.r.affection - a.r.affection;
+        return a.r.orderIdx - b.r.orderIdx;
+      });
+      return scored.slice(0, 4).map((x) => x.r.name);
+    };
     const hasUnconsumedStoryArc = Boolean(
       (pickedAsExpedition || pickedByConfig)
       && picked.storyLatestArc
@@ -631,6 +670,7 @@ if (!_mainEventActive && (!_isHeavyUpdateTurn || _onlySwitchInHeavy) && (_canTry
         ? (picked.storyLatestArc.title ? `「${picked.storyLatestArc.title}」${picked.storyLatestArc.ending}` : picked.storyLatestArc.ending)
         : '',
       sameLocPeers: picked.present ? [] : _getSameLocPeers(picked.name, suggestLoc),
+      peerCandidates: picked.present ? [] : _getPeerCandidates(picked, pickedAsExpedition, suggestLoc),
     });
   }
 }
@@ -781,19 +821,7 @@ const _hasGenOrAdvance = _newEnrollList.length > 0 || _dueAdvanceList.length > 0
 const _hasOffstageWrite = _dueAdvanceList.length > 0 || _newEnrollList.some((c) => !c.present);
 const _hasExpeditionWrite = _newEnrollList.some((c) => c.isExpedition) || _dueAdvanceList.some((c) => c.type === '远征');
 const _hasPresentExpeditionSync = _presentSyncList.some((c) => c.type === '远征');
-const _hasAbsentNewEnroll = _newEnrollList.some((c) => !c.present);
-const _hasPeerEnrollCandidate = _hasAbsentNewEnroll && _relList.some(
-  (r) => !r.present
-    && !r.muted
-    && !r.upstreamRelease
-    && !_blockedSet.has(r.name)
-    && !_activeMemberMap[r.name]
-    && !_imprintMap[r.name]
-    && !_storyFrozenSet.has(r.name)
-    && !_cooldownBlockedSet.has(r.name)
-    && !_retireNameSet.has(r.name)
-    && !_newEnrollList.some((c) => c.name === r.name),
-);
+const _hasPeerEnrollCandidate = _newEnrollList.some((c) => !c.present && c.peerCandidates && c.peerCandidates.length > 0);
 const _hasAnyActivePeers = _activeEntries.some((e) => !e.retiring && e.peerNames.length > 0);
 const _hasPeerRuleNeeded = _hasPeerEnrollCandidate || _hasAnyActivePeers;
 const _initPiggybackStoryIds = _needInitRoot

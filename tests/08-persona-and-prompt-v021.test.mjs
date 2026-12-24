@@ -292,7 +292,8 @@ test('89. I-11 反套路三锚点、无损瘦身与红线断言（L12 / L50 / L5
   });
   assert.match(expEnroll.update, /事实仅以客观可见动静彼此相容，不凭空洞悉彼此私下意图。/);
   assert.match(expEnroll.update, /也不得越权介入 `<user>` 当前主线委托/);
-  assert.match(expEnroll.update, /`上次推进日` 填 `复兴纪元488年-5月-10日`，`上次推进轮` 填 `5`/);
+  assert.match(expEnroll.update, /`上次推进日`（固定 `"复兴纪元488年-5月-10日"`）、`上次推进轮`（固定 `5`）/);
+  assert.doesNotMatch(expEnroll.update, /每次推进仅按子路径更新既有标准键/);
   assert.match(expEnroll.update, /起念贴合该角色自身性情与处境，避免泛化雷同/);
   assert.match(expEnroll.update, /`类型` 已锁定为 `"远征"`，不得改写/);
   assert.doesNotMatch(expEnroll.update, /换作他人无法照搬/);
@@ -320,6 +321,7 @@ test('89. I-11 反套路三锚点、无损瘦身与红线断言（L12 / L50 / L5
     },
     nonSysCount: 30, // _turnIndex = 15 -> 无日熟人 turnsElapsed = 14 >= 12
   });
+  assert.match(mixedAdv.update, /`上次推进日` 填 `复兴纪元488年-5月-10日`，`上次推进轮` 填 `15`/);
   assert.match(mixedAdv.update, /推进与应对阻力的方式贴合该角色固有性情/);
   assert.match(mixedAdv.update, /无可用日期项按局部尺度仅推进至所标阶段。/);
   assert.doesNotMatch(mixedAdv.update, /仅推进至所标阶段一格进展/);

@@ -9,7 +9,7 @@ const _buildUnfreezeSpanHint = (elapsed) => {
   if (elapsed <= 180) {
     return `分开约 ${elapsed} 天，沿既定方向已有阶段性进展或经历波折，言行与处境呈现明显变化`;
   }
-  return `分开约 ${elapsed} 天，允许沿既定方向产生显著的处境、身份或立场演变，但必须承接原有底色与现实经历`;
+  return `分开约 ${elapsed} 天，允许沿既定方向产生显著的处境、身份或立场演变，但必须承接原有底色与现实经历（也可平淡沉淀，不必刻意制造转折）`;
 };
 
 const _imprintMap = Object.create(null);
@@ -199,7 +199,9 @@ const _imprintAddCands = _imprintRawCands
   })
   .slice(0, _imprintAddLimit)
   .map((c) => {
-    const freezeDay = (c.elapsed !== null && c.elapsed < 0) ? '' : (c.lastDay || '');
+    const freezeDay = (c.elapsed !== null && c.elapsed < 0)
+      ? ''
+      : (c.known ? (_currentDay || '') : (c.lastDay || ''));
     const valObj = {
       事: '<≤20字阶段4落定核心结果>',
       向: '<≤18字后续去向或待推进方向>',

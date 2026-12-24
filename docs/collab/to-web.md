@@ -1,37 +1,42 @@
 # 本地端 → 网页端派单箱（仅本地端写入，网页端只读）
 
-- **消息编号**：`#028`
-- **更新时间**：`2026-12-23 19:55`
+- **消息编号**：`#031`
+- **更新时间**：`2026-12-24 23:36`
 - **工作区绝对路径**：`f:\开发存档\群像助手`（同级只读参考：`f:\开发存档\任务助手`）
-- **基准版本**：工作区已完整落盘 Phase C（世界书 `v0.3.0-test.2` / 前端 `v0.1.0-test.6`，`npm run check` 全绿，112/112 项单测通过）
-- **前序消化确认**：`#027` 已 100% 核实、落盘（并顺手补强了冷启动默认值短路跳过与 `11-frontend-writeback.test.mjs` 异步进入门控）。本轮为全新终审任务，**可直接覆写** `docs/collab/from-web.md`（LF 换行）。
+- **基准版本**：工作区已完整落盘 `v0.4.0-test.1`（`npm run check` 全绿，140/140 项单测通过，四产物已同步生成并自动清理旧 `v0.3.1` 产物）
+- **前序消化确认**：`#030` 蓝图与第 5 节极简减法勘误已 100% 核实落盘，且已完成独立干净审校子代理的三步隔离提示词语体定稿。本轮为全新 **8 路并发只读终审（一审）**，**可直接覆写** `docs/collab/from-web.md`（强制 LF 换行）。
 - **状态**：`待网页端处理`
 
 ---
 
-## 1. 任务目标：Phase C 落盘版 8 路并发只读终审
+## 1. 任务目标：`v0.4.0-test.1` 全量落盘版 8 路并发只读终审（一审）
 
-请对工作区已落盘的 **Phase C 真实写回版全量前端源码、护栏、构建产物与单测** 执行一次 **8 路正交只读终审**，由主窗口交叉核验去重、过滤误报后，给出明确的**放行判定**与按高/中/低危分级的可直接执行最小修复清单。
+请对工作区已落盘的 **`v0.4.0-test.1` 全部世界书源码、前端源码、样式、构建产物与回归单测** 执行一次 **8 路正交只读终审**，由主窗口交叉核验去重、过滤误报后，给出明确的**放行判定**与按高/中/低危分级的可直接执行最小修复清单。
 
 ### 审查目标文件清单
-- 新增源码：[frontend/src/commit.js](file:///f:/开发存档/群像助手/frontend/src/commit.js)、[frontend/src/actions.js](file:///f:/开发存档/群像助手/frontend/src/actions.js)、[tests/11-frontend-writeback.test.mjs](file:///f:/开发存档/群像助手/tests/11-frontend-writeback.test.mjs)
-- 改动源码：[frontend/src/host.js](file:///f:/开发存档/群像助手/frontend/src/host.js)、[frontend/src/index.js](file:///f:/开发存档/群像助手/frontend/src/index.js)、[frontend/src/config.js](file:///f:/开发存档/群像助手/frontend/src/config.js)、[frontend/src/reader.js](file:///f:/开发存档/群像助手/frontend/src/reader.js)、[frontend/src/render.js](file:///f:/开发存档/群像助手/frontend/src/render.js)、[frontend/src/entry.js](file:///f:/开发存档/群像助手/frontend/src/entry.js)、[frontend/src/styles.css](file:///f:/开发存档/群像助手/frontend/src/styles.css)
-- 世界书与校验：[worldbook/26-rumor-mail.js](file:///f:/开发存档/群像助手/worldbook/26-rumor-mail.js)、[tools/check-repo.mjs](file:///f:/开发存档/群像助手/tools/check-repo.mjs)、[tests/10-frontend-readonly.test.mjs](file:///f:/开发存档/群像助手/tests/10-frontend-readonly.test.mjs)、[tests/06-rumor-mail-i4.test.mjs](file:///f:/开发存档/群像助手/tests/06-rumor-mail-i4.test.mjs)
-- 落盘产物：[命定群像助手前端v0.1.0-test.6.json](file:///f:/开发存档/群像助手/命定群像助手前端v0.1.0-test.6.json)、[命定群像助手世界书v0.3.0-test.2.json](file:///f:/开发存档/群像助手/命定群像助手世界书v0.3.0-test.2.json)
-- 跨仓只读参照：`f:\开发存档\任务助手\src\commit.js`、`src\host.js`、`src\runtime\mvuGuard.js`、`shared\geo.js`
+- 世界书源码：[worldbook/00-header.ejs](file:///f:/开发存档/群像助手/worldbook/00-header.ejs)、[worldbook/20-state-core.js](file:///f:/开发存档/群像助手/worldbook/20-state-core.js)、[worldbook/22-imprint-unfreeze.js](file:///f:/开发存档/群像助手/worldbook/22-imprint-unfreeze.js)、[worldbook/25-pool-and-gate.js](file:///f:/开发存档/群像助手/worldbook/25-pool-and-gate.js)、[worldbook/26-rumor-mail.js](file:///f:/开发存档/群像助手/worldbook/26-rumor-mail.js)、[worldbook/30-tpl-plot.ejs](file:///f:/开发存档/群像助手/worldbook/30-tpl-plot.ejs)、[worldbook/40-tpl-update.ejs](file:///f:/开发存档/群像助手/worldbook/40-tpl-update.ejs)
+- 前端源码：[frontend/src/config.js](file:///f:/开发存档/群像助手/frontend/src/config.js)、[frontend/src/reader.js](file:///f:/开发存档/群像助手/frontend/src/reader.js)、[frontend/src/actions.js](file:///f:/开发存档/群像助手/frontend/src/actions.js)、[frontend/src/render.js](file:///f:/开发存档/群像助手/frontend/src/render.js)、[frontend/src/styles.css](file:///f:/开发存档/群像助手/frontend/src/styles.css)（含关联只读核查 [frontend/src/commit.js](file:///f:/开发存档/群像助手/frontend/src/commit.js)）
+- 版本与产物：[package.json](file:///f:/开发存档/群像助手/package.json)、[package-lock.json](file:///f:/开发存档/群像助手/package-lock.json)、[dist/ensemble-assistant.js](file:///f:/开发存档/群像助手/dist/ensemble-assistant.js)、[命定群像助手世界书v0.4.0-test.1.json](file:///f:/开发存档/群像助手/命定群像助手世界书v0.4.0-test.1.json)、[命定群像助手前端-v0.4.0-test.1.json](file:///f:/开发存档/群像助手/命定群像助手前端-v0.4.0-test.1.json)、[命定群像助手前端-本地版-v0.4.0-test.1.json](file:///f:/开发存档/群像助手/命定群像助手前端-本地版-v0.4.0-test.1.json)
+- 单测与适配：[tests/14-v040-imprint-peer-fixes.test.mjs](file:///f:/开发存档/群像助手/tests/14-v040-imprint-peer-fixes.test.mjs)（新增）及改动既有套件 [tests/04-imprint-i8.test.mjs](file:///f:/开发存档/群像助手/tests/04-imprint-i8.test.mjs)、[tests/06-rumor-mail-i4.test.mjs](file:///f:/开发存档/群像助手/tests/06-rumor-mail-i4.test.mjs)、[tests/09-schedule-config.test.mjs](file:///f:/开发存档/群像助手/tests/09-schedule-config.test.mjs)、[tests/10-frontend-readonly.test.mjs](file:///f:/开发存档/群像助手/tests/10-frontend-readonly.test.mjs)、[tests/12-split-party-and-peers.test.mjs](file:///f:/开发存档/群像助手/tests/12-split-party-and-peers.test.mjs)
 
 ---
 
 ## 2. 已拍板设计白名单（禁止当作缺陷误报）
 
-1. **视觉与交互已拍板定型**：居中圆角弹窗、默认开启可拖动吸边悬浮书签（可选切魔杖菜单/双开）、精简地名（悬停看完整全称）、客观日期印记（统一 `12月4日更新` / 跨年带年份 / 无历法 `第 X 回合更新`）、无相对“昨日/X天前”换算。
-2. **业务互斥已拍板**：
-   - `toggleLock(true)` 自动移出 `屏蔽`；`reserveTrack` 对被屏蔽角色拦住提示先恢复登场；
-   - `toggleBlock(true)` 清理 `锁定`/`预约`/`推进`，**不强删**已在 `活跃` 的卡；
-   - `setImprintLimit` 调低时仅存配置，不销毁已有印记；
-   - `directInsertActive` 写入 `已获知: isPresent`（离场 `false`、在场 `true`）；
-   - `createReadOnlyActions` 保留在 `config.js` 以兼容既有单测。
-3. **忽略无关文件**：`docs/collab/brainstorm-split-party.md` 与 `from-web-split-party.md` 为用户另开分支草稿，切勿触碰或报告。
+1. **已拍板采纳 `#030` 第 5 节极简减法**：
+   - 不新增 5 个无前端消费的全局 `_cfg` 项（`+1`、`60`、`4`、`0` 局部内联，远征 `可同行` 门槛复用 `_cfg.presentPasserbyAffection` 即 `20`）；
+   - `_getPeerCandidates` 采用两态地域（不调 `_extractMacroRegion`），常规槽同城 `tier 0`、双方已知异地硬排除、缺地点安全兜底 `tier 1`；
+   - P5 破冰直接复用 `_isSelfExpeditionEligible(imp.rel, _cfg.imprintMinAffection)`（契约角色含定居允许破冰，非契约定居排除）；
+   - `40-tpl-update.ejs:144` 统一采用中性一句「以下离场重要角色已结案退池」（不做三态 EJS 分支）；
+   - 前端同行按钮复用 `jump-roster` 分支，点击后默认展开该角色名册卡片（`data-expand`）；
+   - `/配置` 严格维持 8 键白名单不变。
+2. **已明确接受的 2 个零新字段低频边界**：
+   - `上次传闻` 补 `人` 字段后，12 轮内被第三人发信覆写单槽导致旧汇合低频再亮灯；
+   - `muted / blocked` 父槽读侧零 Patch 释放占坑（守住 TC15 零输出红线），恢复后若原同行未独立开槽而是挂入排在后面的他槽时的枚举序裁决。
+3. **独立语体审校已定稿 3 处措辞**：
+   - `22-imprint-unfreeze.js:12`：`（也可平淡沉淀，不必刻意制造转折）`；
+   - `30-tpl-plot.ejs:8`：仅 `_maxSplit >= 2` 时输出 `（也可两两结伴）`；
+   - `40-tpl-update.ejs:21`：`离场新入池时……；有同行时，`现状` 可顺带体现相处反应`（末尾半句受 `_hasGenOrAdvance` 门控，单人局零增量）。
 
 ---
 
@@ -39,21 +44,21 @@
 
 | 路数 | 审查视角 | 重点核查范围 |
 | :--- | :--- | :--- |
-| 1 | **MVU 写回协议与跨插件写锁** | `commit.js`、`host.js` 对照 `任务助手/src/commit.js`：`Mvu.getMvuData`/`replaceMvuData`、`__questHelperCommitQueue` 互通、独立 settle key、`saveChat` 容错、绝无 `'主角' in` 硬编码 |
-| 2 | **TOCTOU 竞态与 AI 生成态防线** | `commit.js`、`host.js`、`index.js`、`render.js`：`isHostGenerating` 4 层判定、`waitForReplySettle`、`{ chatId, msgId, swipeId, chatCount }` 三重核验、8s 重入锁、是否存死锁或竞态漏网 |
-| 3 | **12 动作业务契约与世界书对齐** | `actions.js`、`reader.js` 对照 `worldbook/20-state-core.js` & `25-pool-and-gate.js`：同轮 `turnIndex < reqTurn`、冷启动短路、删隐 GC、满席/轨道校验、脏键处理 |
-| 4 | **5 秒撤回与连续操作状态回滚** | `actions.js`、`render.js`、`index.js`：4 个 `undoFn`（连续操作、撤回期间上限被占、跨楼/跨 Swipe/跨聊失效、`onAfterCommit` 刷新与撤回胶囊是否互冲） |
-| 5 | **真 `+0 Token` 裁剪与 Schema 红线** | `commit.js`、`actions.js`、`tools/check-repo.mjs`：`sanitizeEnsembleRoot`、全默认删 `配置`、空 `冷却`/`印记`/`已解冻篇章` 删除、原型污染防护、结构级只读 `ctx.statData` 隔离 |
-| 6 | **事件监听、热重载与悬浮入口** | `index.js`、`entry.js`：`VARIABLE_UPDATE_ENDED` 与多事件解绑、`pagehide` + `frameElement` 自卸载、悬浮书签 `pointer` 拖动/吸边/缩放防越界、入口三态切换 |
-| 7 | **UI 反馈闭环与地理口径同步** | `render.js`、`styles.css`、`reader.js`、`worldbook/26-rumor-mail.js`：写回成功/失败提示、`save-imprint-limit` 失败回滚、自拟目标直入后界面刷新、地理与静默判定双端零漂移 |
-| 8 | **静态护栏、构建产物与单测质量** | `tools/check-repo.mjs`、`build.mjs`、`命定群像助手前端v0.1.0-test.6.json`、`tests/10-*.test.mjs`、`tests/11-*.test.mjs`：护栏绕过点、产物安全扫描、弱断言/假阳性与高价值漏测点 |
+| 1 | **`I-14` P5 破冰与 `+1` 软溢位状态机** | `worldbook/20-state-core.js`, `22-imprint-unfreeze.js`, `25-pool-and-gate.js`：总闸放行、P5 准入/排序、撞名清 `_imprintEvictKey`、同轮退池+新入柜+满载淘汰+破冰并发、`imprintRelay` 提取与 `_imprintRemoveContainer`、优先级绝不抢占在场 `0→1`/预约/锁定 |
+| 2 | **`I-4 → I-8` 续写桥与公共地域函数上移** | `worldbook/20-state-core.js`, `22-imprint-unfreeze.js`, `25-pool-and-gate.js`, `26-rumor-mail.js`：8 个上移函数有无遗漏/重定义/TDZ、`known === true` 路径的领衔本人资格 + 有效非同城校验、`freezeDay` 锚定当日防 5 天消音失效、`同行` 组级入柜交互 |
+| 3 | **闭集 `可同行` 喂料与模板协议/瘦身红线** | `worldbook/25-pool-and-gate.js`, `30-tpl-plot.ejs`, `40-tpl-update.ejs`：`_getPeerCandidates` 过滤/排序/截断、`_hasPeerEnrollCandidate` 反推关断、与 `sameLocPeers` 隔离防串台、`_maxSplit === 1` 分流文案、零具象举例/零禁词/单人局真 `+0 Token` |
+| 4 | **防线 1（`muted/blocked` 读侧三端释放）一致性** | `worldbook/20-state-core.js`, `25-pool-and-gate.js`, `frontend/src/reader.js`, `frontend/src/actions.js`：逐行交叉核对世界书 Pass 2、`reader.js` Pass 2、`actions.js` `buildPeerOwnerMap` 在 `muted` / `blocked` / `upstreamRelease` / `retiring` 组合态下是否 100% 同源，排查前后端认知撕裂 |
+| 5 | **防线 2-4（空冷却、`上次传闻.人`、5 秒撤回过滤）** | `worldbook/25-pool-and-gate.js`, `26-rumor-mail.js`, `frontend/src/reader.js`, `actions.js`, `commit.js`：空冷却 `{}` 与全过期冷却、老存档缺 `人` 降级、`sanitizeEnsembleRoot` 透传、`restoreActiveWithPeerFilter` 在 `relRawTotal === 0` 与 `> 0` 下的过滤与 `switchTrack`/`retireActive` 撤回闭环 |
+| 6 | **前端 `+1` 软溢位兼容与 2 处微交互（DOM/样式/XSS）** | `frontend/src/reader.js`, `actions.js`, `render.js`, `styles.css`：`2/1` 与 `4/3` 溢位下全部入口（直插/预约/换轨/撤回/文案）、`isFogged` 迷雾隐藏同行（含全览/单条偷看/收起/在场）、`jump-roster` 带 `data-query`/`data-expand` 与不带时的兼容、特殊字符转义、搜索防抖/IME 清理 |
+| 7 | **版本同源、四产物洁净度与护栏校验** | `package.json`, `package-lock.json`, `00-header.ejs`, `config.js`, 四份 `v0.4.0-test.1` 产物, `build.mjs`, `tools/check-repo.mjs`：四处版本号一致、LF 换行、构建产物是否完整包含新代码与无旧版遗留 |
+| 8 | **单测质量、假阳性与高价值漏测点审计** | `tests/04`, `06`, `09`, `10`, `12`, `14-v040-imprint-peer-fixes.test.mjs`：既有测试适配（尤其 `04` 与 `09` 调整旧印记基准日）是否削弱原测试覆盖；新增 `14-v040` 用例是否存在弱断言/假阳性及高危漏测点 |
 
 ---
 
-## 4. 回传格式要求（直接覆写 `docs/collab/from-web.md`）
+## 4. 回传格式要求（直接覆写 `docs/collab/from-web.md`，LF 换行）
 
 1. **8 路终审总评与放行判定**（1 句总判定 + 8 行汇总表）。
-2. **确凿缺陷清单（主窗口交叉核验去重，按高 / 中 / 低危分级）**：每条须给出精确 `file:line`、复现根因与最小修复代码片段；红队过滤说明列在末尾。
-3. **单测补齐建议**（仅列高价值漏测点，不凑数）。
+2. **确凿缺陷清单（主窗口交叉核验去重，按高 / 中 / 低危分级）**：每条须给出精确 `file:line`、复现根因与最小修复代码片段；白名单过滤说明列在末尾。
+3. **高价值漏测补充建议**（仅列真正值得补的边界回归点，不凑数）。
 
-> **严格只读纪律**：严禁修改仓库内任何源码、测试、产物或草稿文件；仅覆写 `f:\开发存档\群像助手\docs\collab\from-web.md`（LF 换行）。
+> **严格只读纪律**：严禁修改仓库内任何源码、测试、构建产物或其它文档；仅覆写 `f:\开发存档\群像助手\docs\collab\from-web.md`（LF 换行）。

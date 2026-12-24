@@ -30,7 +30,7 @@ test('65. I-4 高好感 / 契约 3 & 4 阶 public 来信 + 契约茶会静默消
   const ps3 = extractJsonPatches(friend3.update);
   assert.equal(ps3.length, 2);
   assert.deepEqual(ps3[0], { op: 'replace', path: '/事件/群像助手/活跃/远方友人/已获知', value: true });
-  assert.deepEqual(ps3[1], { op: 'insert', path: '/事件/群像助手/上次传闻', value: { 日: '复兴纪元488年-4月-20日', 轮: 10 } });
+  assert.deepEqual(ps3[1], { op: 'insert', path: '/事件/群像助手/上次传闻', value: { 日: '复兴纪元488年-4月-20日', 轮: 10, 人: '远方友人' } });
 
   // 2) 契约角色 4 阶触发 public：plot 含茶会轻避让，update 含「仅执行第 1 条静默消音、不必刷新全局冷却」
   const contracted4 = renderBoth({
@@ -54,9 +54,9 @@ test('65. I-4 高好感 / 契约 3 & 4 阶 public 来信 + 契约茶会静默消
   const psC4 = extractJsonPatches(contracted4.update);
   assert.equal(psC4.length, 2);
   assert.deepEqual(psC4[0], { op: 'replace', path: '/事件/群像助手/活跃/契约同伴/已获知', value: true });
-  assert.deepEqual(psC4[1], { op: 'insert', path: '/事件/群像助手/上次传闻', value: { 日: '复兴纪元488年-4月-20日', 轮: 10 } });
+  assert.deepEqual(psC4[1], { op: 'insert', path: '/事件/群像助手/上次传闻', value: { 日: '复兴纪元488年-4月-20日', 轮: 10, 人: '契约同伴' } });
 
-  // 3) 置 已获知: true 后次轮：3 阶不退池不复弹；4 阶走常规退池且绝不进 I-8 印记
+  // 3) 置 已获知: true 后次轮：3 阶不退池不复弹；4 阶异地高权重角色走 I-4 → I-8 续写桥入印记且基准日锚定当日
   const next3 = renderBoth({
     statData: {
       世界: { 时间: '复兴纪元488年-4月-20日', 地点: '王都·广场' },
@@ -92,7 +92,9 @@ test('65. I-4 高好感 / 契约 3 & 4 阶 public 来信 + 契约茶会静默消
   });
   const psNext4 = extractJsonPatches(next4.update);
   assert.ok(psNext4.some((p) => p.op === 'remove' && p.path === '/事件/群像助手/活跃/契约同伴'));
-  assert.ok(!psNext4.some((p) => p.path.startsWith('/事件/群像助手/印记')));
+  const impNext4 = psNext4.find((p) => p.path === '/事件/群像助手/印记');
+  assert.ok(impNext4 && impNext4.value && impNext4.value['契约同伴'], '异地高权重 4 阶已获知退池应触发 I-4 → I-8 续写桥入印记');
+  assert.equal(impNext4.value['契约同伴']['日'], '复兴纪元488年-4月-20日');
 });
 
 test('66. I-4 负好感宿敌（<= -40）对称隔离：3 阶静默、4 阶仅走 trace 且不限地域、-35 异地留给 I-8', () => {
@@ -289,7 +291,7 @@ test('69. I-4 全局双轨冷却（5 天 && 4 轮 / 无历法 15 轮 / 回退 / 
   const okDual = mkCd({ lastRumor: { 日: '复兴纪元488年-4月-16日', 轮: 10 } });
   assert.match(okDual.plot, /远方老友/);
   const psDual = extractJsonPatches(okDual.update);
-  assert.deepEqual(psDual[1], { op: 'replace', path: '/事件/群像助手/上次传闻', value: { 日: '复兴纪元488年-4月-21日', 轮: 14 } });
+  assert.deepEqual(psDual[1], { op: 'replace', path: '/事件/群像助手/上次传闻', value: { 日: '复兴纪元488年-4月-21日', 轮: 14, 人: '远方老友' } });
 
   // 4) 无历法：14 轮拦、15 轮放行
   assert.equal(mkCd({ day: '混沌无历之日', nonSysCount: 30, lastRumor: { 日: '', 轮: 1 } }).plot, ''); // 15 - 1 = 14 < 15

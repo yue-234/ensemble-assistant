@@ -1,11 +1,9 @@
 <%_ if (_hasPlotOutput && _hasUpdateOutput) { %>
 <% } _%><%_ if (_hasUpdateOutput) { _%><群像状态更新协议>
 - `/事件/群像助手` 是 `/事件` 下的独立隐藏节点，本条目属于 `OTHER SPECIFIC REQUIREMENTS`，已获授权直接通过 `<UpdateVariable>` JSON Patch 创建与维护，未出现在 `<status_current_variables>` 时也照常执行，与其他已授权条目的变量更新并行生效、互不覆盖；严禁整块覆写 `/事件`，严禁向 `/关系列表` 写入自定义字段。
-<%_ if (_hasRoot) {
-  const _existingNames = _activeEntries.map((e) => e.name);
-_%>
+<%_ if (_hasRoot) { _%>
 <%_ if (_hasActiveObj) { _%>
-- 当前状态：`/事件/群像助手` 与 `/事件/群像助手/活跃` 已存在<% if (_existingNames.length) { %>（已有活跃角色：<%- _existingNames.join('、') %>）<% } %>；严禁再对 `/事件/群像助手` 或 `/事件/群像助手/活跃`<% if (_hasCooldownObj) { %>、`/事件/群像助手/冷却`<% } %><% if (_hasImprintObj && !_imprintRemoveContainer) { %>、`/事件/群像助手/印记`<% } %> 执行整块 `insert` 或 `replace`<% if (_configPropExists) { %>，且严禁修改、删除或覆写 `/事件/群像助手/配置`<% } %>，只允许按下方指定子路径新增或更新具体角色与字段。
+- 当前状态：`/事件/群像助手` 与 `/事件/群像助手/活跃` 已存在；严禁再对 `/事件/群像助手` 或 `/事件/群像助手/活跃`<% if (_hasCooldownObj) { %>、`/事件/群像助手/冷却`<% } %><% if (_hasImprintObj && !_imprintRemoveContainer) { %>、`/事件/群像助手/印记`<% } %> 执行整块 `insert` 或 `replace`<% if (_configPropExists) { %>，且严禁修改、删除或覆写 `/事件/群像助手/配置`<% } %>，只允许按下方指定子路径新增或更新具体角色与字段<% if (_activeEntries.length) { %>，严禁改写下方未列出的其他已有活跃角色<% } %>。
 <%_ } else { _%>
 - 当前状态：`/事件/群像助手` 已存在；严禁再对 `/事件/群像助手`<% if (_hasCooldownObj) { %>、`/事件/群像助手/冷却`<% } %><% if (_hasImprintObj && !_imprintRemoveContainer) { %>、`/事件/群像助手/印记`<% } %> 执行整块 `insert` 或 `replace`<% if (_configPropExists) { %>，且严禁修改、删除或覆写 `/事件/群像助手/配置`<% } %>，只允许按下方指定子路径补建或更新。
 <%_ } _%>
@@ -15,10 +13,14 @@ _%>
 <%_ if (_hasOffstageWrite) { _%>
 - 公共事实一致性：后台离场推演只写角色私人事务、局部往来与可观测进展，严禁凭空发明影响全城、动摇公共政局或破坏既成事实的大变故<% if (_hasExpeditionWrite) { %>，也不得越权介入 `<user>` 当前主线委托<% } %>；如果多名离场角色同处一地，事实仅以客观可见动静彼此相容，不凭空洞悉彼此私下意图。
 <%_ } _%>
-- 每次推进仅按子路径更新既有标准键（`上次推进日` 填 `<%- _currentDay || '当前世界日期' %>`，`上次推进轮` 填 `<%- _turnIndex %>`，严禁新增自定义字段<% if (_hasPeerRuleNeeded) { %>；`同行` 是标准可选键，无同行时省略<% } %>），覆写原值不追加历史（`目标` ≤20字，`现状` ≤30字，省去角色名主语，单句短语写核心结果与动向）；保留原目标与现状中已确立的具体事物与对象名，不要泛化为笼统代称；禁止原地复读日常动作或仅写纯心情变化。
+<%_ if (_dueAdvanceList.length) { _%>
+- 字段与写法规范：每次推进仅按子路径更新既有标准键（`上次推进日` 填 `<%- _currentDay || '当前世界日期' %>`，`上次推进轮` 填 `<%- _turnIndex %>`，严禁新增自定义字段<% if (_hasPeerRuleNeeded) { %>；`同行` 是标准可选键，无同行时省略<% } %>），覆写原值不追加历史（`目标` ≤20字，`现状` ≤30字，省去角色名主语，单句短语写核心结果与动向）；保留原目标与现状中已确立的具体事物与对象名，不要泛化为笼统代称；禁止原地复读日常动作或仅写纯心情变化。
+<%_ } else { _%>
+- 字段与写法规范：仅使用标准键，严禁新增自定义字段<% if (_hasPeerRuleNeeded) { %>（`同行` 是标准可选键，无同行时省略）<% } %>；`目标` ≤20字，`现状` ≤30字，省去角色名主语，单句短语写核心结果与动向<% if (_presentSyncList.length) { %>，覆写原值不追加历史<% } %>；禁止重复日常动作或仅写纯心情变化。
+<%_ } _%>
 <%_ } _%>
 <%_ if (_hasPeerRuleNeeded) { _%>
-- 单槽小队 `同行` 规范：<% if (_hasPeerEnrollCandidate) { %>缺席新入池时，仅当确有其他无活跃槽、无未消费印记且未处于剧情冻结的离场角色与领衔人结伴同行，才在该新槽对象内联可选键 `"同行": ["角色名"]`（1~2 名非空角色名字符串；远征槽不得带入低好感或敌对同行者），独行时严禁写入 `同行` 键或空数组 `[]`；<% } %>不得为 `同行` 成员单开 `/事件/群像助手/活跃/<角色名>` 活跃槽，也不得在领衔人退池时为同行成员写入 `/冷却` 或 `/印记`；常规推进不得改写既有 `同行` 数组，且严禁使用数组下标路径。
+- 单槽小队 `同行` 规范：<% if (_hasPeerEnrollCandidate) { %>离场新入池时，如果本条所列 `可同行` 角色中有与领衔人原本相识且行程顺路的同伴（或前文已明确结伴），可在该新槽对象内联可选键 `"同行": ["角色名"]`（1~2 名非空角色名字符串）；互不相识时严禁强行编入，独行时严禁写入 `同行` 键或空数组 `[]`；<% } %>不得自行为 `同行` 成员单开 `/事件/群像助手/活跃/<角色名>` 活跃槽（本轮下方已指定新入池的除外），也不得在领衔人退池时为同行成员写入 `/冷却` 或 `/印记`；常规推进不得改写既有 `同行` 数组，且严禁使用数组下标路径<% if (_hasGenOrAdvance) { %>；有同行时，`现状` 可顺带体现相处反应<% } %>。
 <%_ } _%>
 <%_
   const _buildEnrollRecTpl = (c) => ({
@@ -62,9 +64,9 @@ _%>
 - 本轮新入池起念（<% if (_needInitRoot) { %>直接并入上方单条 `insert /事件/群像助手` 的 `活跃` 内，不另写子路径 Patch<% } else if (_needInitActive) { %>直接并入上方单条 `<%- _activePropExists ? 'replace' : 'insert' %> /事件/群像助手/活跃` 内，不另写子路径 Patch<% } else { %>按下方各角色对应的子路径 <% if (_anyEnrollReplace) { %>`insert` 或 `replace`<% } else { %>`insert`<% } %> 模板单独写入，严禁改为整块写入 `/事件/群像助手`<% } %>；对象键固定为 `类型`（<% if (_allEnrollExpedition) { %>已锁定 `"远征"`，不得改为其他类型<% } else { %><% if (_anyEnrollExpedition) { %>远征条目锁定 `"远征"`，其余<% } %>仅填 `"定居"` 或 `"流动"`：在当地拥有固定居所、店铺、工坊或任职机构的填 `"定居"`；外地来客、暂住旅店、随队同行或当前居无定所的都填 `"流动"`<% } %>）、`地点`、`阶段`（固定 `1`）、`目标`、`现状`、`上次推进日`（固定 `"<%- _currentDay || '当前世界日期' %>"`）、`上次推进轮`（固定 `<%- _turnIndex %>`）、`已获知`；起念贴合该角色自身性情与处境，避免泛化雷同）：
 <%_ _newEnrollList.forEach((c) => { _%>
 <%_ if (c.isExpedition) { _%>
-  * <%- c.name %>（`类型`：已锁定 `"远征"`｜参考 `地点`：<%- c.suggestLoc || '按上下文记忆填写当前真实地点' %>｜身份：<%- c.identity || '见人设' %><% if (c.hiddenBrief) { %>｜<%- c.hiddenBrief %><% } %><% if (c.storySummary) { %>｜前情底色：<%- c.storySummary %><% } %><% if (c.imprintRelay) { %>｜<%- c.imprintRelay %><% } %><% if (c.sameLocPeers && c.sameLocPeers.length) { %>｜同地活跃：<%- c.sameLocPeers.join('、') %><% } %>｜固定 `已获知`: `false`）：定 1 个属于该角色自己的、适合跨半月至数周分阶段推进的个人远行、历练、寻访或要务规划（贴合原有条件与现实能力，严守个人尺度）<% if (!_needInitRoot && !_needInitActive) { %>；Patch 模板（替换 `<...>` 占位，`类型` 已锁定为 `"远征"`，不得改写）：`<%- _fmtPatch({ op: c.replaceExisting ? 'replace' : 'insert', path: `/事件/群像助手/活跃/${_escPtr(c.name)}`, value: _buildEnrollRecTpl(c) }) %>`<% } %>。
+  * <%- c.name %>（`类型`：已锁定 `"远征"`｜参考 `地点`：<%- c.suggestLoc || '按上下文记忆填写当前真实地点' %>｜身份：<%- c.identity || '见人设' %><% if (c.hiddenBrief) { %>｜<%- c.hiddenBrief %><% } %><% if (c.storySummary) { %>｜前情底色：<%- c.storySummary %><% } %><% if (c.imprintRelay) { %>｜<%- c.imprintRelay %><% } %><% if (c.sameLocPeers && c.sameLocPeers.length) { %>｜同地活跃：<%- c.sameLocPeers.join('、') %><% } %><% if (!c.present && c.peerCandidates && c.peerCandidates.length) { %>｜可同行：<%- c.peerCandidates.join('、') %><% } %>｜固定 `已获知`: `false`）：定 1 个属于该角色自己的、适合跨半月至数周分阶段推进的个人远行、历练、寻访或要务规划（贴合原有条件与现实能力，严守个人尺度）<% if (!_needInitRoot && !_needInitActive) { %>；Patch 模板（替换 `<...>` 占位，`类型` 已锁定为 `"远征"`，不得改写）：`<%- _fmtPatch({ op: c.replaceExisting ? 'replace' : 'insert', path: `/事件/群像助手/活跃/${_escPtr(c.name)}`, value: _buildEnrollRecTpl(c) }) %>`<% } %>。
 <%_ } else { _%>
-  * <%- c.name %>（<% if (c.suggestType) { %>参考 `类型`：<%- c.suggestType %>（以实际居住状态为准）<% } else { %>`类型`：按上述标准在 `"定居"` 与 `"流动"` 中二选一<% } %>｜参考 `地点`：<%- c.suggestLoc || '按上下文记忆填写当前真实地点' %>｜身份：<%- c.identity || '见人设' %><% if (c.hiddenBrief) { %>｜<%- c.hiddenBrief %><% } %><% if (c.storySummary) { %>｜前情底色：<%- c.storySummary %><% } %><% if (c.imprintRelay) { %>｜<%- c.imprintRelay %><% } %><% if (c.sameLocPeers && c.sameLocPeers.length) { %>｜同地活跃：<%- c.sameLocPeers.join('、') %><% } %>｜固定 `已获知`: `<%- c.present ? 'true' : 'false' %>`）：定 1 个属于该角色自己的、适合跨数日（流动）或一两周（定居）分阶段展开的个人事务或生计规划，避免选当场或数小时内即可办完的零碎杂事（<% if (c.present) { %>在场同行角色应选可穿插在同行途中或停驻间隙推进的事务，不必刻意制造离队冲突；<% } %>仅写角色自身的手艺、生计、职守、人际或心愿等独立规划，不要用小队当前共同执行的委托、即时日程，或当地正在发生的突发案情与公共悬赏代替；可自然带一句与其他本地 NPC 的日常往来）<% if (!_needInitRoot && !_needInitActive) { %>；Patch 模板（替换 `<...>` 占位，`类型` 仅填 `"定居"` 或 `"流动"`）：`<%- _fmtPatch({ op: c.replaceExisting ? 'replace' : 'insert', path: `/事件/群像助手/活跃/${_escPtr(c.name)}`, value: _buildEnrollRecTpl(c) }) %>`<% } %>。
+  * <%- c.name %>（<% if (c.suggestType) { %>参考 `类型`：<%- c.suggestType %>（以实际居住状态为准）<% } else { %>`类型`：按上述标准在 `"定居"` 与 `"流动"` 中二选一<% } %>｜参考 `地点`：<%- c.suggestLoc || '按上下文记忆填写当前真实地点' %>｜身份：<%- c.identity || '见人设' %><% if (c.hiddenBrief) { %>｜<%- c.hiddenBrief %><% } %><% if (c.storySummary) { %>｜前情底色：<%- c.storySummary %><% } %><% if (c.imprintRelay) { %>｜<%- c.imprintRelay %><% } %><% if (c.sameLocPeers && c.sameLocPeers.length) { %>｜同地活跃：<%- c.sameLocPeers.join('、') %><% } %><% if (!c.present && c.peerCandidates && c.peerCandidates.length) { %>｜可同行：<%- c.peerCandidates.join('、') %><% } %>｜固定 `已获知`: `<%- c.present ? 'true' : 'false' %>`）：定 1 个属于该角色自己的、适合跨数日（流动）或一两周（定居）分阶段展开的个人事务或生计规划，避免选当场或数小时内即可办完的零碎杂事（<% if (c.present) { %>在场同行角色应选可穿插在同行途中或停驻间隙推进的事务，不必刻意制造离队冲突；<% } %>仅写角色自身的手艺、生计、职守、人际或心愿等独立规划，不要用小队当前共同执行的委托、即时日程，或当地正在发生的突发案情与公共悬赏代替；可自然带一句与其他本地 NPC 的日常往来）<% if (!_needInitRoot && !_needInitActive) { %>；Patch 模板（替换 `<...>` 占位，`类型` 仅填 `"定居"` 或 `"流动"`）：`<%- _fmtPatch({ op: c.replaceExisting ? 'replace' : 'insert', path: `/事件/群像助手/活跃/${_escPtr(c.name)}`, value: _buildEnrollRecTpl(c) }) %>`<% } %>。
 <%_ } _%>
 <%_ }); _%>
 <%_ } _%>
@@ -145,7 +147,7 @@ _%>
 <%_ }); _%>
 <%_ } _%>
 <%_ if (_imprintAddCands.length) { _%>
-- 休眠印记条件归档（以下离场重要角色已超期结案退池：仅当本次落定结果属于阶段性人生节点、身份转折、远行历练或重要波折时写入 `/事件/群像助手/印记`，寻常生计琐事跳过不写；`事` ≤20字写落定核心结果，`向` ≤18字写后续去向或待推进方向，`日` 严格沿用所给基准日，不得改写）：
+- 休眠印记条件归档（以下离场重要角色已结案退池：仅当本次落定结果属于阶段性人生节点、身份转折、远行历练或重要波折时写入 `/事件/群像助手/印记`，寻常生计琐事跳过不写；`事` ≤20字写落定核心结果，`向` ≤18字写后续去向或待推进方向，`日` 严格沿用所给基准日，不得改写）：
 <%_ _imprintAddCands.forEach((c) => { _%>
   * <%- c.name %>（落定：<%- c.goal %>｜<%- c.status %>）：`<%- _fmtPatch(c.patchObj) %>`
 <%_ }); _%>

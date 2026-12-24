@@ -66,6 +66,7 @@ export function isReunionActive(cur, rawTurn, turnIndex, rumorTurnInfo = null) {
     && rumorTurnInfo.hasValidRumorTurn
     && rumorTurnInfo.lastRumorTurn > reqTurn
     && cur.known
+    && (!rumorTurnInfo.lastRumorName || rumorTurnInfo.lastRumorName === cur.name)
   ) {
     return false;
   }
@@ -694,12 +695,14 @@ export function buildEnsembleViewModel({ statData = {}, chat = [], eventHooks = 
     return WB_CFG.splitThresholdDefault;
   })();
 
-  // 预解析上次传闻轮次，供 期待汇合 亮灯复算与诊断复用
+  // 预解析上次传闻轮次与发信人名，供 期待汇合 亮灯复算与诊断复用
   const lastRumorDay = hasLastRumorObj ? normalizeDay(lastRumorRaw['日']) : '';
   const parsedLastRumorTurn = hasLastRumorObj ? parseNonNegSafeInt(lastRumorRaw['轮']) : null;
+  const lastRumorName = hasLastRumorObj ? txt(lastRumorRaw['人']).trim() : '';
   const rumorTurnInfo = {
     hasValidRumorTurn: parsedLastRumorTurn !== null,
     lastRumorTurn: parsedLastRumorTurn,
+    lastRumorName,
   };
 
   // 5. 两遍扫描活跃池（100% 对齐 worldbook/20-state-core.js 同口径只读清洗 同行，彻底防 T+1 泄露 _隐藏 角色名）
@@ -778,7 +781,7 @@ export function buildEnsembleViewModel({ statData = {}, chat = [], eventHooks = 
   for (const entry of activeEntries) {
     const validPeerNames = [];
     const validPeerRels = [];
-    if (entry.hasRawPeersProp && Array.isArray(entry.rawPeers)) {
+    if (!entry.muted && !entry.blocked && entry.hasRawPeersProp && Array.isArray(entry.rawPeers)) {
       for (const rawItem of entry.rawPeers) {
         if (typeof rawItem !== 'string') continue;
         const pName = rawItem.trim();
@@ -1124,6 +1127,7 @@ export function buildEnsembleViewModel({ statData = {}, chat = [], eventHooks = 
       reserveTrack: reserve ? reserve.track : '',
       isStoryBusy,
       isStoryMuted: Boolean(r.muted || r.upstreamRelease),
+      upstreamRelease: Boolean(r.upstreamRelease),
       upstreamReason: r.upstreamReason,
       statusCode,
       statusLabel,

@@ -338,7 +338,8 @@ test('6. 离场分周期推进（流动 2 天 / 定居 4 天）与 75% 进位多
   assert.match(update, /对已有标准键按子路径一律用 `replace`（仅当旧存档确实缺失该键时才用 `insert`）/);
   assert.match(update, /\* 流动超久C（流动｜地点：边城｜阶段 2 → 4｜目标：寻人｜现状：追踪｜已过 6 天｜同地活跃：倒退E（休整））/);
   assert.match(update, /\* 定居到期B（定居｜地点：黑沼镇｜阶段 2 → 4｜.*｜已过 10 天）/);
-  assert.match(update, /已有活跃角色：流动到期A、流动未满、定居到期B、流动超久C、跨纪元D、倒退E/);
+  assert.doesNotMatch(update, /已有活跃角色：/);
+  assert.match(update, /严禁改写下方未列出的其他已有活跃角色/);
   assert.doesNotMatch(update, /\* 流动到期A/);
   assert.doesNotMatch(update, /\* 流动未满/);
   assert.doesNotMatch(update, /\* 跨纪元D/);
@@ -732,7 +733,7 @@ test('15. 第 2 轮已建根与活跃容器时，声明已有成员、严禁整�
   });
 
   assert.equal(plot, '');
-  assert.match(update, /当前状态：`\/事件\/群像助手` 与 `\/事件\/群像助手\/活跃` 已存在（已有活跃角色：米莉安·温德姆）；严禁再对 `\/事件\/群像助手` 或 `\/事件\/群像助手\/活跃` 执行整块 `insert` 或 `replace`/);
+  assert.match(update, /当前状态：`\/事件\/群像助手` 与 `\/事件\/群像助手\/活跃` 已存在；严禁再对 `\/事件\/群像助手` 或 `\/事件\/群像助手\/活跃` 执行整块 `insert` 或 `replace`/);
   assert.match(update, /按下方各角色对应的子路径 `insert` 模板单独写入，严禁改为整块写入 `\/事件\/群像助手`/);
   assert.match(update, /\* 米莉安·温德姆（定居｜阶段 1\/4｜已获知：true｜目标：/);
   assert.match(update, /严禁整块覆写角色对象，严禁改动未提及的 `类型`、`已获知` 等原字段/);

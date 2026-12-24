@@ -203,13 +203,77 @@ for (const [rawKey, rawRec] of Object.entries(_activeRaw)) {
   _activeEntries.push(entry);
 }
 
+// 地域解析公共辅助（供 Pass 2 I-4→I-8 续写桥、同城微网、闭集可同行与 I-4 传闻共用）
+const _regionSuffixRe = /(?:[境域国洲州陆省邦领郡区]|[东南西北中]部)$/;
+const _ownerlessLocSet = new Set([
+  '未知地点', '房间', '屋内', '室内', '室外', '屋外', '路上', '路边', '走廊',
+  '门口', '附近', '这里', '那里', '原处', '某处', '外面', '里面', '街上', '街道',
+  '大厅', '大堂',
+]);
+const _locPosSuffixRe = /(?:门口|门外|门前|里面|内部|附近|大厅|大堂|一楼|二楼|三楼|室内|室外|楼上|楼下)$/;
+const _stripLocPosSuffix = (seg) => {
+  let cur = seg;
+  for (let i = 0; i < 3; i += 1) {
+    const trimmed = cur.replace(_locPosSuffixRe, '');
+    if (trimmed === cur || trimmed.length < 2 || _ownerlessLocSet.has(trimmed)) break;
+    cur = trimmed;
+  }
+  return cur;
+};
+const _normalizeMainLoc = (rawLoc) => {
+  const s = _txt(rawLoc).trim();
+  if (!s || _ownerlessLocSet.has(s)) return '';
+  const parts = s.split(/[·•・/\-–－—\s(（)）]+/).filter(Boolean);
+  if (!parts.length || _ownerlessLocSet.has(parts[0])) return '';
+  if (parts.length >= 2 && _regionSuffixRe.test(parts[0])) {
+    if (_ownerlessLocSet.has(parts[1])) return '';
+    if (parts.length >= 3 && _regionSuffixRe.test(parts[1])) {
+      if (_ownerlessLocSet.has(parts[2])) return '';
+      const leaf = _stripLocPosSuffix(parts[2]);
+      return _ownerlessLocSet.has(leaf) ? '' : `${parts[0]}·${parts[1]}·${leaf}`;
+    }
+    const mid = _stripLocPosSuffix(parts[1]);
+    return _ownerlessLocSet.has(mid) ? '' : `${parts[0]}·${mid}`;
+  }
+  const core = _stripLocPosSuffix(parts[0]);
+  if (_ownerlessLocSet.has(core)) return '';
+  return core.length >= 2 ? core : s;
+};
+// 地域统一口径：双层大区取前两段，单层大区剔除 国/洲/陆 防止整个大陆被误判为近距路人风声
+const _macroAreaSuffixRe = /(?:[境域州省邦领郡区]|[东南西北中]部)$/;
+const _extractMacroRegion = (rawLoc) => {
+  const s = _txt(rawLoc).trim();
+  if (!s || _ownerlessLocSet.has(s)) return '';
+  const parts = s.split(/[·•・/\-–－—\s(（)）]+/).filter(Boolean);
+  if (!parts.length || _ownerlessLocSet.has(parts[0])) return '';
+  if (
+    parts.length >= 2
+    && _regionSuffixRe.test(parts[0])
+    && !_ownerlessLocSet.has(parts[1])
+    && _macroAreaSuffixRe.test(parts[1])
+  ) {
+    return `${parts[0]}·${parts[1]}`;
+  }
+  return _macroAreaSuffixRe.test(parts[0]) ? parts[0] : '';
+};
+const _isSameArea = (locA, locB) => {
+  const mainA = _normalizeMainLoc(locA);
+  const mainB = _normalizeMainLoc(locB);
+  if (!mainA || !mainB) return false;
+  if (mainA === mainB) return true;
+  const regA = _extractMacroRegion(locA);
+  const regB = _extractMacroRegion(locB);
+  return Boolean(regA && regB && regA === regB);
+};
+
 // Pass 2：按领衔顺序确定性清洗 同行，派生 _peerOwnerMap / _activeMemberMap 与组级待遇（超期档、保护、印记）
 for (const entry of _activeEntries) {
   const validPeers = [];
   const validPeerNames = [];
   let needsUncondPeerClean = false;
 
-  if (entry.hasRawPeersProp) {
+  // 防线 1（零 Patch 读侧释放）：领衔处于上游礼让静默或已屏蔽时不占坑 同行，释放成员自由入池（恢复后按枚举序自动自愈清洗，独立开槽永远优先）
+  if (!entry.muted && !_blockedSet.has(entry.name) && entry.hasRawPeersProp) {
     if (!Array.isArray(entry.rawPeers)) {
       needsUncondPeerClean = true;
     } else {
@@ -310,7 +374,16 @@ for (const entry of _activeEntries) {
     // 远征在场收束、已屏蔽或【锁定】领衔正常结案退池时不写退池冷却（锁定同时免入印记防建删抖动）；冷却与印记仅记领衔人
     if (isNormalRetireDue && !(entry.rel.present && entry.type === '远征') && !_lockedSet.has(entry.name) && !_blockedSet.has(entry.name)) {
       _cooldownAddList.push(entry);
-      if (!entry.rel.present && !entry.known && entry.hasImprintQualMember) {
+      // I-4 → I-8 续写桥：known===true 路径仅核领衔本人资格且严守有效非同城（防同城道别或低好感领衔借同行者误入印记）
+      const isLeaderImprintQual = Boolean(
+        entry.rel.contracted || Math.abs(entry.rel.affection) >= _cfg.imprintMinAffection,
+      );
+      const isKnownBridgeEligible = entry.known
+        && Boolean(_normalizeMainLoc(entry.loc))
+        && Boolean(_normalizeMainLoc(_worldLoc))
+        && !_isSameArea(entry.loc, _worldLoc)
+        && isLeaderImprintQual;
+      if (!entry.rel.present && ((!entry.known && entry.hasImprintQualMember) || isKnownBridgeEligible)) {
         _imprintRawCands.push(entry);
       }
     }
@@ -408,6 +481,8 @@ const _curAbsentInPool = _activeEntries.filter((e) => !e.present && e.type !== '
 const _curAbsentFreshCount = _activeEntries.filter((e) => !e.present && e.type !== '远征' && _isFreshCandidate(e.rel)).length;
 const _canTryNormalEnroll = _occupiedNormalCount < _cfg.maxSoftActive;
 const _canTryExpeditionEnroll = _curExpeditionInPool < _effExpeditionQuota;
+// I-14 系统专属 +1 软溢位远征席：仅限 P5 休眠印记 60 天破冰分支，常规远征与玩家预约/锁定绝不可占用
+const _canTryImprintRebirth = _curExpeditionInPool < (_effExpeditionQuota + 1);
 
 const _canReserveTrackFit = (rel, track) => {
   if (!rel || rel.muted || rel.upstreamRelease || _blockedSet.has(rel.name)) return false;

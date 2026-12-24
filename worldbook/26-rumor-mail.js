@@ -8,6 +8,7 @@ const _hasLastRumorObj = !!(
 );
 const _lastRumorRaw = _hasLastRumorObj ? _root['上次传闻'] : {};
 const _lastRumorDay = _hasLastRumorObj ? _normalizeDay(_lastRumorRaw['日']) : '';
+const _lastRumorName = _hasLastRumorObj ? _txt(_lastRumorRaw['人']).trim() : '';
 const _lastRumorTurnText = _hasLastRumorObj ? _txt(_lastRumorRaw['轮']).trim() : '';
 const _parsedLastRumorTurn = /^\d+$/.test(_lastRumorTurnText) ? Number(_lastRumorTurnText) : null;
 const _hasValidRumorTurn = _parsedLastRumorTurn !== null && Number.isSafeInteger(_parsedLastRumorTurn);
@@ -70,33 +71,6 @@ const _isRumorIsolatedLoc = !_worldLoc
   || _rumorHardIsolatedRe.test(_worldLoc)
   || !_hasReachableRumorHub;
 
-// 地域统一口径：双层大区取前两段，单层大区剔除 国/洲/陆 防止整个大陆被误判为近距路人风声
-const _macroAreaSuffixRe = /(?:[境域州省邦领郡区]|[东南西北中]部)$/;
-const _extractMacroRegion = (rawLoc) => {
-  const s = _txt(rawLoc).trim();
-  if (!s || _ownerlessLocSet.has(s)) return '';
-  const parts = s.split(/[·•・/\-–－—\s(（)）]+/).filter(Boolean);
-  if (!parts.length || _ownerlessLocSet.has(parts[0])) return '';
-  if (
-    parts.length >= 2
-    && _regionSuffixRe.test(parts[0])
-    && !_ownerlessLocSet.has(parts[1])
-    && _macroAreaSuffixRe.test(parts[1])
-  ) {
-    return `${parts[0]}·${parts[1]}`;
-  }
-  return _macroAreaSuffixRe.test(parts[0]) ? parts[0] : '';
-};
-const _isSameArea = (locA, locB) => {
-  const mainA = _normalizeMainLoc(locA);
-  const mainB = _normalizeMainLoc(locB);
-  if (!mainA || !mainB) return false;
-  if (mainA === mainB) return true;
-  const regA = _extractMacroRegion(locA);
-  const regB = _extractMacroRegion(locB);
-  return Boolean(regA && regB && regA === regB);
-};
-
 // 组级传信评估器（RT3-3 / W2-8）：严格复用 _cfg.rumorPublicAffection(40)，署名优先契约 > 非敌对最高好感
 const _evalRumorGroup = (e) => {
   const groupAbsent = [e.rel, ...e.peers].filter((m) => m && !m.present && !m.muted && !m.upstreamRelease);
@@ -153,8 +127,13 @@ const _reunionTarget = (() => {
     const reqTurn = _reunionMap[e.name];
     if (reqTurn === undefined) continue;
     if (e.retiring || _reserveSwitchNameSet.has(e.name)) continue;
-    // W2-11：同槽已合并发过传信并置 已获知: true 后，在 12 轮窗口内抑制重复催促（严格 > reqTurn，防同轮前置传闻与 0>=0 误杀）
-    if (_hasValidRumorTurn && _parsedLastRumorTurn > reqTurn && e.known) continue;
+    // W2-11 + 防线 3：同槽已合并发过传信并置 已获知: true 后，在 12 轮窗口内按发信人名精准抑制重复催促（老存档缺 人 时优雅降级；单槽被第三人覆写属零新键可接受边界）
+    if (
+      _hasValidRumorTurn
+      && _parsedLastRumorTurn > reqTurn
+      && e.known
+      && (!_lastRumorName || _lastRumorName === e.name)
+    ) continue;
     const groupAbsent = [e.rel, ...e.peers].filter((m) => m && !m.present && !m.muted && !m.upstreamRelease);
     const hasContractedMember = groupAbsent.some((m) => m.contracted);
     const maxAbsAffection = groupAbsent.reduce((mx, m) => Math.max(mx, Math.abs(m.affection)), 0);
@@ -256,7 +235,7 @@ const _rumorCooldownPatch = _rumorTarget
   ? {
     op: _lastRumorPropExists ? 'replace' : 'insert',
     path: '/事件/群像助手/上次传闻',
-    value: { 日: _currentDay || '', 轮: _turnIndex },
+    value: { 日: _currentDay || '', 轮: _turnIndex, 人: _rumorTarget.name },
   }
   : null;
 
