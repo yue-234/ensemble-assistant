@@ -39,10 +39,10 @@ jobs:
 
       - name: Verify build artifacts are clean
         run: |
-          changed="$(git status --porcelain -- '命定群像助手世界书*.json' '命定群像助手前端*.json')"
+          changed="$(git status --porcelain -- '命定群像助手世界书*.json' '命定群像助手前端*.json' 'dist/ensemble-assistant.js')"
           if [ -n "$changed" ]; then
             echo "::error::Build artifacts are out of date. Please run 'npm run build' and commit the updated files."
             printf '%s\n' "$changed"
-            git diff --stat -- '命定群像助手世界书*.json' '命定群像助手前端*.json'
+            git diff --stat -- '命定群像助手世界书*.json' '命定群像助手前端*.json' 'dist/ensemble-assistant.js'
             exit 1
           fi
