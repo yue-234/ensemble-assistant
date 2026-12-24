@@ -1,6 +1,6 @@
 {
   "name": "destined-poem-ensemble-assistant",
-  "version": "0.4.0-test.6",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "面向《命定之诗》的轻量群像生活生态扩展（群像助手）",

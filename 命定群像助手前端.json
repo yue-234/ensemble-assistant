@@ -1,0 +1,17 @@
+{
+  "type": "script",
+  "enabled": true,
+  "name": "命定群像助手·旅团名簿",
+  "id": "e4a9c2f1-8b3d-4e7a-9c52-1f6d8a4b2e90",
+  "content": "import 'https://gcore.jsdelivr.net/gh/yue-234/ensemble-assistant@v0.4.0/dist/ensemble-assistant.js'",
+  "info": "命定群像助手 v0.4.0（单行 import 锁定当前版本，不后台自动变版；可在面板设置页手动一键更新并自动写回新版本号）。请配套导入「命定群像助手世界书v0.4.0.json」。",
+  "button": {
+    "enabled": false,
+    "buttons": []
+  },
+  "data": {},
+  "export_with": {
+    "data": true,
+    "button": false
+  }
+}
